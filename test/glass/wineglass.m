@@ -1,0 +1,103 @@
+// Draws a moving picture with Metal, the way the engines do for a Windows game, with
+// Winepress's in-game part loaded, and measures what each feature does.
+// wineglass OVERLAY.dylib FOLDER GPU-MILLISECONDS PASSES
+// The name has to start with "wine", because the in-game part only looks at those.
+#import <Cocoa/Cocoa.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/QuartzCore.h>
+#include <dlfcn.h>
+
+@interface WineApplication : NSApplication @end
+@implementation WineApplication @end
+@interface Glass : NSView @end
+@implementation Glass
+- (BOOL)isFlipped { return YES; }
+- (BOOL)wantsUpdateLayer { return YES; }
+@end
+
+static NSString *folder;
+static void put(NSString *key, NSString *value) { [value writeToFile:[folder stringByAppendingPathComponent:key] atomically:YES encoding:NSUTF8StringEncoding error:nil]; }
+static NSString *shader = @"#include <metal_stdlib>\nusing namespace metal;\n"
+  "struct V { float4 p [[position]]; float2 uv; };\n"
+  "vertex V v(uint i [[vertex_id]]) { float2 q = float2((i << 1) & 2, i & 2); return { float4(q * 2 - 1, 0, 1), q }; }\n"
+  "fragment float4 f(V in [[stage_in]], constant float4 &u [[buffer(0)]]) {\n"
+  "  float2 at = in.uv * float2(16, 10) + float2(u.x * 3, 0); float n = 0; float2 q = at;\n"
+  "  for (int i = 0; i < int(u.y); i++) { n += sin(q.x + n) * cos(q.y - n); q = q * 1.0001 + 0.01; }\n"
+  "  float2 c = floor(at); float s = fract(sin(dot(c, float2(12.9, 78.2))) * 43758.5);\n"
+  "  float2 e = abs(fract(at) - 0.5); float line = step(0.46, max(e.x, e.y));\n"
+  "  return float4(mix(float3(0.2 + 0.6 * s, 0.3 + 0.4 * fract(s * 7), 0.7 - 0.4 * s), float3(1), line) + n * 1e-9, 1); }\n";
+
+static CAMetalLayer *layer; static id<MTLDevice> device; static id<MTLCommandQueue> queue; static id<MTLRenderPipelineState> pipe;
+static volatile double lastGPU; static int passes = 8; static float work = 50;
+static double sum, best; static int frames;
+
+static void frame(double t, BOOL show) {
+  @autoreleasepool {
+    id<CAMetalDrawable> d = [layer nextDrawable]; if (!d) return;
+    id<MTLCommandBuffer> b = [queue commandBuffer];
+    for (int i = 0; i < passes; i++) { // a game's picture takes many steps
+      MTLRenderPassDescriptor *r = [MTLRenderPassDescriptor renderPassDescriptor];
+      r.colorAttachments[0].texture = d.texture; r.colorAttachments[0].loadAction = MTLLoadActionDontCare; r.colorAttachments[0].storeAction = MTLStoreActionStore;
+      id<MTLRenderCommandEncoder> e = [b renderCommandEncoderWithDescriptor:r];
+      float u[4] = {(float)t, work, 0, 0};
+      [e setRenderPipelineState:pipe]; [e setFragmentBytes:u length:sizeof u atIndex:0]; [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3]; [e endEncoding];
+    }
+    [b addCompletedHandler:^(id<MTLCommandBuffer> x) { lastGPU = x.GPUEndTime - x.GPUStartTime; }];
+    [b presentDrawable:d]; [b commit]; (void)show;
+  }
+}
+// Draws for some seconds, and reads from the in-game part's own notes what came of it.
+static void phase(const char *name, double lasting) {
+  [[NSFileManager defaultManager] removeItemAtPath:[folder stringByAppendingPathComponent:@"trace"] error:nil];
+  double start = CACurrentMediaTime(); int n = 0;
+  while (CACurrentMediaTime() - start < lasting) { frame(CACurrentMediaTime(), YES); n++; }
+  NSString *all = [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:@"trace"] encoding:NSUTF8StringEncoding error:nil];
+  NSArray *lines = [[all stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsSeparatedByString:@"\n"];
+  double game = 0, shown = 0, wait = 0, cost = 0; int k = 0; NSString *size = @"-"; NSMutableString *way = [NSMutableString string];
+  for (NSString *l in lines) { NSArray *w = [l componentsSeparatedByString:@" "]; if (w.count < 16) continue; [way appendString:[w[3] doubleValue] > 1 ? @"#" : [w[13] intValue] ? @"." : @"-"]; }
+  for (NSUInteger i = lines.count / 2; i < lines.count; i++) {
+    NSArray *w = [lines[i] componentsSeparatedByString:@" "]; if (w.count < 16) continue;
+    game += [w[1] doubleValue]; shown += [w[3] doubleValue]; wait += [w[7] doubleValue]; cost += [w[11] doubleValue]; size = w[15]; k++;
+  }
+  if (!k) k = 1;
+  printf("| %s | %.0f | %.0f | %.0f | %.1f | %.1f | %s | `%s` |\n", name, n / lasting, game / k, shown / k, wait / k, cost / k, size.UTF8String, way.UTF8String); fflush(stdout);
+}
+
+int main(int argc, char **argv) {
+  @autoreleasepool {
+    if (argc < 5) return 2;
+    folder = @(argv[2]); double wanted = atof(argv[3]); passes = atoi(argv[4]);
+    [WineApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    NSRect r = NSMakeRect(0, 0, 1280, 800);
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:r styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    Glass *view = [[Glass alloc] initWithFrame:r];
+    device = MTLCreateSystemDefaultDevice(); if (!device) { puts("no graphics chip that Metal can use on this Mac"); return 77; }
+    layer = [CAMetalLayer layer]; layer.device = device; layer.pixelFormat = MTLPixelFormatBGRA8Unorm; layer.drawableSize = CGSizeMake(1280, 800);
+    view.wantsLayer = YES; view.layer = layer; layer.delegate = (id)view; w.contentView = view; [w makeKeyAndOrderFront:nil]; [NSApp activateIgnoringOtherApps:YES];
+    NSError *error = nil; id<MTLLibrary> lib = [device newLibraryWithSource:shader options:nil error:&error]; if (!lib) { NSLog(@"%@", error); return 3; }
+    MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new]; d.vertexFunction = [lib newFunctionWithName:@"v"]; d.fragmentFunction = [lib newFunctionWithName:@"f"]; d.colorAttachments[0].pixelFormat = layer.pixelFormat;
+    pipe = [device newRenderPipelineStateWithDescriptor:d error:&error]; if (!pipe) { NSLog(@"%@", error); return 3; }
+    queue = [device newCommandQueue];
+    if (!dlopen(argv[1], RTLD_NOW)) { puts(dlerror()); return 4; }
+    NSScreen *s = NSScreen.mainScreen;
+    printf("%s, screen %.0f x %.0f at %ld Hz, scale %.0f, aiming at %.0f ms in %d steps\n\n", device.name.UTF8String, s.frame.size.width, s.frame.size.height, (long)s.maximumFramesPerSecond, s.backingScaleFactor, wanted, passes);
+    [NSThread detachNewThreadWithBlock:^{
+      sleep(1);
+      layer.displaySyncEnabled = NO;
+      for (int i = 0; i < 60; i++) { frame(CACurrentMediaTime(), NO); if (i % 6 == 5 && lastGPU > 0) { double by = wanted / 1e3 / lastGPU; work = fmin(fmax(work * fmin(fmax(by, 0.4), 2.5), 1), 200000); } }
+      layer.displaySyncEnabled = YES;
+      printf("A picture takes the chip %.1f ms (load %.0f)\n\n| Phase | Drawn | Game | On screen | Waiting ms | Our picture ms | Size | Half seconds |\n|---|---|---|---|---|---|---|---|\n", lastGPU * 1e3, work);
+      phase("alone", 5); put(@"sync", @"off"); phase("not waiting for the screen", 5); put(@"sync", @"on");
+      put(@"boost", @"on"); phase("Frame Boost", 20);
+      [[NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/sbin/screencapture"] arguments:@[@"-x", [folder stringByAppendingPathComponent:@"boost.png"]] error:nil terminationHandler:nil] waitUntilExit];
+      put(@"boost", @"early"); phase("Frame Boost, low delay", 12); put(@"boost", @"off");
+      layer.drawableSize = CGSizeMake(800, 500); put(@"sharp", @"on"); phase("upscaler", 6);
+      [[NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/sbin/screencapture"] arguments:@[@"-x", [folder stringByAppendingPathComponent:@"sharp.png"]] error:nil terminationHandler:nil] waitUntilExit];
+      put(@"sharp", @"off"); phase("small picture alone", 5);
+      puts(""); NSString *log = [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:@"overlay.log"] encoding:NSUTF8StringEncoding error:nil];
+      printf("%s", log.UTF8String ?: "no notes\n"); fflush(stdout); _exit(0);
+    }];
+    [NSApp run];
+  }
+  return 0;
+}

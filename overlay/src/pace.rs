@@ -277,6 +277,10 @@ impl Pacer {
         self.content = self.content.clamp(self.index - 1.0, self.index);
         self.content - (self.index - 1.0)
     }
+    /// Whether `newest` will still be the newest one at `then`, as far as one can tell.
+    pub fn settled(&self, newest: Option<Frame>, then: f64) -> bool {
+        self.active && self.period > 0.0 && newest.is_some_and(|f| f.time + self.period * 0.93 > then)
+    }
     /// Whether gaps are being filled.
     pub fn fills(&self) -> bool { self.active }
 }

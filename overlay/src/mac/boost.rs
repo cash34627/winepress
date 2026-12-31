@@ -13,7 +13,8 @@ use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{class, msg_send, sel};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering::Relaxed};
-use std::sync::{Mutex, Once, OnceLock};
+use std::sync::{Condvar, Mutex, Once, OnceLock};
+use std::time::Duration;
 
 static OURS: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
 static TOP: Mutex<Option<Obj>> = Mutex::new(None);
@@ -25,6 +26,8 @@ static VISIBLE: AtomicBool = AtomicBool::new(false);
 /// Pictures between the game's own are being made.
 static MAKING: AtomicBool = AtomicBool::new(false);
 static HOOKED: AtomicBool = AtomicBool::new(false);
+/// Counts the game's finished pictures, to wake up when one arrives.
+static ARRIVED: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
 static CAPTURED: AtomicU32 = AtomicU32::new(0);
 static GUARD: Mutex<Option<Guard>> = Mutex::new(None);
 /// Frame Boost waits: it is being measured whether it costs the game frames, or it does.
@@ -153,7 +156,11 @@ unsafe fn capture(buffer: &AnyObject, drawable: &AnyObject) -> Option<()> {
     let done = RcBlock::new(move |b: *mut AnyObject| {
         const COMPLETED: usize = 4;
         let status: usize = if b.is_null() { 0 } else { msg_send![b, status] };
-        super::guarded(|| lock(&RING).get_or_insert_default().finish(slot, number, now(), status == COMPLETED));
+        super::guarded(|| {
+            lock(&RING).get_or_insert_default().finish(slot, number, now(), status == COMPLETED);
+            *lock(&ARRIVED.0) += 1;
+            ARRIVED.1.notify_all();
+        });
     });
     let _: () = msg_send![buffer, addCompletedHandler: &*done];
     if CAPTURED.fetch_add(1, Relaxed) == 0 { note("Frame Boost copies pictures"); }
@@ -228,7 +235,13 @@ struct Levels {
     chosen: [Obj; 2], made: Obj, large: Obj, blank: Obj,
 }
 #[derive(Default)]
-struct Worker { tools: Option<Tools>, levels: Option<Levels>, pacer: Pacer, last: Option<(Obj, f64)>, cost: f64, game: usize }
+struct Worker {
+    tools: Option<Tools>, levels: Option<Levels>, pacer: Pacer, cost: f64, game: usize,
+    /// What the graphics chip still works on, since when, and from which picture.
+    busy: Vec<(Obj, f64, u64)>,
+    /// The refresh that was decided last.
+    done: f64,
+}
 
 /// The layer is set up for plain values, so pictures are read as such too: the
 /// upscaler expects them the way the eye sees them.
@@ -260,19 +273,44 @@ impl Worker {
         let refresh = super::ui::refresh_period();
         let phase = f64::from_bits(PRESENTED.load(Relaxed));
         let lead = (self.cost + 0.0015).clamp(0.003, refresh * 0.6);
-        let at = Grid { phase, period: refresh }.next(now() + lead + refresh * 0.25);
-        sleep_until(at - lead);
-        // Still busy with the last one: another would only pile up.
-        if let Some((buffer, began)) = &self.last {
-            const COMPLETED: usize = 4;
+        let at = Grid { phase, period: refresh }.next((now() + 0.002).max(self.done + refresh * 0.5));
+        // Right after the game's picture is the chip's only quiet moment. If no newer
+        // one is due before this refresh, there is no reason to wait any longer.
+        let mut early = false;
+        while now() < at - lead {
+            let seen = *lock(&ARRIVED.0);
+            early = self.pacer.settled(lock(&RING).get_or_insert_default().latest().0, at - lead);
+            if early { break; }
+            let left = at - lead - now() - 0.001;
+            if left < 0.0005 || !boost_on() || resting() { sleep_until(at - lead); break; }
+            let mut count = lock(&ARRIVED.0);
+            while *count == seen && now() < at - lead - 0.001 {
+                let left = (at - lead - 0.001 - now()).max(0.0001);
+                count = ARRIVED.1.wait_timeout(count, Duration::from_secs_f64(left)).unwrap_or_else(|e| e.into_inner()).0;
+            }
+        }
+        // Measures what is finished. Too much at once would only pile up.
+        const COMPLETED: usize = 4;
+        let mut longest = None;
+        self.busy.retain(|(buffer, began, _)| {
             let status: usize = msg_send![&**buffer, status];
-            if status < COMPLETED { return 0.0; }
+            if status < COMPLETED { return true; }
             let end: f64 = msg_send![&**buffer, GPUEndTime];
-            let took = (end - began).clamp(0.0, 0.03);
+            longest = Some((end - began).clamp(0.0, 0.03).max(longest.unwrap_or(0.0)));
+            false
+        });
+        if let Some(took) = longest {
             self.cost = if took > self.cost { took } else { self.cost * 0.95 + took * 0.05 };
             COST.store(self.cost.to_bits(), Relaxed);
-            self.last = None;
         }
+        let number = lock(&RING).get_or_insert_default().latest().0.map_or(0, |f| f.number);
+        // The copies that the chip still reads must not be given back to the game.
+        if self.busy.len() >= 2 || self.busy.iter().any(|b| b.2 != number) {
+            if now() < at - 0.002 { std::thread::sleep(Duration::from_micros(300)); } else { self.done = at; }
+            return 0.0;
+        }
+        self.done = at;
+        let show_at = if early { Some(at - refresh * 0.5) } else { None };
         let decision = {
             // In one go, so that the game cannot reuse a chosen picture in between.
             let mut r = lock(&RING);
@@ -292,15 +330,15 @@ impl Worker {
         let result = match decision {
             Show::Nothing => { show(false); return 0.0; }
             Show::Same => return 0.0,
-            Show::Real(f) => self.draw(&game, f, pair, None),
-            Show::Made { newest, t, .. } => self.draw(&game, newest, pair, Some(t as f32)),
+            Show::Real(f) => self.draw(&game, f, pair, None, show_at, number),
+            Show::Made { newest, t, .. } => self.draw(&game, newest, pair, Some(t as f32), show_at, number),
         };
         if let Err(why) = result { fail(&why); }
         0.0
     }
 
     /// Shows `frame`, or the moment `t` of `pair` (the newest and the one before).
-    unsafe fn draw(&mut self, game: &Obj, frame: Frame, pair: Option<(Frame, Frame)>, t: Option<f32>) -> Result<(), String> {
+    unsafe fn draw(&mut self, game: &Obj, frame: Frame, pair: Option<(Frame, Frame)>, t: Option<f32>, show_at: Option<f64>, number: u64) -> Result<(), String> {
         let copy = |f: Frame| lock(&COPIES)[f.slot].clone().and_then(|t| plain_view(&t));
         let Some(picture) = copy(frame) else { return Ok(()) };
         let size = size_of(&picture);
@@ -372,9 +410,12 @@ impl Worker {
             if t > 0.0 { PRESENTED.store(t.to_bits(), Relaxed); super::guarded(|| lock(&SHOWN).get_or_insert_default().tick(t)); }
         });
         let _: () = msg_send![&*drawable, addPresentedHandler: &*seen];
-        let _: () = msg_send![&*buffer, presentDrawable: &*drawable];
+        match show_at {
+            Some(at) => { let _: () = msg_send![&*buffer, presentDrawable: &*drawable, atTime: at]; }
+            None => { let _: () = msg_send![&*buffer, presentDrawable: &*drawable]; }
+        }
         let _: () = msg_send![&*buffer, commit];
-        self.last = Some((buffer, began));
+        self.busy.push((buffer, began, number));
         show(true);
         Ok(())
     }
