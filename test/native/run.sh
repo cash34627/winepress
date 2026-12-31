@@ -57,6 +57,12 @@ CC
   clang++ -std=c++20 -O2 -w -fno-objc-arc -c "$here/mac.mm" -o "$o/mac.o"
   clang++ -o "$o/scene" "$o/scene.o" "$o/mac.o" "$o/libd3d11.dylib" "$o/libdxgi.dylib" "$o/libwinemetal.dylib" -framework Metal -framework Foundation -Wl,-rpath,"$o"
 )
+if [ -n "${PROBE:-}" ]; then # only: what can this Mac draw, and what does the engine say when nothing is held back?
+  clang++ -std=c++20 -O1 -w -fobjc-arc "$here/probe.mm" -o "$work/probe" -framework Metal -framework Foundation; "$work/probe" 2>&1 || true
+  build new; cd "$work/new/o"; echo "--- the trap, everything it says"
+  TRAP=1 DXMT_KEEP_LOADS=1 DXMT_WAIT_FOR_PIPELINES=1 DXMT_LOG_LEVEL=trace perl -e 'alarm 60; exec @ARGV' ./scene 2>&1 | cut -c1-600 | sort | uniq -c | sort -rn | head -60
+  exit 0
+fi
 build old; build new
 {
 echo "## The engine without Windows, on $(sysctl -n machdep.cpu.brand_string)"
