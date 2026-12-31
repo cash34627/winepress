@@ -15,7 +15,9 @@ unpack() { mkdir -p "$work/$1"; tar -xJf "$2" -C "$work/$1" --strip-components 1
   # faults that only show without Windows
   perl -pi -e 's/aligned_alloc\(size, alignment\)/aligned_alloc(alignment, (size + alignment - 1) & ~(alignment - 1))/' "$work/$1/src/util/wsi_platform_darwin.cpp"
   # the virtual Mac's driver wants a target even where nothing is drawn; Apple's own chips do not
-  perl -pi -e 's/^(\s*)(\w+)\.rasterization_enabled = false;/$1$2.rasterization_enabled = false; $2.colors[0].pixel_format = WMTPixelFormatRGBA8Unorm;/' "$work/$1/src/dxmt/dxmt_command.cpp"; }
+  perl -pi -e 's/^(\s*)(\w+)\.rasterization_enabled = false;/$1$2.rasterization_enabled = false; $2.colors[0].pixel_format = WMTPixelFormatRGBA8Unorm;/' "$work/$1/src/dxmt/dxmt_command.cpp"
+  # and it belongs to no family of chips that the engine knows
+  perl -pi -e 's/device\.supportsFamily\(WMTGPUFamilyMac2\)/true/' "$work/$1/src/dxmt/dxmt_format.cpp"; }
 git -C "$root" cat-file -e "$old" 2>/dev/null || git -C "$root" fetch -q --depth 1 origin "$old"
 git -C "$root" show "$old:engine/source.tar.xz" > "$work/old.tar.xz"
 unpack old "$work/old.tar.xz"; unpack new "$root/engine/source.tar.xz"
