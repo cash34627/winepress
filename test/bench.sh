@@ -15,7 +15,12 @@ if [ "$(uname -m)" = x86_64 ] && ! grep -q 'an Intel Mac, for tests' "$APP/Conte
 fi
 wp() { WINEPRESS_HELPER="$APP/Contents/MacOS/Winepress" /bin/bash "$APP/Contents/Resources/winepress" "$@" </dev/null; }
 sw_vers -productVersion; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; system_profiler SPDisplaysDataType > "$OUT/graphics.txt"
-echo "::group::Setup"; wp setup || exit 1; echo "::endgroup::"
+echo "::group::Setup"; if ! wp setup; then
+  echo "::endgroup::"; L=$ROOT/logs/windows-setup.log; cp "$L" "$OUT/"; head -c 9000 "$L"; echo; echo "== end"; tail -n 60 "$L"
+  W=$(find "$ROOT" -type f -path '*wswine.bundle/bin/wine*' | head -3); echo "$W"; echo "$W" | while read -r f; do file "$f"; otool -L "$f" | head -20; codesign -dvv "$f" 2>&1 | head -5; done
+  ls "$HOME/Library/Logs/DiagnosticReports"; for f in $(ls -t "$HOME/Library/Logs/DiagnosticReports"/*.ips 2>/dev/null | head -2); do head -c 5000 "$f"; echo; done
+  exit 1
+fi; echo "::endgroup::"
 echo "::group::Speed test"; [ "$suite" = features ] || wp speedtest; cp "$ROOT"/speedtest/*.log "$OUT/"; tail -n 5 "$ROOT"/speedtest/*.log; echo "::endgroup::"
 mkdir -p "$HOME/Bench"; cp "$HERE/game/Bench.exe" "$HOME/Bench/"
 wp open "$HOME/Bench" || exit 1
