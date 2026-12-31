@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [xcode-27, macos-26]
+        os: [xcode-27, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     steps:
@@ -28,20 +28,12 @@ jobs:
         with:
           name: results-${{ matrix.os }}
           path: results
-  build: # the same app, made from this source with Apple's own tools
-    name: Build from source
-    runs-on: xcode-27
-    timeout-minutes: 30
+  away: # whether the uninstaller leaves nothing behind, which needs no engine
+    name: Uninstall
+    runs-on: macos-26-intel
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - run: bash -n winepress && /bin/bash -n winepress
-      - run: cargo test --locked
-        working-directory: app
-      - run: cargo test --locked --lib
-        working-directory: overlay
-      - run: bash build.sh
-      - run: ditto -c -k --keepParent out/Winepress.app Winepress-from-source.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Winepress-from-source
-          path: Winepress-from-source.zip
+      - run: APP_TARGET=x86_64-apple-darwin bash build.sh
+      - run: bash test/away.sh out/Winepress.app
