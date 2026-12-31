@@ -666,12 +666,13 @@ EOT
 picture() { printf '%s %s' "$(get "$1" speed normal)" "$(get "$1" tune off)"; }
 level() { # the SPEED and TUNE that the automatic preset uses for GAME at LEVEL, from pretty to fast
   local light=light strong=strong max=max
-  if [ -z "$(unreal_project "$(get "$1" path)")" ]; then light=off; strong=off; max=off
+  local three=faster # Unreal then draws fewer pixels by itself, so the screen need not shrink as well
+  if [ -z "$(unreal_project "$(get "$1" path)")" ]; then light=off; strong=off; max=off; three=fastest
   elif [ "$(get "$1" cause)" = processor ]; then # fewer pixels would not help
     case "$2" in 1) printf 'normal off' ;; 2) printf 'normal light' ;; 3) printf 'normal strong' ;; *) printf 'normal max' ;; esac
     return
   fi
-  case "$2" in 1) printf 'normal off' ;; 2) printf 'faster %s' $light ;; 3) printf 'fastest %s' $strong ;; *) printf 'fastest %s' $max ;; esac
+  case "$2" in 1) printf 'normal off' ;; 2) printf 'faster %s' $light ;; 3) printf '%s %s' $three $strong ;; *) printf 'fastest %s' $max ;; esac
 }
 # Before a game starts: what this Mac and the game's own files call for.
 make_plan() { # make_plan GAME; sets P_WAY and P_LEVEL, and leaves the reasons for the app
@@ -710,6 +711,8 @@ adapt() { # adapt GAME
     # Until 1.1, turning on the upscaler or Frame Boost switched Automatic off as well,
     # so nothing was learned any more. Catch up with what the last session showed.
     put "$1" hand 1
+    # The third level used to shrink the screen even further, which looked worse than need be.
+    if [ "$at" = 3 ] && [ "$(picture "$1")" = "fastest strong" ]; then choices "$1" "$(level "$1" 3)"; fi
     case "$at:$was" in off:[1-4])
       if [ "$(get "$1" sharp off)$(get "$1" boost off)" != offoff ] && [ "$(picture "$1")" = "$(level "$1" "$was")" ]; then
         put "$1" pilot "$was"; put "$1" plan.level "$P_LEVEL"
@@ -755,8 +758,9 @@ EOT
     if [ $((${wait:-0} * 5)) -ge "$frame" ]; then printf screen; else printf cap; fi
   elif [ "${cpu:-0}" -ge 80 ] && [ "${gpu:-0}" -lt 80 ]; then printf processor; fi
 }
-pixel_share() { # how much of the full picture GAME draws at LEVEL, in percent
-  case "$2:$(unreal_project "$(get "$1" path)" | head -c 1)" in 1:*) echo 100 ;; 2:*) echo 64 ;; 3:) echo 42 ;; 3:*) echo 24 ;; *) echo 18 ;; esac
+pixel_share() { # how much work GAME's picture is at LEVEL, in percent of the full one; the third
+  # draws 36 percent of the pixels in an Unreal game, and with fewer effects in them
+  case "$2:$(unreal_project "$(get "$1" path)" | head -c 1)" in 1:*) echo 100 ;; 2:*) echo 64 ;; 3:) echo 42 ;; 3:*) echo 30 ;; *) echo 18 ;; esac
 }
 lighter() { # lighter GAME: the next step for a slow game; shares the variables of pilot
   case "$cause" in screen|cap)
@@ -1067,7 +1071,7 @@ EOT
   while [ ! -s "$file" ] && [ $n -lt 25 ] && kill -0 "$SCREEN_PID" 2>/dev/null; do sleep 0.2; n=$((n + 1)); done
   read -r SCREEN_W SCREEN_H SCREEN_SCALE < "$file"
   rm -f "${file:?}"
-  if [ -n "$SCREEN_W" ]; then say "The screen runs at $SCREEN_W x $SCREEN_H until the game closes."; sleep 1
+  if [ -n "$SCREEN_W" ]; then say "The screen runs at $SCREEN_W x $SCREEN_H until the game closes."; sleep 0.2
   else say "Warning: the screen's resolution could not be changed."; fi
   return 0
 }
