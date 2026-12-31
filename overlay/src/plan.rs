@@ -3,7 +3,7 @@
 
 pub const SOURCE: &str = concat!(include_str!("flow.wgsl"), include_str!("scale.wgsl"));
 /// The steps' shaders, in the order of `Step::shader`.
-pub const SHADERS: [&str; 11] = ["shrink", "halve", "search", "agree", "choose", "draw", "enlarge", "sharpen", "rest", "settle", "judge"];
+pub const SHADERS: [&str; 12] = ["shrink", "halve", "search", "agree", "choose", "draw", "enlarge", "sharpen", "rest", "settle", "judge", "refine"];
 const SHRINK: usize = 0;
 const HALVE: usize = 1;
 const SEARCH: usize = 2;
@@ -11,10 +11,10 @@ const AGREE: usize = 3;
 const CHOOSE: usize = 4;
 const DRAW: usize = 5;
 pub const ENLARGE: usize = 6;
-const SHARPEN: usize = 7;
 const REST: usize = 8;
 const SETTLE: usize = 9;
 const JUDGE: usize = 10;
+pub const REFINE: usize = 11;
 /// How wide the picture is in which motion is looked for.
 const BASE_WIDTH: u32 = 640;
 const LIGHT_WIDTH: u32 = 352;
@@ -33,9 +33,9 @@ pub enum Image {
     Past { back: bool },
     /// The motion through each place at the moment being drawn.
     Chosen { smooth: bool },
-    /// The picture being made, before and after it was enlarged.
+    /// The picture being made, and one that was cleaned and sharpened for enlarging.
     Made,
-    Large,
+    Clean,
     /// The screen.
     Output,
     None,
@@ -132,12 +132,13 @@ impl Plan {
             steps.push(Step { shader: DRAW, cur, prev, motion: Image::Chosen { smooth: true }, mask: Image::Rest { newest: true }, into, texel, parent: one(self.chosen_size()), size: if self.light { (0, 0) } else { self.input }, ..BLANK });
             from = into;
         }
-        if large {
-            let into = if sharp { Image::Large } else { Image::Output };
-            steps.push(Step { shader: ENLARGE, cur: from, into, size: self.input, ..BLANK });
+        if sharp {
+            // Small first: a pixel costs the same in both places, and here there are fewer.
+            let into = if large { Image::Clean } else { Image::Output };
+            steps.push(Step { shader: REFINE, cur: from, into, size: self.input, ..BLANK });
             from = into;
         }
-        if sharp { steps.push(Step { shader: SHARPEN, cur: from, into: Image::Output, size: self.output, ..BLANK }); }
+        if large { steps.push(Step { shader: ENLARGE, cur: from, into: Image::Output, size: self.input, ..BLANK }); }
         steps
     }
 }

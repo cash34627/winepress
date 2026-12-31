@@ -28,9 +28,18 @@ build() ( # build NAME : libraries and the scene from $work/NAME
   echo '#define DXMT_VERSION "native"' > "$o/gen/version.h"
   base="-O2 -w -fblocks -DDXMT_NATIVE=1 -DNDEBUG -DNOMINMAX -DDXMT_PAGE_SIZE=4096 -include $here/compat.h -Iinclude/native/windows -Iinclude/native/directx -Iinclude -Ilibs -Isrc/util -Isrc/airconv -Isrc/nativemetal -Isrc/winemetal -Isrc/dxmt -Isrc/dxgi -Isrc/d3d11 -Isrc/d3d10 -I$o/gen"
   export base o llvm
-  { ls src/dxmt/*.cpp src/dxgi/*.cpp src/d3d11/*.cpp src/d3d10/*.cpp src/util/*.cpp src/util/*/*.cpp src/util/sha1/sha1.c libs/DXBCParser/*.cpp src/airconv/*.cpp src/airconv/nt/*.cpp src/airconv/transforms/*.cpp | grep -v 'win32\|airconv_cli'; echo src/winemetal/winemetal_thunks.c; echo src/winemetal/unix/winemetal_unix.c; echo src/winemetal/unix/cache.c; } |
-    xargs -P "$(sysctl -n hw.ncpu)" -I{} sh -c 'f={}; k="-std=c++20"; case $f in src/airconv/*) k="-std=c++20 -fno-exceptions -fno-rtti -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I$llvm/include";; */sha1.c) k="-x c";; *.c) k="-x objective-c";; esac
-      clang $k $base -c "$f" -o "$o/$(echo "$f" | tr / _).o" 2>"$o/$(echo "$f" | tr / _).err" || { echo "FAIL $f"; grep error: "$o/$(echo "$f" | tr / _).err" | head -4; exit 1; }'
+  cat > "$o/cc.sh" <<'CC'
+f=$1; t=$o/$(echo "$f" | tr / _); k="-std=c++20"
+case $f in
+  src/airconv/*) k="-std=c++20 -fno-exceptions -fno-rtti -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I$llvm/include" ;;
+  */sha1.c) k="-x c" ;;
+  *.c) k="-x objective-c" ;;
+esac
+clang $k $base -c "$f" -o "$t.o" 2>"$t.err" || { echo "FAIL $f"; grep error: "$t.err" | head -4; exit 1; }
+CC
+  { ls src/dxmt/*.cpp src/dxgi/*.cpp src/d3d11/*.cpp src/d3d10/*.cpp src/util/*.cpp src/util/*/*.cpp src/util/sha1/sha1.c libs/DXBCParser/*.cpp src/airconv/*.cpp src/airconv/nt/*.cpp src/airconv/transforms/*.cpp | grep -v 'win32\|airconv_cli'
+    echo src/winemetal/winemetal_thunks.c; echo src/winemetal/unix/winemetal_unix.c; echo src/winemetal/unix/cache.c; } > "$o/files"
+  xargs -P "$(sysctl -n hw.ncpu)" -n 1 bash "$o/cc.sh" < "$o/files"
   fw="-framework Metal -framework MetalFX -framework Foundation -framework CoreGraphics -framework QuartzCore -framework ColorSync -framework Cocoa"
   parser=$(ls "$o"/libs_*.o)
   clang++ -dynamiclib -Wl,-dead_strip -install_name @rpath/libwinemetal.dylib -o "$o/libwinemetal.dylib" "$o"/src_winemetal_*.o "$o"/src_airconv_*.o $parser "$llvm"/lib/libLLVM*.a $fw -lsqlite3 -lz -lcurses
@@ -58,4 +67,15 @@ a,b=(open(p,"rb").read() for p in sys.argv[1:])
 d=[abs(x-y) for x,y in zip(a[-1440*900*3:],b[-1440*900*3:])]
 print("largest difference between the pictures:",max(d),"of 255; bytes that differ:",sum(1 for x in d if x))
 P
-rm -f "$out"/*.ppm
+( cd "$root/overlay" && cargo build --release --locked --lib >/dev/null 2>&1
+  python3 - "$(ls -t target/release/build/*/out/flow.rs | head -1)" "$work" <<'P'
+import ast,re,sys
+s=open(sys.argv[1]).read(); m=re.search(r'METAL: &str = ("(?:[^"\\]|\\.)*")',s)
+open(sys.argv[2]+"/flow.metal","w").write(ast.literal_eval(m.group(1)))
+open(sys.argv[2]+"/names.txt","w").write("\n".join(" ".join(x) for x in re.findall(r'\("(\w+)", "(\w+)"\)',s)))
+P
+  clang++ -std=c++20 -O2 -w -fobjc-arc "$here/upscale.mm" -o "$work/upscale" -framework Metal -framework MetalFX -framework QuartzCore -framework Foundation
+  cd "$work/new/o"; DXMT_LOG_LEVEL=error ./scene 12 1500 1440 900 "$out/small.ppm" >/dev/null 2>&1; DXMT_LOG_LEVEL=error ./scene 12 1500 2880 1800 "$out/large.ppm" >/dev/null 2>&1
+  echo "## The upscaler, 1440x900 to 2880x1800"; echo '```'; "$work/upscale" "$work/flow.metal" "$work/names.txt" "$out/small.ppm" "$out/large.ppm" "$out" 2>&1; echo '```' ) | tee -a "$out/native.md"
+for f in "$out"/up*.ppm "$out/large.ppm"; do sips -s format png "$f" --out "${f%.ppm}.png" >/dev/null 2>&1 || true; done
+find "${out:?}" -maxdepth 1 -name '*.ppm' -delete

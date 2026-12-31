@@ -92,3 +92,41 @@ fn easu_set(w: f32, a: f32, b: f32, c: f32, d: f32, e: f32) {
     let lobe = clamp(max(lobes.r, max(lobes.g, lobes.b)), -0.1875, 0.0) * p.sharp;
     return vec4f((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 1.0);
 }
+
+// Before enlarging, on the game's own, much smaller picture: takes fine noise out and
+// sharpens, both in one go. That is a quarter of the work that sharpening the large
+// picture took, and noise that is gone cannot be enlarged. "t" turns the noise part on.
+@fragment fn refine(in: Out) -> @location(0) vec4f {
+    let last = vec2i(p.size) - 1;
+    let o = vec2i(in.uv * p.size);
+    var e = textureLoad(cur, clamp(o, vec2i(0), last), 0).rgb;
+    let b = textureLoad(cur, clamp(o + vec2i(0, -1), vec2i(0), last), 0).rgb;
+    let d = textureLoad(cur, clamp(o + vec2i(-1, 0), vec2i(0), last), 0).rgb;
+    let f = textureLoad(cur, clamp(o + vec2i(1, 0), vec2i(0), last), 0).rgb;
+    let h = textureLoad(cur, clamp(o + vec2i(0, 1), vec2i(0), last), 0).rgb;
+    let least = min(min(b, d), min(f, h));
+    let most = max(max(b, d), max(f, h));
+    var by = p.sharp;
+    if p.t > 0.0 {
+        let a = textureLoad(cur, clamp(o + vec2i(-1, -1), vec2i(0), last), 0).rgb;
+        let c = textureLoad(cur, clamp(o + vec2i(1, -1), vec2i(0), last), 0).rgb;
+        let g = textureLoad(cur, clamp(o + vec2i(-1, 1), vec2i(0), last), 0).rgb;
+        let i = textureLoad(cur, clamp(o + vec2i(1, 1), vec2i(0), last), 0).rgb;
+        // Neighbours that differ by no more than noise does count; edges do not.
+        let near = 1.0 / (1.0 + 2500.0 * vec4f(differ(b, e), differ(d, e), differ(f, e), differ(h, e)));
+        let far = 0.7 / (1.0 + 2500.0 * vec4f(differ(a, e), differ(c, e), differ(g, e), differ(i, e)));
+        let sum = e + b * near.x + d * near.y + f * near.z + h * near.w + a * far.x + c * far.y + g * far.z + i * far.w;
+        let calm = sum / (1.0 + dot(near, vec4f(1.0)) + dot(far, vec4f(1.0)));
+        // A pixel that stands out from all around it is noise, which sharpening must not lift.
+        let around = (b + d + f + h) * 0.25;
+        let alone = clamp(abs(light(around) - light(e)) / max(light(max(most, e)) - light(min(least, e)), 1e-3), 0.0, 1.0);
+        by *= 1.0 - 0.5 * alone;
+        e = mix(e, calm, p.t);
+    }
+    let low = min(least, e) / max(4.0 * most, vec3f(1e-4));
+    let high = (1.0 - max(most, e)) / min(4.0 * least - 4.0, vec3f(-1e-4));
+    let lobes = max(-low, high);
+    let lobe = clamp(max(lobes.r, max(lobes.g, lobes.b)), -0.1875, 0.0) * by;
+    return vec4f((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 1.0);
+}
+fn differ(x: vec3f, y: vec3f) -> f32 { let q = x - y; return dot(q, q); }
