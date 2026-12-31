@@ -1663,7 +1663,7 @@ owns_bottle() { # whether game $1 lives inside a bottle that no other game uses
 running_apps() { # MEGABYTES, tab, NAME: the user's own apps, with all of their helpers
   ps -ww -xo rss=,comm= 2>/dev/null | LC_ALL=C awk '
     match($0, /\/[^\/]+\.app\//) {
-      if ($0 !~ /^ *[0-9]+ (\/Applications\/|\/System\/Applications\/|\/Users\/[^\/]+\/Applications\/|\/Volumes\/)/) next
+      if ($0 !~ /^ *[0-9]+ (\/Applications\/|\/System\/Applications\/|\/System\/(Volumes\/Preboot\/)?Cryptexes\/App\/System\/Applications\/|\/Users\/[^\/]+\/Applications\/|\/Volumes\/)/) next
       name = substr($0, RSTART + 1, RLENGTH - 6); if (name != "Winepress") use[name] += $1 }
     END { for (n in use) printf "%d\t%s\n", use[n] / 1024, n }' | sort -rn
 }

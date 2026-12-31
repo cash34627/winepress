@@ -27,7 +27,7 @@ static NSString *shader = @"#include <metal_stdlib>\nusing namespace metal;\n"
   "  float2 e = abs(fract(at) - 0.5); float line = step(0.46, max(e.x, e.y));\n"
   "  return float4(mix(float3(0.2 + 0.6 * s, 0.3 + 0.4 * fract(s * 7), 0.7 - 0.4 * s), float3(1), line) + n * 1e-9, 1); }\n";
 
-static CAMetalLayer *layer; static id<MTLDevice> device; static id<MTLCommandQueue> queue; static id<MTLRenderPipelineState> pipe;
+static CAMetalLayer *layer; static id<MTLDevice> device; static id<MTLCommandQueue> queue; static id<MTLRenderPipelineState> drawing;
 static volatile double lastGPU; static int passes = 8; static float work = 50;
 static double sum, best; static int frames;
 
@@ -40,7 +40,7 @@ static void frame(double t, BOOL show) {
       r.colorAttachments[0].texture = d.texture; r.colorAttachments[0].loadAction = MTLLoadActionDontCare; r.colorAttachments[0].storeAction = MTLStoreActionStore;
       id<MTLRenderCommandEncoder> e = [b renderCommandEncoderWithDescriptor:r];
       float u[4] = {(float)t, work, 0, 0};
-      [e setRenderPipelineState:pipe]; [e setFragmentBytes:u length:sizeof u atIndex:0]; [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3]; [e endEncoding];
+      [e setRenderPipelineState:drawing]; [e setFragmentBytes:u length:sizeof u atIndex:0]; [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3]; [e endEncoding];
     }
     [b addCompletedHandler:^(id<MTLCommandBuffer> x) { lastGPU = x.GPUEndTime - x.GPUStartTime; }];
     [b presentDrawable:d]; [b commit]; (void)show;
@@ -76,7 +76,7 @@ int main(int argc, char **argv) {
     view.wantsLayer = YES; view.layer = layer; layer.delegate = (id)view; w.contentView = view; [w makeKeyAndOrderFront:nil]; [NSApp activateIgnoringOtherApps:YES];
     NSError *error = nil; id<MTLLibrary> lib = [device newLibraryWithSource:shader options:nil error:&error]; if (!lib) { NSLog(@"%@", error); return 3; }
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new]; d.vertexFunction = [lib newFunctionWithName:@"v"]; d.fragmentFunction = [lib newFunctionWithName:@"f"]; d.colorAttachments[0].pixelFormat = layer.pixelFormat;
-    pipe = [device newRenderPipelineStateWithDescriptor:d error:&error]; if (!pipe) { NSLog(@"%@", error); return 3; }
+    drawing = [device newRenderPipelineStateWithDescriptor:d error:&error]; if (!drawing) { NSLog(@"%@", error); return 3; }
     queue = [device newCommandQueue];
     if (!dlopen(argv[1], RTLD_NOW)) { puts(dlerror()); return 4; }
     NSScreen *s = NSScreen.mainScreen;

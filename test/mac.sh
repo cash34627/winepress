@@ -68,7 +68,7 @@ wp set "$ID" args 45 >> "$OUT/details.log" 2>&1
 open -g -a TextEdit; open -g -a Calculator; open -g -a Safari; sleep 6
 wp apps set TextEdit pause; wp apps set Safari pause; wp apps set Calculator quit
 wp apps > "$OUT/apps.txt"; ps -xo pid=,state=,rss=,comm= | grep '\.app/' > "$OUT/processes.txt"
-is "It sees Safari among the open apps" sh -c "ps -ww -xo rss=,comm= | grep -E '^ *[0-9]+ (/Applications/|/System/Applications/|/Users/[^/]+/Applications/|/Volumes/)' | grep -q '/Safari.app/'"
+is "It sees Safari among the open apps" sh -c "ps -ww -xo rss=,comm= | grep -E '^ *[0-9]+ (/Applications/|/System/Applications/|/System/(Volumes/Preboot/)?Cryptexes/App/System/Applications/|/Users/[^/]+/Applications/|/Volumes/)' | grep -q '/Safari.app/'"
 wp play "$ID" > "$OUT/play.txt" 2>&1 & player=$!
 is "It pauses an app during the game" wait_for 40 paused TextEdit
 is "It pauses Safari too" paused Safari
