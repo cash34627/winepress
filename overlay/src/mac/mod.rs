@@ -107,7 +107,6 @@ fn install_layer() -> bool {
 unsafe extern "C-unwind" fn next_drawable(this: *mut AnyObject, sel: Sel) -> *mut AnyObject {
     let original = NEXT.get().expect("set before use");
     if boost::is_ours(this) { return original(this, sel); }
-    let came = now();
     guarded(|| before_frame(this));
     let asked = now();
     let got = original(this, sel);
@@ -115,7 +114,6 @@ unsafe extern "C-unwind" fn next_drawable(this: *mut AnyObject, sel: Sel) -> *mu
         guarded(|| {
             lock(&WAITS).get_or_insert_default().tick(asked, now());
             lock(&GAME).get_or_insert_default().tick(now());
-            if holds() { lock(&HOLD.0).get_or_insert_default().went_on(now(), now() - came); }
             // Tells Winepress that the game really runs: past any error window.
             static DRAWN: AtomicUsize = AtomicUsize::new(0);
             if DRAWN.load(Relaxed) < 90 && DRAWN.fetch_add(1, Relaxed) == 89 { let _ = std::fs::write(setup().folder.join("drawn"), "1"); }
@@ -153,19 +151,23 @@ unsafe fn before_frame(layer: *mut AnyObject) {
         sys::sleep_until(at);
     }
     if wanted() { boost::prepare(layer); }
-    if holds() { boost::hook(layer); hold_back(); }
+    if holds() { boost::hook(layer); }
 }
 
-/// Waits until the graphics chip is nearly done with the last picture.
+/// The game handed a picture over. Waits until the graphics chip is done with the ones
+/// before it, so that what the game does next is not outdated once it is drawn.
 fn hold_back() {
     let mut hold = lock(&HOLD.0);
-    let until = hold.get_or_insert_default().until(now());
-    if until > 0.0 { static ONCE: AtomicBool = AtomicBool::new(false); if !ONCE.swap(true, Relaxed) { note("Quick response holds frames back"); } }
-    loop {
+    let came = now();
+    let until = came + hold.get_or_insert_default().patience(came);
+    static ONCE: AtomicBool = AtomicBool::new(false);
+    if until > came && !ONCE.swap(true, Relaxed) { note("Quick response holds frames back"); }
+    while until > came && hold.as_ref().is_some_and(|h| h.full()) {
         let left = until - now();
-        if left < 0.0002 || hold.as_ref().is_none_or(|h| h.ahead() == 0) { return; }
+        if left <= 0.0 { if let Some(h) = hold.as_mut() { h.gave_up(); } break; }
         hold = HOLD.1.wait_timeout(hold, std::time::Duration::from_secs_f64(left)).unwrap_or_else(|e| e.into_inner()).0;
     }
+    if let Some(h) = hold.as_mut() { h.went_on(now(), now() - came); }
 }
 
 /// Asks macOS to keep its hands off: no napping, no lumping together of timers.

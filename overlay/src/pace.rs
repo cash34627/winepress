@@ -113,16 +113,18 @@ impl Limiter {
     }
 }
 
-/// Lets the game begin its next frame only once the graphics chip is about to run out
-/// of work. Frames that wait in line for the chip make the game feel late: at 40 FPS
+/// Lets the game begin its next frame only once the graphics chip is down to the one
+/// that was just handed over, so the chip never runs dry. Frames that wait in line for the chip make the game feel late: at 40 FPS
 /// each of them is 25 ms between the hand and the screen, and they gain nothing.
 /// Where the processor needs as long as the chip, a second one in line keeps the
 /// frame rate up, so the line gets longer again when there is no time to spare.
 #[derive(Default)]
 pub struct Hold {
     begun: u64, done: u64, done_at: f64, gap: f64,
-    /// Two frames may wait instead of one: no holding.
+    /// Two frames may be in the works instead of one.
     loose: bool,
+    /// How often waiting led nowhere.
+    stuck: u32,
     sum: (f64, f64), n: u32, dry: u32, stay: u32, patience: u32,
     last: f64,
 }
@@ -137,17 +139,14 @@ impl Hold {
         if self.done_at > 0.0 && gap > 0.0 && gap < 0.25 { self.gap = if self.gap == 0.0 { gap } else { self.gap * 0.8 + gap * 0.2 }; }
         (self.done, self.done_at) = (number, at);
     }
-    /// Until when the picture that the game wants to hand over now should wait: a
-    /// moment before the chip gets free. 0 if it need not.
-    pub fn until(&self, now: f64) -> f64 {
-        let ahead = self.begun - self.done;
-        if self.loose || ahead == 0 || self.gap == 0.0 || now - self.done_at > 0.25 { return 0.0; }
-        let early = (self.gap * 0.12).max(0.002);
-        let free = self.done_at + self.gap * ahead as f64 - early;
-        if free > now { free.min(now + 0.05) } else { 0.0 }
+    /// Whether the game, which just handed a picture over, should wait for the chip.
+    pub fn full(&self) -> bool { self.begun - self.done > 1 + self.loose as u64 }
+    /// How long that may take at most, in seconds. 0 if there is nothing to go by.
+    pub fn patience(&self, now: f64) -> f64 {
+        if self.gap == 0.0 || self.stuck >= 5 || now - self.done_at > 0.25 { 0.0 } else { (self.gap * 1.6 + 0.004).min(0.08) }
     }
-    /// How many are still in the works.
-    pub fn ahead(&self) -> u64 { self.begun - self.done }
+    /// It took longer than that. If that keeps happening, waiting does no good here.
+    pub fn gave_up(&mut self) { self.stuck += 1; }
     /// The game got to go on at `now`, after it stood still for `waited`.
     pub fn went_on(&mut self, now: f64, waited: f64) {
         const WINDOW: u32 = 24;
@@ -728,19 +727,18 @@ mod tests {
         for n in 1..=N {
             let start = now;
             now += wobble(cpu);
-            let asked = now;
             let tell = |h: &mut Hold, told: &mut usize, done: &[f64], now: f64| while *told < done.len() && done[*told] <= now { h.finish(*told as u64, done[*told]); *told += 1; };
-            tell(&mut h, &mut told, &done, now);
-            // It waits until then, or until the last one is done, whichever is first.
-            if hold { let until = h.until(now); if until > now { now = until.min(done[n - 1].max(now)); } }
             // Three pictures to draw on: the third last one has to be done in any case.
             if n > 2 { now = now.max(done[n - 2]); }
-            tell(&mut h, &mut told, &done, now);
-            h.went_on(now, now - asked);
+            let asked = now;
             assert_eq!(h.begin(), n as u64);
             passed = passed.max(now) + wobble(pass_on);
             chip = chip.max(passed) + wobble(gpu);
             done.push(chip);
+            tell(&mut h, &mut told, &done, now);
+            // The news that a picture is done takes a moment as well.
+            while hold && h.full() && h.patience(now) > 0.0 { now = now.max(done[told] + 0.0015); tell(&mut h, &mut told, &done, now); }
+            h.went_on(now, now - asked);
             if n == N / 4 { from = (n, now); }
             if n > N / 4 { lag += chip - start; }
         }
@@ -759,11 +757,13 @@ mod tests {
         }
         // Nothing to go by, or a loading screen: it never waits.
         let mut h = Hold::default();
-        assert_eq!(h.until(1.0), 0.0);
+        assert_eq!(h.patience(1.0), 0.0);
         for n in 1..=5 { assert_eq!(h.begin(), n); h.finish(n, n as f64 * 0.025); }
-        h.begin();
-        assert!(h.until(0.13) > 0.13 && h.until(0.13) < 0.15);
-        assert_eq!(h.until(3.0), 0.0);
+        h.begin(); assert!(!h.full());
+        h.begin(); assert!(h.full() && h.patience(0.13) > 0.025 && h.patience(0.13) < 0.06);
+        assert_eq!(h.patience(3.0), 0.0);
+        for _ in 0..5 { h.gave_up(); }
+        assert_eq!(h.patience(0.13), 0.0);
     }
 
     #[test]

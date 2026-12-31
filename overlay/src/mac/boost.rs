@@ -122,7 +122,21 @@ pub unsafe fn hook(layer: *mut AnyObject) {
     a.set_implementation(std::mem::transmute::<Present, Imp>(present));
     b.set_implementation(std::mem::transmute::<PresentAt, Imp>(present_at));
     c.set_implementation(std::mem::transmute::<PresentAt, Imp>(present_after));
+    if let Some(d) = class.instance_method(sel!(commit)) {
+        let _ = COMMIT.set(std::mem::transmute::<Imp, Commit>(d.implementation()));
+        d.set_implementation(std::mem::transmute::<Commit, Imp>(commit));
+    }
     note("Frame Boost ready");
+}
+
+/// The game's last command buffer that shows a picture, until it is handed over.
+static SHOWS: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
+type Commit = unsafe extern "C-unwind" fn(*mut AnyObject, Sel);
+static COMMIT: OnceLock<Commit> = OnceLock::new();
+unsafe extern "C-unwind" fn commit(this: *mut AnyObject, sel: Sel) {
+    let last = SHOWS.load(Relaxed) == this && SHOWS.compare_exchange(this, std::ptr::null_mut(), Relaxed, Relaxed).is_ok();
+    COMMIT.get().expect("set before use")(this, sel);
+    if last { super::guarded(super::hold_back); }
 }
 
 unsafe extern "C-unwind" fn present(this: *mut AnyObject, sel: Sel, drawable: *mut AnyObject) {
@@ -153,6 +167,7 @@ unsafe fn count(buffer: &AnyObject, drawable: &AnyObject) {
     let layer: *mut AnyObject = msg_send![drawable, layer];
     if layer != super::LAYER_AT.load(Relaxed) { return; }
     let number = lock(&super::HOLD.0).get_or_insert_default().begin();
+    SHOWS.store(buffer as *const AnyObject as *mut AnyObject, Relaxed);
     let done = RcBlock::new(move |_: *mut AnyObject| super::guarded(|| {
         lock(&super::HOLD.0).get_or_insert_default().finish(number, now());
         super::HOLD.1.notify_all();
