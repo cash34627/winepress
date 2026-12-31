@@ -57,10 +57,25 @@ CC
   clang++ -std=c++20 -O2 -w -fno-objc-arc -c "$here/mac.mm" -o "$o/mac.o"
   clang++ -o "$o/scene" "$o/scene.o" "$o/mac.o" "$o/libd3d11.dylib" "$o/libdxgi.dylib" "$o/libwinemetal.dylib" -framework Metal -framework Foundation -Wl,-rpath,"$o"
 )
-if [ -n "${PROBE:-}" ]; then # only: what can this Mac draw, and what does the engine say when nothing is held back?
+upscaler() {
+( cd "$root/overlay" && cargo build --release --locked --lib 2>&1 | tail -4
+  python3 - "$(find "$root" "${CARGO_TARGET_DIR:-$root}" -name flow.rs | head -1)" "$work" <<'P'
+import ast,re,sys
+s=open(sys.argv[1]).read(); m=re.search(r'METAL: &str = ("(?:[^"\\]|\\.)*")',s)
+open(sys.argv[2]+"/flow.metal","w").write(ast.literal_eval(m.group(1)))
+open(sys.argv[2]+"/names.txt","w").write("\n".join(" ".join(x) for x in re.findall(r'\("(\w+)", "(\w+)"\)',s)))
+P
+  clang++ -std=c++20 -O2 -w -fobjc-arc "$here/upscale.mm" -o "$work/upscale" -framework Metal -framework MetalFX -framework QuartzCore -framework Foundation
+  clang++ -std=c++20 -O2 "$here/picture.cpp" -o "$work/picture"; "$work/picture" 2880 1800 4 0 "$out/large.ppm"
+  for noise in 0 10; do
+    "$work/picture" 1440 900 2 $noise "$out/small.ppm"; mkdir -p "$out/n$noise"
+    echo "## The upscaler, 1440x900 to 2880x1800, noise $noise"; echo '```'; "$work/upscale" "$work/flow.metal" "$work/names.txt" "$out/small.ppm" "$out/large.ppm" "$out/n$noise" 2>&1; echo '```'
+    for w in "$out/n$noise"/up*.ppm; do sips -s format jpeg -s formatOptions 80 "$w" --out "${w%.ppm}.jpg" >/dev/null 2>&1 && echo "CROP n$noise-$(basename "$w" .ppm) $(base64 -i "${w%.ppm}.jpg" | tr -d '\n')"; rm -f "$w"; done
+  done )
+}
+if [ -n "${PROBE:-}" ]; then # only: what can this Mac draw, and which upscaler is better?
   clang++ -std=c++20 -O1 -w -fobjc-arc "$here/probe.mm" -o "$work/probe" -framework Metal -framework Foundation; "$work/probe" 2>&1 || true
-  build new; cd "$work/new/o"; echo "--- the trap, everything it says"
-  TRAP=1 DXMT_KEEP_LOADS=1 DXMT_WAIT_FOR_PIPELINES=1 DXMT_LOG_LEVEL=trace perl -e 'alarm 60; exec @ARGV' ./scene 2>&1 | cut -c1-600 | sort | uniq -c | sort -rn | head -60
+  upscaler
   exit 0
 fi
 build old; build new
@@ -73,20 +88,11 @@ for round in 1 2 3; do for v in old new; do for loads in 1 0; do [ $v$loads != o
 done; done; done
 for v in old new; do ( cd "$work/$v/o" && echo "$v" && TRAP=1 DXMT_KEEP_LOADS=0 DXMT_LOG_LEVEL=error perl -e 'alarm 60; exec @ARGV' ./scene 2>&1 | grep -v 'not implemented' | tail -3 ) || true; done
 n=0; for v in old new old new; do n=$((n+1)); ( cd "$work/$v/o" && echo "$v" && DXMT_KEEP_LOADS=0 NEWS=16 SALT=$((n + RANDOM % 1000 * 8)) DXMT_SHADER_CACHE=0 DXMT_LOG_LEVEL=error perl -e 'alarm 60; exec @ARGV' ./scene 130 600 1440 900 "$out/news-$v.ppm" 2>&1 | grep 'new effects\|fail' ) || true; done
-cmp "$out/news-old.ppm" "$out/news-new.ppm" && echo "and the picture is the same afterwards" || true
+cmp "$out/news-old.ppm" "$out/news-new.ppm" || echo "the pictures differ afterwards"
 for v in old new; do ( cd "$work/$v/o" && echo "$v, checked by Metal:" && MTL_DEBUG_LAYER=1 DXMT_KEEP_LOADS=0 DXMT_LOG_LEVEL=error perl -e 'alarm 120; exec @ARGV' ./scene 12 300 1440 900 2>&1 | grep -v 'not implemented' | sort | uniq -c | sort -rn | head -12 ) || true; done
 } | tee "$out/native.md"
 python3 "$here/pictures.py" "$out/old1.ppm" "$out/new1.ppm" "$out/new0.ppm" "$out/shown.png" | tee -a "$out/native.md" || true
 sips -s format jpeg -s formatOptions 60 "$out/shown.png" --out "$out/shown.jpg" >/dev/null 2>&1 && echo "PICTURE $(base64 -i "$out/shown.jpg" | tr -d '\n')"
-( cd "$root/overlay" && cargo build --release --locked --lib 2>&1 | tail -4
-  python3 - "$(find "$root" "${CARGO_TARGET_DIR:-$root}" -name flow.rs | head -1)" "$work" <<'P'
-import ast,re,sys
-s=open(sys.argv[1]).read(); m=re.search(r'METAL: &str = ("(?:[^"\\]|\\.)*")',s)
-open(sys.argv[2]+"/flow.metal","w").write(ast.literal_eval(m.group(1)))
-open(sys.argv[2]+"/names.txt","w").write("\n".join(" ".join(x) for x in re.findall(r'\("(\w+)", "(\w+)"\)',s)))
-P
-  clang++ -std=c++20 -O2 -w -fobjc-arc "$here/upscale.mm" -o "$work/upscale" -framework Metal -framework MetalFX -framework QuartzCore -framework Foundation
-  cd "$work/new/o"; DXMT_LOG_LEVEL=error ./scene 12 1500 1440 900 "$out/small.ppm" >/dev/null 2>&1; DXMT_LOG_LEVEL=error ./scene 12 1500 2880 1800 "$out/large.ppm" >/dev/null 2>&1
-  echo "## The upscaler, 1440x900 to 2880x1800"; echo '```'; "$work/upscale" "$work/flow.metal" "$work/names.txt" "$out/small.ppm" "$out/large.ppm" "$out" 2>&1; echo '```' ) | tee -a "$out/native.md"
-for f in "$out"/up*.ppm "$out"/new*.ppm "$out/old1.ppm" "$out/large.ppm"; do sips -s format png "$f" --out "${f%.ppm}.png" >/dev/null 2>&1 || true; done
+upscaler | tee -a "$out/native.md"
+for f in "$out"/new*.ppm "$out/old1.ppm" "$out/large.ppm"; do sips -s format png "$f" --out "${f%.ppm}.png" >/dev/null 2>&1 || true; done
 find "${out:?}" -maxdepth 1 -name '*.ppm' -delete
