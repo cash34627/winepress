@@ -29,7 +29,6 @@ static NSString *shader = @"#include <metal_stdlib>\nusing namespace metal;\n"
 
 static CAMetalLayer *layer; static id<MTLDevice> device; static id<MTLCommandQueue> queue; static id<MTLRenderPipelineState> drawing;
 static volatile double lastGPU; static int passes = 8; static float work = 50;
-static double sum, best; static int frames;
 
 static void frame(double t, BOOL show) {
   @autoreleasepool {
@@ -53,14 +52,14 @@ static void phase(const char *name, double lasting) {
   while (CACurrentMediaTime() - start < lasting) { frame(CACurrentMediaTime(), YES); n++; }
   NSString *all = [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:@"trace"] encoding:NSUTF8StringEncoding error:nil];
   NSArray *lines = [[all stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsSeparatedByString:@"\n"];
-  double game = 0, shown = 0, wait = 0, cost = 0; int k = 0; NSString *size = @"-"; NSMutableString *way = [NSMutableString string];
-  for (NSString *l in lines) { NSArray *w = [l componentsSeparatedByString:@" "]; if (w.count < 16) continue; [way appendString:[w[3] doubleValue] > 1 ? @"#" : [w[13] intValue] ? @"." : @"-"]; }
+  double game = 0, shown = 0, wait = 0, cost = 0, pure = 0; int k = 0; NSString *size = @"-"; NSMutableString *way = [NSMutableString string];
+  for (NSString *l in lines) { NSArray *w = [l componentsSeparatedByString:@" "]; if (w.count < 18) continue; [way appendString:[w[3] doubleValue] > 1 ? @"#" : [w[13] intValue] ? @"." : @"-"]; }
   for (NSUInteger i = lines.count / 2; i < lines.count; i++) {
-    NSArray *w = [lines[i] componentsSeparatedByString:@" "]; if (w.count < 16) continue;
-    game += [w[1] doubleValue]; shown += [w[3] doubleValue]; wait += [w[7] doubleValue]; cost += [w[11] doubleValue]; size = w[15]; k++;
+    NSArray *w = [lines[i] componentsSeparatedByString:@" "]; if (w.count < 18) continue;
+    game += [w[1] doubleValue]; shown += [w[3] doubleValue]; wait += [w[7] doubleValue]; cost += [w[11] doubleValue]; size = w[15]; pure += [w[17] doubleValue]; k++;
   }
   if (!k) k = 1;
-  printf("| %s | %.0f | %.0f | %.0f | %.1f | %.1f | %s | `%s` |\n", name, n / lasting, game / k, shown / k, wait / k, cost / k, size.UTF8String, way.UTF8String); fflush(stdout);
+  printf("| %s | %.0f | %.0f | %.0f | %.1f | %.1f | %.1f | %s | `%s` |\n", name, n / lasting, game / k, shown / k, wait / k, cost / k, pure / k, size.UTF8String, way.UTF8String); fflush(stdout);
 }
 
 int main(int argc, char **argv) {
@@ -86,7 +85,7 @@ int main(int argc, char **argv) {
       layer.displaySyncEnabled = NO;
       for (int i = 0; i < 60; i++) { frame(CACurrentMediaTime(), NO); if (i % 6 == 5 && lastGPU > 0) { double by = wanted / 1e3 / lastGPU; work = fmin(fmax(work * fmin(fmax(by, 0.4), 2.5), 1), 200000); } }
       layer.displaySyncEnabled = YES;
-      printf("A picture takes the chip %.1f ms (load %.0f)\n\n| Phase | Drawn | Game | On screen | Waiting ms | Our picture ms | Size | Half seconds |\n|---|---|---|---|---|---|---|---|\n", lastGPU * 1e3, work);
+      printf("A picture takes the chip %.1f ms (load %.0f)\n\n| Phase | Drawn | Game | On screen | Waiting ms | Our picture ms | of that drawing | Size | Half seconds |\n|---|---|---|---|---|---|---|---|---|\n", lastGPU * 1e3, work);
       phase("alone", 5); put(@"sync", @"off"); phase("not waiting for the screen", 5); put(@"sync", @"on");
       put(@"boost", @"on"); phase("Frame Boost", 20);
       [[NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/sbin/screencapture"] arguments:@[@"-x", [folder stringByAppendingPathComponent:@"boost.png"]] error:nil terminationHandler:nil] waitUntilExit];

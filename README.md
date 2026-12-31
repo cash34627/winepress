@@ -40,7 +40,7 @@ While a game holds the pointer, as shooters do, the button cannot be clicked by 
 
 In the menu, use the arrow keys or the mouse, and Esc to close it. It also draws the frame rate of the last moments.
 
-The frame rate limit, Quick response, the frame rate display, Frame Boost and the upscaler change right away. The other settings apply after **Restart game**, which is in the same menu. Restarting and quitting there do not save your progress.
+The frame rate limit, Quick response, waiting for the screen, the frame rate display, Frame Boost and the upscaler change right away. The other settings apply after **Restart game**, which is in the same menu. Restarting and quitting there do not save your progress.
 
 If a game stops right away, Winepress tries it once more without this menu.
 
@@ -49,7 +49,7 @@ If a game stops right away, Winepress tries it once more without this menu.
 **Automatic**, which new games start with, works in two steps and aims for 60 FPS:
 
 1. **Before the start**, Winepress looks at the Mac (chip, graphics cores, memory, screen, Low Power Mode, heat) and at the game (its engine, DirectX version and size). From that it picks the graphics engine and how heavy the picture may be. **Before You Play** on the game's page shows what it found and why it chose so. It looks again before every start.
-2. **After each session** of a minute or more it compares that with the real frame rate and changes one thing for the next start. An Unreal or Unity game that can use DirectX 11 and 12 gets a turn with both if the first one is slow, and the faster one stays.
+2. **After each session** of a minute or more it compares that with the real frame rate and changes one thing for the next start: the one that held the game back. If the graphics chip was the limit, the picture gets smaller. If the processor was, there are fewer things to draw. If the game only waited for the screen or kept to a limit of its own, such as 30 FPS, that goes and the picture stays. An Unreal or Unity game that can use DirectX 11 and 12 gets a turn with both if the first one is slow, and the faster one stays.
 
 **Quality**, **Balanced** and **Fastest** set the same things together, and leave them that way:
 
@@ -59,9 +59,10 @@ If a game stops right away, Winepress tries it once more without this menu.
 Also useful:
 
 - **Your Sessions** shows how long you played and the frame rate of each session.
-- **Measured Settings** keeps the frame rate of each combination of settings you played for a minute or more. Click *Use* to go back to the best one. It also tells what the last session was waiting for: the graphics chip, the processor or memory.
+- **Measured Settings** keeps the frame rate of each combination of settings you played for a minute or more. Click *Use* to go back to the best one. It also tells what the last session was waiting for (the graphics chip, the processor, memory, the screen, or a limit in the game itself) and how large the game's pictures really were.
 - **Performance**, in the sidebar, compares the graphics engines on your Mac in about 15 seconds, without showing anything on the screen. The Winepress engine is only used after it drew exactly the same picture there as the standard DXMT, without being clearly slower.
 - **Quick response** keeps fewer pictures waiting, which shortens the delay between your hands and the screen.
+- **Wait for the screen**, when off, lets a game run at 45 FPS that would otherwise drop to 30. Automatic turns it off by itself if that is what held a game back.
 - Winepress warns about Low Power Mode, full memory and a full disk.
 - The first minutes of a new game stutter while shaders are prepared. Judge the speed after that.
 
@@ -75,13 +76,13 @@ Before a game starts, Winepress asks once about each app that uses a lot of memo
 
 Winepress never forces an app to close. Pausing needs the menu inside the game to be on.
 
-### Experimental
+### Smoother and sharper
 
-These are off unless you turn them on, because they cost the game some speed:
+These are off unless you turn them on:
 
-- **Frame Boost** adds pictures whenever the screen refreshes and the game has nothing new. Motion looks smoother, but the game itself does not run faster. *Clean* draws the moment between two real pictures, so everything appears about one frame later. *Low delay* guesses what comes next, and edges of fast objects can shimmer. Winepress measures the game without and with it, and turns it off for the session if the game loses more than 6% of its frame rate.
-- **Winepress upscaler** enlarges and sharpens the finished picture, with AMD's FidelityFX Super Resolution 1.
-- **Force MetalFX** sharpens the picture with Apple's upscaler, also in games without DLSS. It uses DirectX 11, so it is offered for DirectX 10 and 11 games and for Unreal and Unity games.
+- **Frame Boost** shows made pictures between the game's own, so a game that draws 30 can look like 60 on a 60 Hz screen. It starts about four seconds into the game. Making them takes time on the graphics chip, so the game itself draws a few less, and it does not react faster. *Clean* draws the moment between two real pictures, so everything appears about one frame later. *Low delay* guesses what comes next, and edges of fast objects can shimmer. If the chip has little time to spare, Winepress uses a lighter way, and if even that does not get clearly more on the screen, it pauses and tries again later. **Show frame rate** then shows both numbers, such as *30 › 60 FPS*. A game that already keeps up with the screen gains nothing.
+- **Winepress upscaler** lets the game draw a smaller picture, which is faster, and enlarges and sharpens it with AMD's FidelityFX Super Resolution 1. If you turn it on during a game, restart the game.
+- **Force MetalFX** does the same with Apple's upscaler, also in games without DLSS. It uses DirectX 11, so it is offered for DirectX 10 and 11 games and for Unreal and Unity games.
 
 A native Mac version is usually faster still, because Winepress also has to translate Intel code.
 

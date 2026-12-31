@@ -4,13 +4,14 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export MACOSX_DEPLOYMENT_TARGET=14.0
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
-(cd app && cargo build --release --locked --target aarch64-apple-darwin)
+T=${APP_TARGET:-aarch64-apple-darwin} # the tests also run on Macs with an Intel chip
+rustup target add "$T" x86_64-apple-darwin
+(cd app && cargo build --release --locked --target "$T")
 # Games run as Intel programs, so what is loaded into them has to be one too.
 (cd overlay && cargo build --release --locked --lib --target x86_64-apple-darwin)
 A=out/Winepress.app/Contents; R=$A/Resources
 rm -rf out; mkdir -p $A/MacOS $R/metal $R/Source/src $R/Source/overlay $R/Source/speedtest $R/Source/engine
-cp app/target/aarch64-apple-darwin/release/winepress $A/MacOS/Winepress
+cp "app/target/$T/release/winepress" $A/MacOS/Winepress
 cp app/Info.plist $A/; cp app/Winepress.icns README.md $R/; install -m755 winepress $R/
 install -m755 overlay/target/x86_64-apple-darwin/release/libwinepress_overlay.dylib $R/overlay.dylib
 cp speedtest/speedtest.exe $R/; cp engine/x86_64-windows/*.dll $R/metal/; cp engine/COPYING.LIB $R/metal/LICENSE.txt

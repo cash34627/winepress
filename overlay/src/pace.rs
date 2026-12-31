@@ -295,6 +295,8 @@ pub struct Guard {
     /// What failed, until it is certain that the scene did not just get heavier.
     failed: Option<(Run, f64, f64)>,
     pauses: u32, steady: u32,
+    /// The game keeps up with the screen, or nearly.
+    pub idle: bool,
     /// The game gets held to this many frames, which leaves the chip some room.
     cap: f64,
     pub off: bool,
@@ -348,6 +350,9 @@ impl Guard {
             if self.n < SAMPLES { return now; }
             self.alone = self.game / self.n as f64;
             self.cap = room(self.alone, hz);
+            // The screen could not show enough more to be worth it: keep looking.
+            if self.alone * GAIN > hz { self.failed = None; self.idle = true; (self.game, self.n) = (0.0, 0); return now; }
+            self.idle = false;
             let next = match self.failed.take() {
                 None => Run::Full,
                 // The scene had become heavier, it was not Frame Boost.
@@ -587,6 +592,9 @@ mod tests {
         // A lighter one is not held back by the limit of the heavy one.
         let (g, log) = session(|t| if t < 40.0 { 33.0 } else { 50.0 }, [2.0, 0.8], 120);
         assert!(!g.off && log.last().unwrap().1 > 42.0, "{:?} {}", log.last(), g.cap());
+        // A game that nearly keeps up with the screen is left alone, until it does not.
+        let (g, log) = session(|t| if t < 40.0 { 57.0 } else { 40.0 }, [2.0, 0.8], 120);
+        assert!(!g.off && log[..80].iter().all(|l| l.0 == Run::Rest) && log.last().unwrap().0 == Run::Full);
         // Nothing is decided on a loading screen.
         let mut g = Guard::default();
         for _ in 0..100 { assert!(g.update(0.0, 0.0, false, 60.0) == Run::Rest); }

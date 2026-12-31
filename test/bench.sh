@@ -9,8 +9,12 @@ suite=${2:-engines}
 ROOT="$HOME/Library/Application Support/Winepress"; G="$ROOT/games/bench"
 mkdir -p "$HOME/Applications"; [ -d "$HOME/Applications/Winepress.app" ] || ditto "$1" "$HOME/Applications/Winepress.app"
 APP=$HOME/Applications/Winepress.app
+if [ "$(uname -m)" = x86_64 ] && ! grep -q 'an Intel Mac, for tests' "$APP/Contents/Resources/winepress"; then
+  # The engine is an Intel program, so it runs here too, apart from Apple's D3DMetal.
+  sed -i '' -e 's/^is_silicon() {.*/is_silicon() { return 0; # an Intel Mac, for tests/' -e 's/^can_d3dmetal() .*/can_d3dmetal() { false; }/' -e 's/^can_d9vk() .*/can_d9vk() { false; }/' "$APP/Contents/Resources/winepress"
+fi
 wp() { WINEPRESS_HELPER="$APP/Contents/MacOS/Winepress" /bin/bash "$APP/Contents/Resources/winepress" "$@" </dev/null; }
-sw_vers -productVersion; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; system_profiler SPDisplaysDataType | tee "$OUT/graphics.txt"
+sw_vers -productVersion; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; system_profiler SPDisplaysDataType > "$OUT/graphics.txt"
 echo "::group::Setup"; wp setup || exit 1; echo "::endgroup::"
 echo "::group::Speed test"; [ "$suite" = features ] || wp speedtest; cp "$ROOT"/speedtest/*.log "$OUT/"; tail -n 5 "$ROOT"/speedtest/*.log; echo "::endgroup::"
 mkdir -p "$HOME/Bench"; cp "$HERE/game/Bench.exe" "$HOME/Bench/"

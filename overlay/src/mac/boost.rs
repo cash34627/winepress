@@ -39,6 +39,7 @@ static CAP: AtomicU64 = AtomicU64::new(0);
 pub fn cap() -> f64 { f64::from_bits(CAP.load(Relaxed)) }
 /// The upscaler found nothing to enlarge: the game draws all that the screen shows.
 static FULL: AtomicBool = AtomicBool::new(false);
+static IDLE: AtomicBool = AtomicBool::new(false);
 static COSTS: AtomicBool = AtomicBool::new(false);
 static BROKEN: Mutex<Option<String>> = Mutex::new(None);
 static ASKED: Mutex<Option<f64>> = Mutex::new(None);
@@ -48,6 +49,9 @@ pub fn covers() -> bool { VISIBLE.load(Relaxed) }
 /// What one of our pictures costs the graphics chip, in seconds.
 static COST: AtomicU64 = AtomicU64::new(0);
 pub fn cost() -> f64 { f64::from_bits(COST.load(Relaxed)) }
+/// The same without the time that it waited its turn there.
+static PURE: AtomicU64 = AtomicU64::new(0);
+pub fn pure_cost() -> f64 { f64::from_bits(PURE.load(Relaxed)) }
 pub fn resting() -> bool { RESTING.load(Relaxed) }
 pub fn is_ours(layer: *mut AnyObject) -> bool { layer == OURS.load(Relaxed) && !layer.is_null() }
 pub fn shown() -> f64 { if VISIBLE.load(Relaxed) { lock(&SHOWN).as_ref().map(|m| m.fps(now())).unwrap_or(0.0) } else { 0.0 } }
@@ -64,6 +68,7 @@ pub fn note_text() -> String {
     let what = if on { "Frame Boost" } else { "The upscaler" };
     if lock(&BROKEN).is_some() { return format!("{what} does not work in this game."); }
     if on && COSTS.load(Relaxed) { return "The graphics chip has no time left for Frame Boost in this game. A smaller picture gives it some.".into(); }
+    if on && IDLE.load(Relaxed) && !sharp { return "Frame Boost is waiting: the game keeps up with the screen by itself.".into(); }
     if on && resting() && !sharp { return "Measuring the game without Frame Boost first.".into(); }
     let waited = lock(&ASKED).is_some_and(|t| now() - t > 4.0);
     if CAPTURED.load(Relaxed) == 0 { return if waited { format!("{what} needs a restart, or Graphics set to DXMT.") } else { String::new() }; }
@@ -201,11 +206,12 @@ pub fn start() {
 pub fn balance(game: f64) {
     let mut guard = lock(&GUARD);
     let guard = guard.get_or_insert_default();
-    if !boost_on() { *guard = Guard::default(); RESTING.store(true, Relaxed); COSTS.store(false, Relaxed); CAP.store(0, Relaxed); return; }
+    if !boost_on() { *guard = Guard::default(); RESTING.store(true, Relaxed); COSTS.store(false, Relaxed); IDLE.store(false, Relaxed); CAP.store(0, Relaxed); return; }
     if CAPTURED.load(Relaxed) == 0 && lock(&ASKED).is_none_or(|t| now() - t < 1.0) { return; }
     let run = guard.update(game, shown(), VISIBLE.load(Relaxed) && MAKING.load(Relaxed), 1.0 / super::ui::refresh_period());
     LIGHT.store(run == Run::Light, Relaxed);
     RESTING.store(run == Run::Rest, Relaxed);
+    IDLE.store(guard.idle, Relaxed);
     CAP.store(guard.cap().to_bits(), Relaxed);
     if run == Run::Light { note("Frame Boost makes lighter pictures"); }
     if guard.off && !COSTS.swap(true, Relaxed) { note("Frame Boost found no room on the graphics chip and turned itself off"); }
@@ -296,6 +302,8 @@ impl Worker {
             let status: usize = msg_send![&**buffer, status];
             if status < COMPLETED { return true; }
             let end: f64 = msg_send![&**buffer, GPUEndTime];
+            let start: f64 = msg_send![&**buffer, GPUStartTime];
+            PURE.store((end - start).clamp(0.0, 0.5).to_bits(), Relaxed);
             longest = Some((end - began).clamp(0.0, 0.03).max(longest.unwrap_or(0.0)));
             false
         });

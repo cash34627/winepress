@@ -251,8 +251,8 @@ fn trace(game: f64) {
     let load = std::fs::read_to_string(setup().folder.join("load")).unwrap_or_default();
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(setup().folder.join("trace")) {
-        let _ = writeln!(f, "game {game:.1} shown {:.1} frame {:.2} wait {:.2} in-step {:.0} cost {:.2} rest {} size {} load {}",
-            boost::shown(), w.frame * 1e3, w.wait * 1e3, w.in_step, boost::cost() * 1e3, boost::resting() as u8, drawn_size(), load.trim());
+        let _ = writeln!(f, "game {game:.1} shown {:.1} frame {:.2} wait {:.2} in-step {:.0} cost {:.2} rest {} size {} pure {:.2} load {}",
+            boost::shown(), w.frame * 1e3, w.wait * 1e3, w.in_step, boost::cost() * 1e3, boost::resting() as u8, drawn_size(), boost::pure_cost() * 1e3, load.trim());
     }
 }
 
