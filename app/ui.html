@@ -1,0 +1,1096 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Winepress</title>
+<style>
+/* Laid out like the apps that come with macOS: the system's font, accent color and
+   control sizes, a floating sidebar, and settings in grouped lists. */
+:root{color-scheme:light dark;--accent:#007aff;--on:#fff;--page:#fff;--side:#f2f2f5;--ink:rgb(0 0 0/.86);--dim:rgb(0 0 0/.56);--line:rgb(0 0 0/.09);--card:rgb(0 0 0/.035);--field:#fff;--control:#fff;--edge:rgb(0 0 0/.12);--hover:rgb(0 0 0/.05);--track:rgb(0 0 0/.09);--sheet:rgb(250 250 252/.82);--bad:#d70015;--warn:#b25000;--good:#248a3d;--switch:#34c759;--shadow:0 0 0 .5px rgb(0 0 0/.14),0 1px 2px rgb(0 0 0/.1)}
+@media(prefers-color-scheme:dark){:root{--accent:#0a84ff;--page:#1e1e20;--side:#2a2a2d;--ink:rgb(255 255 255/.88);--dim:rgb(255 255 255/.58);--line:rgb(255 255 255/.09);--card:rgb(255 255 255/.055);--field:rgb(255 255 255/.07);--control:rgb(255 255 255/.14);--edge:rgb(255 255 255/.14);--hover:rgb(255 255 255/.07);--track:rgb(255 255 255/.12);--sheet:rgb(46 46 50/.8);--bad:#ff6961;--warn:#ffb340;--good:#30db5b;--switch:#30d158;--shadow:0 0 0 .5px rgb(0 0 0/.5),inset 0 .5px 0 rgb(255 255 255/.16),0 1px 2px rgb(0 0 0/.25)}}
+@supports(color:AccentColor){:root{--accent:AccentColor}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;overflow:hidden}
+body{font:13px/1.4 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;background:var(--page);color:var(--ink);display:flex;-webkit-user-select:none;user-select:none;cursor:default;-webkit-font-smoothing:antialiased}
+body.native{background:transparent}
+h1,h2,h3,p{margin:0}
+h1{font-size:28px;line-height:1.15;font-weight:700;letter-spacing:-.018em;overflow-wrap:anywhere;text-wrap:balance}
+h2{font-size:15px;font-weight:600;letter-spacing:-.01em}
+button,select,input{font:inherit;color:inherit;margin:0}
+svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.dim{color:var(--dim)}
+:focus{outline:none}
+:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:1px}
+
+/* sidebar */
+nav{width:232px;margin:8px 0 8px 8px;border-radius:18px;background:var(--side);display:flex;flex-direction:column;overflow:hidden;flex:none;box-shadow:0 0 0 .5px var(--edge)}
+.native nav{background:color-mix(in srgb,var(--side) 45%,transparent)}
+.glass nav{background:transparent;box-shadow:none}
+#lights{height:44px;flex:none}
+nav .find{margin:0 10px 8px;position:relative}
+nav .find svg{position:absolute;left:8px;top:6px;color:var(--dim)}
+nav .find input{width:100%;height:28px;border:0;border-radius:14px;background:var(--hover);padding:0 10px 0 29px}
+#menu{flex:1;overflow-y:auto;padding:0 10px 10px;scrollbar-width:none}
+#menu::-webkit-scrollbar{display:none}
+#menu h3{font-size:11px;font-weight:600;color:var(--dim);margin:14px 8px 4px}
+.item{display:flex;align-items:center;gap:8px;width:100%;height:30px;padding:0 8px;border:0;border-radius:8px;background:none;text-align:left}
+.item svg{color:var(--accent)}
+.item span:not(.badge){flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item[aria-current=true]{background:var(--accent);color:var(--on)}
+.item[aria-current=true] svg{color:inherit}
+.blur .item[aria-current=true]{background:var(--track);color:inherit}
+.blur .item[aria-current=true] svg{color:var(--accent)}
+.item .tile{width:20px;height:20px;border-radius:5px;font-size:9px}
+.badge{background:var(--bad);color:#fff;font-size:11px;font-weight:600;border-radius:9px;min-width:18px;height:18px;padding:0 5px;display:grid;place-items:center}
+@media(prefers-color-scheme:dark){.badge{color:#2b0003}}
+.live{width:7px;height:7px;border-radius:50%;background:var(--switch);flex:none!important}
+
+/* page */
+main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+.native main{background:color-mix(in srgb,var(--page) 78%,transparent);margin-left:8px;box-shadow:-.5px 0 0 var(--line)}
+#bar{height:52px;flex:none;display:flex;align-items:center;gap:8px;padding:0 16px 0 20px}
+#barTitle{font-weight:600;font-size:15px;opacity:0;transition:opacity .15s;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.scrolled #barTitle{opacity:1}
+.scrolled #bar{box-shadow:0 .5px 0 var(--line)}
+.space{flex:1}
+#scroll{flex:1;overflow-y:auto;padding:4px 32px 96px}
+#scroll>section{max-width:760px;margin:0 auto}
+#scroll>#library{max-width:none}
+.round{height:30px;min-width:30px;padding:0 7px;border:0;border-radius:15px;background:var(--hover);display:inline-flex;align-items:center;justify-content:center;gap:5px}
+.round.wide{padding:0 13px 0 9px}
+.round:hover,.push:hover{filter:brightness(.95)}
+@media(prefers-color-scheme:dark){.round:hover,.push:hover{filter:brightness(1.18)}}
+
+/* controls */
+.push{min-height:28px;padding:3px 14px;border:0;border-radius:14px;background:var(--control);box-shadow:var(--shadow);white-space:nowrap;font-weight:500}
+.push.main{background:var(--accent);color:var(--on);box-shadow:none;font-weight:600}
+.push.red{color:var(--bad)}
+.push.main.red{background:var(--bad);color:#fff}
+@media(prefers-color-scheme:dark){.push.main.red{color:#2b0003}}
+.push:active,.round:active{transform:scale(.97)}
+button:disabled,select:disabled,input:disabled{opacity:.45}
+.play{height:36px;padding:0 22px 0 17px;border-radius:18px;font-size:15px;display:inline-flex;align-items:center;gap:7px}
+.play svg{fill:currentColor;stroke:none;width:14px;height:14px}
+select{appearance:none;-webkit-appearance:none;border:0;background:none;text-align:right;padding:4px 20px 4px 8px;border-radius:7px;max-width:300px;text-overflow:ellipsis;color:var(--dim);background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='14' fill='none' stroke='%238e8e93' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 5l3-3 3 3M2 9l3 3 3-3'/%3E%3C/svg%3E") no-repeat right 5px center}
+select:not(:disabled):hover{background-color:var(--hover)}
+option{color:initial}
+@media(prefers-color-scheme:dark){option{color:#eee;background:#2c2c2e}}
+input[type=text],input[type=password]{border:0;border-radius:7px;background:var(--field);box-shadow:inset 0 0 0 .5px var(--edge);padding:5px 9px;min-width:0}
+input[type=checkbox]{appearance:none;-webkit-appearance:none;width:38px;height:22px;border-radius:11px;background:var(--track);position:relative;flex:none;transition:background .18s}
+input[type=checkbox]::after{content:"";position:absolute;left:2px;top:2px;width:18px;height:18px;border-radius:9px;background:#fff;box-shadow:0 1px 3px rgb(0 0 0/.3);transition:transform .18s}
+input[type=checkbox]:checked{background:var(--switch)}
+input[type=checkbox]:checked::after{transform:translateX(16px)}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--track);border-radius:15px;padding:2px;gap:2px}
+.seg button{border:0;background:none;border-radius:13px;height:27px;font-weight:500}
+.seg button[aria-pressed=true]{background:var(--control);box-shadow:var(--shadow);font-weight:600}
+@media(prefers-color-scheme:dark){.seg button[aria-pressed=true]{background:rgb(255 255 255/.24)}}
+progress{appearance:none;-webkit-appearance:none;height:5px;border:0;border-radius:3px;background:var(--track);overflow:hidden}
+progress::-webkit-progress-bar{background:var(--track)}
+progress::-webkit-progress-value{background:var(--accent);border-radius:3px;transition:width .3s}
+progress:indeterminate{background:linear-gradient(90deg,var(--track) 30%,var(--accent) 50%,var(--track) 70%) 0/200% 100%;animation:slide 1.3s linear infinite}
+progress:indeterminate::-webkit-progress-bar{background:transparent}
+@keyframes slide{from{background-position:100% 0}to{background-position:-100% 0}}
+
+/* grouped lists */
+.group{margin-top:26px}
+.group>h2{margin:0 12px 7px}
+.group>.foot{margin:7px 12px 0;font-size:12px;color:var(--dim)}
+.list{background:var(--card);border-radius:14px}
+.list>*{display:flex;align-items:center;gap:12px;min-height:44px;padding:7px 14px;position:relative}
+.list>*+*::before{content:"";position:absolute;top:0;left:14px;right:14px;height:.5px;background:var(--line)}
+.list>*>:first-child:not(svg){flex:1;min-width:0}
+.list .dim{font-size:12px;display:block;overflow-wrap:anywhere}
+.list input[type=text]{width:min(300px,55%);text-align:left}
+.note{display:flex;gap:11px;align-items:flex-start;background:var(--card);border-radius:14px;padding:12px 14px;margin-top:18px}
+.note>svg{color:var(--warn);margin-top:1px;width:18px;height:18px}
+.note.bad>svg{color:var(--bad)}
+.note>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.note .row{margin-top:9px}
+.ok{color:var(--good)}.warn{color:var(--warn)}.bad{color:var(--bad)}.plain{color:var(--dim)}
+
+/* games */
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:26px 22px;margin-top:22px}
+.game{border:0;background:none;padding:0;text-align:left;min-width:0;border-radius:18px}
+.tile{display:grid;place-items:center;color:#fff;font-weight:700;letter-spacing:-.03em;overflow:hidden;position:relative;flex:none}
+.tile img{width:58%;height:58%;object-fit:contain;filter:drop-shadow(0 3px 7px rgb(0 0 0/.28))}
+.item .tile img{width:86%;height:86%;filter:none}
+.game .tile{aspect-ratio:1;border-radius:18px;font-size:44px;margin-bottom:9px;box-shadow:0 0 0 .5px var(--edge),0 6px 18px rgb(0 0 0/.12);transition:transform .2s}
+.game:hover .tile{transform:scale(1.025)}
+.game b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.game .dim{font-size:12px;display:flex;align-items:center;gap:5px}
+#hero{display:flex;gap:24px;align-items:center;padding-top:6px;position:relative}
+#hero .tile{width:148px;height:148px;border-radius:28px;font-size:52px;box-shadow:0 0 0 .5px var(--edge),0 10px 30px rgb(0 0 0/.18)}
+#hero>div:last-child{min-width:0;flex:1}
+#gInfo{font-size:15px;margin:5px 0 15px;display:block}
+.game .tile img.cover{width:100%;height:100%;object-fit:cover;filter:none}
+#hero .tile img.cover,.item .tile img.cover,#cont .tile img.cover{width:100%;height:100%;object-fit:cover;filter:none}
+.star{position:absolute;right:9px;top:9px;width:24px;height:24px;border-radius:12px;display:grid;place-items:center;background:rgb(0 0 0/.36);color:#ffd60a}
+.star svg{width:13px;height:13px;fill:currentColor}
+.go{position:absolute;right:10px;bottom:10px;width:38px;height:38px;border-radius:19px;border:0;background:rgb(255 255 255/.92);color:#1d1d1f;display:grid;place-items:center;opacity:0;transform:translateY(5px);transition:opacity .16s,transform .16s;box-shadow:0 3px 12px rgb(0 0 0/.3)}
+.go svg{fill:currentColor;stroke:none;margin-left:2px}
+.cell{position:relative;min-width:0}
+.cell .game{width:100%}
+#cont:not([hidden])+.head{margin-top:30px!important}
+.cell .go{bottom:auto;top:calc(var(--side-len) - 48px)}
+.cell:hover .go,.go:focus-visible{opacity:1;transform:none}
+.cell:hover .tile{transform:scale(1.02)}
+.head{display:flex;align-items:center;gap:12px}
+.head h1{flex:1}
+
+/* the game to go on with */
+#cont{position:relative;overflow:hidden;border-radius:24px;margin-top:18px;min-height:212px;display:flex;align-items:flex-end;gap:22px;padding:26px;color:#fff;background:#3a3a40;box-shadow:0 0 0 .5px var(--edge),0 12px 34px rgb(0 0 0/.16);isolation:isolate}
+#cont .art,#backdrop .art{position:absolute;inset:-40px;z-index:-2;background-size:cover;background-position:center 30%}
+#cont .art.soft,#backdrop .art{filter:blur(34px) saturate(1.35)}
+#cont::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(to top,rgb(0 0 0/.66),rgb(0 0 0/.16) 72%)}
+#cont .tile{width:112px;height:112px;border-radius:24px;font-size:42px;box-shadow:0 8px 26px rgb(0 0 0/.35)}
+#cont .what{flex:1;min-width:0}
+#cont .over{font-size:12px;font-weight:600;opacity:.85}
+#cont h2{font-size:26px;letter-spacing:-.018em;line-height:1.15;margin:2px 0 4px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+#cont .last{opacity:.88}
+#cont .push.play{background:#fff;color:#1d1d1f}
+#cont .more{height:36px;padding:0 16px;border-radius:18px;border:0;background:rgb(255 255 255/.2);color:#fff;font-weight:500}
+
+/* behind the game's page */
+#backdrop{position:absolute;left:0;right:0;top:0;height:330px;overflow:hidden;pointer-events:none;opacity:.42;-webkit-mask-image:linear-gradient(#000 30%,transparent);mask-image:linear-gradient(#000 30%,transparent)}
+@media(prefers-color-scheme:dark){#backdrop{opacity:.5}}
+#bar,#scroll{position:relative}
+.scrolled #backdrop{opacity:.16}
+#tabs{margin-top:24px;max-width:380px}
+.why svg{color:var(--accent);width:18px;height:18px}
+.why span b{display:block;font-weight:600}
+.why span{flex:1;min-width:0}
+
+/* frame rate, session by session */
+#chart{display:flex;align-items:flex-end;gap:2px;height:116px;position:relative;margin:6px 14px 4px;min-width:0}
+#chartBox{display:block;padding:12px 0 10px}
+#chart button{flex:0 1 26px;min-width:5px;height:100%;border:0;padding:0;background:none;display:flex;align-items:flex-end;position:relative;border-radius:4px}
+#chart button i{display:block;width:100%;height:var(--h);background:var(--accent);border-radius:4px 4px 0 0;opacity:.82}
+#chart button:hover i,#chart button:focus-visible i{opacity:1}
+#chart .aim{position:absolute;left:0;right:0;height:0;border-top:1px solid var(--dim);opacity:.6;pointer-events:none}
+#chart .aim span{position:absolute;right:0;bottom:2px;font-size:11px;color:var(--dim)}
+#chartText{display:flex;justify-content:space-between;gap:12px;padding:0 14px;min-height:18px;font-size:12px;color:var(--dim)}
+#chartText b{color:var(--ink);font-weight:600}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:20px}
+.stats>div{background:var(--card);border-radius:14px;padding:11px 14px}
+.stats b{display:block;font-size:20px;letter-spacing:-.015em;font-weight:600}
+.stats span{font-size:12px;color:var(--dim)}
+body dialog{background:color-mix(in srgb,var(--sheet) 40%,var(--page))}
+#roomBox{width:min(500px,90vw)}
+#roomBox .list{margin-bottom:12px;max-height:40vh;overflow:auto}
+#roomBox .list>*{min-height:42px}
+.center{text-align:center;padding-top:12vh;max-width:430px!important}
+.center .mark{width:84px;height:84px;margin:0 auto 20px;border-radius:21px;display:grid;place-items:center;color:#fff;background:linear-gradient(160deg,#c2386f,#6d1238)}
+.center .mark svg{width:42px;height:42px;stroke-width:1.4}
+.center h1{font-size:24px}
+.center p{margin:9px 0 20px;color:var(--dim);font-size:14px}
+.center .row{justify-content:center}
+.center progress{width:100%;margin-top:4px}
+
+/* speed */
+.bar{display:block!important;padding:11px 14px 13px!important}
+.bar .top{display:flex;gap:8px;align-items:baseline}
+.bar .top b{font-weight:600}
+.bar .top .fps{margin-left:auto;font-variant-numeric:tabular-nums;font-weight:600}
+.bar i{display:block;height:8px;border-radius:4px;background:var(--track);margin:7px 0 5px;overflow:hidden}
+.bar i::before{content:"";display:block;height:100%;width:var(--w);border-radius:4px;background:color-mix(in srgb,var(--ink) 34%,transparent);transition:width .5s}
+.bar.best i::before{background:var(--accent)}
+.tag{font-size:11px;font-weight:600;color:var(--dim);background:var(--track);border-radius:8px;padding:1px 7px;white-space:nowrap}
+#results b{font-variant-numeric:tabular-nums}
+
+/* what is going on, as a bar that floats over the page */
+#foot{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);max-width:calc(100% - 40px);min-height:44px;display:flex;align-items:center;gap:12px;padding:8px 10px 8px 18px;border-radius:22px;background:var(--sheet);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);box-shadow:0 0 0 .5px var(--edge),0 8px 28px rgb(0 0 0/.18);transition:opacity .25s,transform .25s;z-index:3}
+#foot.idle{opacity:0;pointer-events:none;transform:translate(-50%,12px)}
+#foot #status{padding-right:8px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+#foot progress{width:140px;flex:none}
+#foot.trouble #status::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--bad);margin-right:8px}
+
+dialog{border:0;border-radius:24px;background:var(--sheet);-webkit-backdrop-filter:blur(40px) saturate(1.8);backdrop-filter:blur(40px) saturate(1.8);color:var(--ink);width:min(420px,88vw);max-height:86vh;padding:22px;box-shadow:0 0 0 .5px var(--edge),0 24px 70px rgb(0 0 0/.35)}
+dialog[open]{animation:pop .18s ease-out}
+@keyframes pop{from{opacity:0;transform:scale(.96)}}
+dialog::backdrop{background:rgb(0 0 0/.22)}
+dialog h2{font-size:17px;margin-bottom:6px;overflow-wrap:anywhere}
+dialog p{margin-bottom:18px;overflow-wrap:anywhere}
+dialog input[type=password]{width:100%;margin-bottom:16px;height:30px}
+dialog>.row{justify-content:flex-end}
+dialog .push{min-height:32px;border-radius:16px;padding:4px 18px}
+#logBox{width:min(760px,90vw)}
+dialog pre{font:11px/1.55 ui-monospace,Menlo,monospace;max-height:56vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text;margin:10px 0 18px;background:var(--card);border-radius:12px;padding:12px}
+#goBox{width:min(520px,90vw)}
+#goBox .list{margin:4px 0 14px;max-height:30vh;overflow:auto}
+#goBox .list>*{min-height:34px;padding:5px 14px}
+#goBox h3{font-size:12px;font-weight:600;color:var(--dim);margin:0 12px 4px}
+#goBox .size{font-variant-numeric:tabular-nums;color:var(--dim)}
+#drop{position:fixed;inset:10px;z-index:9;display:grid;place-items:center;font-size:22px;font-weight:600;border-radius:20px;background:var(--sheet);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);box-shadow:inset 0 0 0 3px var(--accent);pointer-events:none}
+kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var(--track)}
+#history time{color:var(--dim);font-size:12px;white-space:nowrap}
+@media(max-width:900px){#hero .tile{width:112px;height:112px;border-radius:22px;font-size:40px}#scroll{padding-left:22px;padding-right:22px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:.01s!important}}
+@media(prefers-reduced-transparency:reduce){body.native{background:var(--page)}.native nav,.glass nav{background:var(--side)}.native main{background:var(--page)}#foot,dialog,#drop{background:var(--page);-webkit-backdrop-filter:none;backdrop-filter:none}}
+</style>
+<svg hidden>
+  <symbol id="i-grid" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1.4"/><rect x="9" y="2" width="5" height="5" rx="1.4"/><rect x="2" y="9" width="5" height="5" rx="1.4"/><rect x="9" y="9" width="5" height="5" rx="1.4"/></symbol>
+  <symbol id="i-speed" viewBox="0 0 16 16"><path d="M3.2 12.6a6.3 6.3 0 1 1 9.6 0M8 8.8l2.7-3.3"/><circle cx="8" cy="9" r="1"/></symbol>
+  <symbol id="i-health" viewBox="0 0 16 16"><path d="M1.5 8.5h3L6.3 4l3 8 1.9-3.5h3.3"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.8M8 12.4v1.8M1.8 8h1.8M12.4 8h1.8M3.6 3.6l1.3 1.3M11.1 11.1l1.3 1.3M12.4 3.6l-1.3 1.3M4.9 11.1l-1.3 1.3"/></symbol>
+  <symbol id="i-store" viewBox="0 0 16 16"><path d="M3 5.5h10l-.7 8H3.7zM5.6 5.5V4.6a2.4 2.4 0 0 1 4.8 0v.9"/></symbol>
+  <symbol id="i-find" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.3"/><path d="M10.3 10.3L14 14"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+  <symbol id="i-back" viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 16 16"><path d="M3.5 1.9c0-.7.8-1.1 1.4-.8l9 5.9c.6.4.6 1.3 0 1.7l-9 5.9c-.6.4-1.4 0-1.4-.8z"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2.2l6.3 11.2H1.7zM8 6.6v3.2M8 11.6v.1"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M5.2 8.3l1.9 1.9 3.7-4.2"/></symbol>
+  <symbol id="i-bad" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.7v4M8 11.2v.1"/></symbol>
+  <symbol id="i-note" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M8 7.4v3.8M8 4.8v.1"/></symbol>
+  <symbol id="i-star" viewBox="0 0 16 16"><path d="M8 1.9l1.8 3.8 4.1.5-3 2.9.8 4.1L8 11.2l-3.7 2 .8-4.1-3-2.9 4.1-.5z"/></symbol>
+  <symbol id="i-apps" viewBox="0 0 16 16"><rect x="1.8" y="2.6" width="9" height="7" rx="1.8"/><path d="M13 5.4a1.8 1.8 0 0 1 1.2 1.7v4.4a1.9 1.9 0 0 1-1.9 1.9H7a1.8 1.8 0 0 1-1.7-1.2M5.2 5v2.3M7.4 5v2.3"/></symbol>
+  <symbol id="i-mac" viewBox="0 0 16 16"><rect x="2.6" y="3" width="10.8" height="7.4" rx="1.4"/><path d="M1.2 12.9h13.6"/></symbol>
+  <symbol id="i-game" viewBox="0 0 16 16"><path d="M5 4.6h6a3.6 3.6 0 0 1 3.5 3l.4 2.5a1.8 1.8 0 0 1-3.2 1.4l-.9-1.2H5.2l-.9 1.2a1.8 1.8 0 0 1-3.2-1.4l.4-2.5a3.6 3.6 0 0 1 3.5-3zM5.6 6.6v2M4.6 7.6h2M10.6 7.6v.1"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.6"/><path d="M6.3 1.8V4M9.7 1.8V4M6.3 12v2.2M9.7 12v2.2M1.8 6.3H4M1.8 9.7H4M12 6.3h2.2M12 9.7h2.2"/></symbol>
+  <symbol id="i-picture" viewBox="0 0 16 16"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2"/><path d="M2.2 11l3.3-3.3 2.6 2.6 2-2 3.6 3.4"/><circle cx="10.6" cy="5.8" r=".9"/></symbol>
+  <symbol id="i-glass" viewBox="0 0 16 16"><path d="M4.6 1.8h6.8c.6 3.8-.4 6.8-3.4 6.8S4 5.6 4.6 1.8zM8 8.6v5.6M5.4 14.2h5.2M4.4 5h7.2"/></symbol>
+</svg>
+<nav>
+  <div id="lights"></div>
+  <div class="find"><svg><use href="#i-find"/></svg><input id="find" type="text" placeholder="Search" aria-label="Search games" spellcheck="false"></div>
+  <div id="menu">
+    <button class="item" data-view="library"><svg><use href="#i-grid"/></svg><span>All Games</span></button>
+    <button class="item" id="steam"><svg><use href="#i-store"/></svg><span>Steam</span></button>
+    <h3 id="gamesHead">Games</h3>
+    <div id="shelf"></div>
+    <h3>Winepress</h3>
+    <button class="item" data-view="apps"><svg><use href="#i-apps"/></svg><span>Other Apps</span></button>
+    <button class="item" data-view="speed"><svg><use href="#i-speed"/></svg><span>Performance</span></button>
+    <button class="item" data-view="health"><svg><use href="#i-health"/></svg><span>Health</span><span class="badge" id="badge" hidden></span></button>
+    <button class="item" data-view="settings"><svg><use href="#i-gear"/></svg><span>Settings</span></button>
+  </div>
+</nav>
+<main>
+  <div id="backdrop" hidden><div class="art"></div></div>
+  <div id="bar">
+    <button id="back" class="round" aria-label="Back to all games" hidden><svg><use href="#i-back"/></svg></button>
+    <span id="barTitle"></span><span class="space"></span>
+    <button id="add" class="round wide"><svg><use href="#i-plus"/></svg>Add Game</button>
+  </div>
+  <div id="scroll">
+    <section id="setup" class="center" hidden>
+      <div class="mark"><svg><use href="#i-glass"/></svg></div>
+      <h1>Getting Winepress ready</h1>
+      <p id="setupIntro">This happens once. It downloads the game engine, about 270 MB, and sets up Windows.</p>
+      <button id="doSetup" class="push main" hidden>Continue</button>
+      <progress id="setupBar" max="100" hidden></progress>
+      <p id="setupText" role="status" style="font-size:13px"></p>
+    </section>
+
+    <section id="library" hidden>
+      <div id="cont" hidden></div>
+      <div class="head" id="gridHead" style="margin-top:4px"><h1>All Games</h1><select id="sort" aria-label="Sort games"><option value="played">Recently Played</option><option value="name">Name</option><option value="time">Most Played</option></select></div>
+      <div id="grid"></div>
+      <div id="empty" class="center" style="margin:0 auto" hidden>
+        <div class="mark"><svg><use href="#i-glass"/></svg></div>
+        <h1>Add your first game</h1>
+        <p>Set up Steam to play games you own there, or drag in whatever you downloaded: a zip, a disc image, an installer or a folder.</p>
+        <div class="row"><button id="firstAdd" class="push main">Choose a File…</button><button id="firstSteam" class="push">Set Up Steam</button></div>
+      </div>
+      <p id="noMatch" class="dim" style="margin-top:22px" hidden>No game has that name.</p>
+    </section>
+
+    <section id="side" hidden>
+      <div id="hero"><div class="tile" id="gTile"></div><div>
+        <h1 id="gName"></h1><span id="gInfo" class="dim"></span>
+        <div class="row"><button id="play" class="push main play"><svg><use href="#i-play"/></svg><span id="playText">Play</span></button><button id="favorite" class="round" aria-pressed="false" aria-label="Favorite" style="height:36px;min-width:36px;border-radius:18px"><svg><use href="#i-star"/></svg></button></div>
+      </div></div>
+      <div id="gWarn" class="note" hidden><svg><use href="#i-warn"/></svg><div id="gWarnText"></div></div>
+      <div id="gProblem" class="note bad" hidden><svg><use href="#i-bad"/></svg><div><b>What went wrong last time</b><br><span id="gProblemText"></span><div class="row"><button id="problemReport" class="push">Make a Report</button></div></div></div>
+      <div id="slow" class="note" hidden><svg><use href="#i-warn"/></svg><div><span id="slowText"></span><div class="row"><button id="battery" class="push" hidden>Open Battery Settings</button><button id="closeApps" class="push" hidden>Pause or Quit Other Apps…</button></div></div></div>
+
+      <div class="seg" id="tabs" role="tablist"><button role="tab" data-tab="over">Overview</button><button role="tab" data-tab="tune">Settings</button><button role="tab" data-tab="saves">Saves</button></div>
+
+      <div data-page="over" role="tabpanel">
+        <div class="group" role="group" aria-label="Performance" style="margin-top:20px">
+          <div class="seg" id="presets"><button data-preset="auto">Automatic</button><button data-preset="quality">Quality</button><button data-preset="balanced">Balanced</button><button data-preset="fast">Fastest</button></div>
+          <p id="presetHint" class="foot"></p></div>
+        <div class="group" id="planGroup"><h2>Before You Play</h2><div class="list why" id="plan"></div><p class="foot">Checked again before every start, and corrected by how the game really runs.</p></div>
+        <div class="group" id="measured"><h2>Your Sessions</h2>
+          <div class="stats" id="stats" style="margin:0 0 10px"></div>
+          <div class="list" id="chartList"><div id="chartBox"><div id="chartText"><span id="chartSay"></span><span id="chartWhen"></span></div><div id="chart"></div></div></div>
+          <p id="noResults" class="foot">Play for two minutes and your frame rate appears here.</p>
+          <p id="limitedBy" class="foot" hidden></p></div>
+        <div class="group" id="comboGroup"><h2>Measured Settings</h2><div class="list" id="results"></div></div>
+      </div>
+
+      <div data-page="tune" role="tabpanel" hidden>
+      <div class="group" style="margin-top:20px"><h2>Picture and Speed</h2><div class="list">
+        <label><span>Picture size</span><select id="sSpeed"><option value="normal">Full</option><option value="faster">Smaller, faster</option><option value="fastest">Smallest, fastest</option></select></label>
+        <label id="tuneRow"><span>Unreal tuning<span class="dim">Turns down shadows, fog and plants that cost the most</span></span><select id="sTune"><option value="off">Off</option><option value="light">Light</option><option value="strong">Strong</option><option value="max">Maximum</option></select></label>
+        <label><span>Frame rate limit</span><select id="sLimit"><option value="0">Off</option><option>30</option><option>40</option><option>60</option><option>90</option><option>120</option></select></label>
+        <label><span>Quick response<span class="dim">Less delay, sometimes fewer frames</span></span><input id="sQuick" type="checkbox"></label>
+      </div></div>
+
+      <div class="group"><h2>In the Game</h2><div class="list">
+        <label><span>Winepress menu<span class="dim">Change settings while you play. Turn off if a game does not start.</span></span><input id="sOverlay" type="checkbox"></label>
+        <label><span>Menu button<span class="dim">Sits at the edge of the screen. Drag it wherever it suits you.</span></span><select id="sButton"><option value="on">Always there</option><option value="auto">Only with the pointer</option><option value="off">Hidden</option></select></label>
+        <label><span>Show frame rate</span><input id="sFps" type="checkbox"></label>
+        <label><span>Apple’s detailed graphics display</span><input id="sHud" type="checkbox"></label>
+      </div><p id="menuHint" class="foot"><kbd>Option</kbd> <kbd>Esc</kbd> opens the menu as well. Esc alone always belongs to the game.</p></div>
+
+      <div class="group"><h2>Game</h2><div class="list">
+        <label><span>Name</span><input id="sName" type="text"></label>
+        <div><span>Picture in the library</span><button id="noCover" class="push">Remove</button><button id="cover" class="push">Choose…</button></div>
+        <label><span>Graphics</span><select id="sMode"><option value="auto">Automatic</option><option value="d3dmetal">Apple D3DMetal (DirectX 11, 12)</option><option value="dxmt">Winepress engine (DirectX 10, 11)</option><option value="dxvk">DXVK (DirectX 10, 11)</option><option value="d9vk">D9VK (DirectX 8, 9)</option><option value="wined3d">WineD3D (older)</option></select></label>
+        <label id="programRow" hidden><span>Program to start</span><select id="sProgram"></select></label>
+        <label><span>Launch options</span><input id="sArgs" type="text" spellcheck="false" placeholder="-windowed"></label>
+        <div><span>Last launch log</span><button id="log" class="push">Show</button></div>
+      </div></div>
+
+      <div class="group"><h2>Experimental</h2><div class="list">
+        <label><span>Frame Boost<span class="dim">Adds in-between frames. It measures its own cost and turns itself off if the game gets slower.</span></span><select id="sBoost"><option value="off">Off</option><option value="on">Clean</option><option value="early">Low delay</option></select></label>
+        <label><span>Winepress upscaler<span class="dim">Sharpens a smaller picture. Costs some speed.</span></span><input id="sSharp" type="checkbox"></label>
+        <label id="upscaleRow"><span>Force MetalFX<span class="dim">For games without DLSS. Uses DirectX 11.</span></span><input id="sUpscale" type="checkbox"></label>
+        <label class="metal"><span>MetalFX in place of DLSS<span class="dim">Only for games with DLSS, macOS 26 or newer</span></span><input id="sMetalfx" type="checkbox"></label>
+        <label class="metal"><span>Ray tracing<span class="dim">Already on for M3 and newer</span></span><input id="sDxr" type="checkbox"></label>
+      </div></div>
+      <div class="group"><button id="remove" class="push red">Remove from Library…</button></div>
+      </div>
+
+      <div data-page="saves" role="tabpanel" hidden>
+        <div class="group" style="margin-top:20px"><div class="list"><div><span>Copies of your saves<span class="dim">Made after every session in which something changed. The last ten stay.</span></span><button id="copySaves" class="push main">Copy Now</button></div></div></div>
+        <div class="group"><div class="list" id="copies"></div><p id="noCopies" class="foot" hidden>No copies yet. The first one is made after you play.</p>
+        <p id="sharedWith" class="foot" hidden></p>
+        <p class="foot">Going back copies the present state first, so you can undo it. Saves that a game keeps in its own program folder are not included.</p></div>
+      </div>
+    </section>
+
+    <section id="apps" hidden>
+      <h1>Other Apps</h1>
+      <p class="dim" style="margin-top:6px">What happens to other apps while you play. Paused apps use no processor time, and macOS can move their memory out of the way. They wake up the moment you switch to them, and when the game ends.</p>
+      <div class="group"><h2>Open Right Now</h2><div class="list" id="appList"></div><p class="foot" id="appNote"></p></div>
+      <p class="foot dim" style="margin:14px 12px;font-size:12px">Quit asks an app to close as its own Quit command does, so it can save first, and opens it again after the game. Winepress never forces an app to close.</p>
+    </section>
+
+    <section id="speed" hidden>
+      <h1>Performance</h1>
+      <p class="dim" style="margin-top:6px">How fast each graphics engine draws the same scene on this Mac. The test runs in the background for about 15 seconds, and nothing appears on the screen.</p>
+      <div class="row" style="margin-top:16px"><button id="test" class="push main">Test Again</button><progress id="testBar" max="100" style="width:180px" hidden></progress><span id="testText" class="dim" role="status"></span></div>
+      <div class="group"><div class="list" id="bars"></div><p class="foot" id="speedNote"></p></div>
+    </section>
+
+    <section id="health" hidden>
+      <h1>Health</h1>
+      <p class="dim" id="healthText" style="margin-top:6px" role="status"></p>
+      <div class="group"><div class="list" id="checks"></div></div>
+      <div class="group"><h2>If a game still does not work</h2><div class="list">
+        <div><span>Report<span class="dim">What is wrong, what works, and the latest logs, without your name</span></span><button id="report" class="push">Copy</button><button id="saveReport" class="push">Save…</button></div>
+        <div><span>Repair the engine<span class="dim">Sets Windows and the graphics engines up again. Your games and saves stay.</span></span><button id="repair" class="push">Repair…</button></div>
+      </div></div>
+      <div class="group" id="historyGroup" hidden><h2>Lately</h2><div class="list" id="history"></div></div>
+    </section>
+
+    <section id="settings" hidden>
+      <h1>Settings</h1>
+      <div class="group"><div class="list">
+        <div><span>Version</span><span class="dim" id="version" style="font-size:13px"></span></div>
+        <div><span>DirectX 10 and 11 engine<span class="dim" id="engineText"></span></span></div>
+      </div></div>
+      <div class="group"><div class="list">
+        <div><span>Uninstall Winepress<span class="dim">Removes everything except your games and their saves</span></span><button id="uninstall" class="push red">Uninstall…</button></div>
+      </div></div>
+      <p class="foot dim" style="margin:14px 12px;font-size:12px">Built on open-source work: Wine, DXMT (in Winepress’s own tuned build), DXVK and 7-Zip, plus Apple’s D3DMetal. Their licenses and the changes made to them are inside the app. Winepress is not made by Apple.</p>
+    </section>
+  </div>
+  <footer id="foot" class="idle"><span id="status" role="status">Starting…</span><progress id="work" max="100" hidden></progress><button id="stop" class="push" hidden>Force Quit Games</button><button id="details" class="push" hidden>Details</button></footer>
+</main>
+<div id="drop" hidden>Drop to add</div>
+<dialog id="ask"><h2 id="askTitle"></h2><p id="askText"></p><input id="askInput" type="password" aria-label="Password" hidden><div class="row" id="askButtons"></div></dialog>
+<dialog id="logBox"><h2 id="logTitle">Last launch log</h2><pre id="logText"></pre><div class="row"><button id="logClose" class="push main">Done</button></div></dialog>
+<dialog id="roomBox"><h2 id="roomTitle"></h2><p id="roomText"></p><div class="list" id="roomList"></div>
+  <p class="dim" style="font-size:12px">Paused apps wake up as soon as you switch to them or the game ends. Quit apps can save first and open again afterwards. Winepress remembers your choice under Other Apps.</p>
+  <div class="row"><button id="roomLeave" class="push">Leave All Open</button><button id="roomGo" class="push main">Play</button></div></dialog>
+<dialog id="goBox"><h2>Uninstall Winepress?</h2><p id="goText">Your games stay on this Mac. Everything else goes.</p>
+  <div id="goKeep"><h3>Stays</h3><div class="list" id="goKeepList"></div></div>
+  <h3>Goes</h3><div class="list" id="goList"></div>
+  <div class="list" id="goAllRow" style="margin-bottom:18px"><label><span>Move my games and saves to the Trash as well</span><input id="goAll" type="checkbox"></label></div>
+  <div class="row"><button id="goCancel" class="push">Cancel</button><button id="goNow" class="push main red">Uninstall</button></div></dialog>
+<script>
+const $ = id => document.getElementById(id);
+const API = {dx12:'DirectX 12',dx11:'DirectX 11',dx10:'DirectX 10',dx9:'DirectX 9',dx8:'DirectX 8',dx7:'DirectDraw',opengl:'OpenGL',vulkan:'Vulkan'};
+const MODES = {d3dmetal:'Apple D3DMetal',dxmt:'Winepress engine',dxvk:'DXVK',d9vk:'D9VK',wined3d:'WineD3D'};
+const TESTED = {d3dmetal:'Apple D3DMetal',tuned:'Winepress engine',dxmt:'Standard DXMT',dxvk:'DXVK'};
+const TINTS = [['#d6557f','#7a2048'],['#4aa3b5','#1f5f6b'],['#9a78d6','#5b3f8c'],['#dc9448','#8a4b14'],['#5fae78','#2f6540'],['#6289dc','#2d4f93'],['#d96a5e','#8c2f2f'],['#8a90a0','#51545e']];
+let games = [], selected = null, nextId = 1, modes = [], view = 'library', testing = null, info = {}, tab = 'over';
+const covers = new Map();
+const waiting = new Map(), running = new Set(), icons = new Map();
+
+// ---- talking to the app
+const post = m => window.ipc.postMessage(JSON.stringify(m));
+function request(message, onOutput) {
+  return new Promise(resolve => {
+    const id = nextId++;
+    waiting.set(id, {resolve, onOutput});
+    post({id, ...message});
+  });
+}
+const run = (args, onOutput) => request({args}, onOutput);
+const pick = async prompt => { const r = await request({pick: prompt}); return r.code === 0 ? r.out : null; };
+function receive(m) {
+  if (m.uninstall) { uninstall(); return; }
+  if (m.health) { show('health'); return; }
+  if ('focus' in m) { document.body.classList.toggle('blur', !m.focus); return; }
+  if ('look' in m) { document.body.classList.toggle('native', !!m.look); document.body.classList.toggle('glass', m.look === 'glass'); return; }
+  if ('drag' in m) { $('drop').hidden = !m.drag; return; }
+  if (m.open) { $('drop').hidden = true; openFiles(m.open); return; }
+  const w = waiting.get(m.id);
+  if (!w) return;
+  if (m.done) { waiting.delete(m.id); w.resolve(m); } else if (w.onOutput) w.onOutput(m.out);
+}
+// The page covers the title bar, so it moves the window itself.
+document.addEventListener('mousedown', e => { if (e.button === 0 && e.target.closest('#bar,#lights') && !e.target.closest('button')) post({drag: true}); });
+document.addEventListener('dblclick', e => { if (e.target.closest('#bar,#lights') && !e.target.closest('button')) post({zoom: true}); });
+
+// ---- small helpers
+const make = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+function symbol(name) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), u = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  u.setAttribute('href', '#i-' + name); s.append(u); s.setAttribute('aria-hidden', 'true');
+  return s;
+}
+const lines = out => out.split('\n').filter(l => l.trim() && !/^(PROGRESS |ADDED |NEEDS |TRY |PLAIN$|RESULT |ENGINE |WHY |KEPT |LEFT |PLAN |SAVE |SHARED )/.test(l));
+const lastLine = out => (lines(out).pop() || '').replace(/^(Error|Warning): /, '');
+const progress = out => out.trimEnd().split('\n').pop().match(/^PROGRESS (\d+) (.*)/);
+let quiet;
+function status(text, bad, idle) {
+  $('status').textContent = text;
+  $('foot').classList.toggle('trouble', !!bad); $('details').hidden = !bad;
+  clearTimeout(quiet);
+  $('foot').classList.toggle('idle', !text || !!idle);
+  if (!bad && !idle) quiet = setTimeout(settle, 6000);
+}
+// The floating bar goes away by itself once nothing is going on.
+function settle() { if ($('work').hidden && !running.size && !testing && !adding && !$('steam').disabled) $('foot').classList.add('idle'); else quiet = setTimeout(settle, 3000); }
+let lastProblem = '';
+function problem(out) { lastProblem = out.split('\n').filter(l => !l.startsWith('PROGRESS')).join('\n'); status((lines(out).reverse().find(l => l.startsWith('Error: ')) || lastLine(out) || 'Something went wrong.').replace(/^Error: /, ''), true); }
+function ask(title, text, choices, input) {
+  return new Promise(resolve => {
+    $('askInput').hidden = !input; $('askInput').value = '';
+    $('askTitle').textContent = title; $('askText').textContent = text;
+    // As on the Mac: the main button is the last one.
+    $('askButtons').replaceChildren(...choices.map(([label, value, main]) => {
+      const b = make('button', {textContent: label, className: 'push' + (main ? ' main' : '')});
+      b.style.order = main ? 1 : 0;
+      b.onclick = () => { $('ask').close(); resolve(value); };
+      return b;
+    }));
+    $('ask').oncancel = () => resolve(null);
+    $('ask').showModal();
+    // Most of these questions remove something, so Return must not confirm by accident.
+    if (!input) $('askButtons').lastElementChild.focus();
+  });
+}
+function sheet(title, text) { $('logTitle').textContent = title; $('logText').textContent = text; $('logBox').showModal(); }
+
+// ---- getting around
+const TITLES = {library: 'All Games', speed: 'Performance', health: 'Health', settings: 'Settings', apps: 'Other Apps'};
+function show(next, id) {
+  if (!ready) return;
+  if (next !== view && $('foot').classList.contains('trouble')) $('foot').classList.add('idle'); // seen
+  if (next === 'game') { if (id !== selected || view !== 'game') tab = 'over'; selected = id; } else if (next !== 'library') selected = null;
+  const moved = view !== next || next === 'game'; view = next;
+  draw();
+  if (moved) { $('scroll').scrollTop = 0; scrolled(); }
+  if (next === 'game') { showPrograms(); checkUp(); }
+  if (next === 'health') health();
+  if (next === 'speed') lastTest();
+  if (next === 'apps') listApps();
+}
+function scrolled() { document.querySelector('main').classList.toggle('scrolled', $('scroll').scrollTop > (view === 'game' ? 40 : 24)); }
+$('scroll').addEventListener('scroll', scrolled, {passive: true});
+for (const b of document.querySelectorAll('.item[data-view]')) b.onclick = () => { selected = null; show(b.dataset.view); };
+$('back').onclick = () => { selected = null; show('library'); };
+
+// ---- library
+async function refresh(selectId) {
+  const r = await run(['list', '--json']);
+  if (r.code !== 0) return problem(r.out);
+  games = JSON.parse(r.out);
+  if (selectId !== undefined) { selected = selectId; if (ready) view = selectId ? 'game' : 'library'; }
+  if (!games.some(g => g.id === selected)) { selected = null; if (view === 'game') view = 'library'; }
+  draw();
+  showPrograms();
+  loadIcons(); loadCovers();
+}
+async function loadCovers() { // a picture that the game brings or the player chose
+  for (const g of games) {
+    const key = g.cover || '';
+    if (covers.has(g.id) && covers.get(g.id).key === key) continue;
+    covers.set(g.id, {key});
+    const r = await run(['cover', g.id]);
+    if (r.code !== 0 || !r.out.startsWith('data:image/')) { draw(); continue; }
+    const img = new Image(); img.src = r.out.trim();
+    try { await img.decode(); } catch { continue; }
+    covers.set(g.id, {key, src: img.src}); draw();
+  }
+}
+const FIRST = {name: (a, b) => 0, played: (a, b) => (+b.played || 0) - (+a.played || 0), time: (a, b) => (+b.time || 0) - (+a.time || 0)};
+let order = 'played'; try { order = localStorage.getItem('order') || order; } catch { /* a page without a home has no storage */ }
+const sorted = list => [...list].sort((a, b) => (b.favorite === 'on') - (a.favorite === 'on') || FIRST[order](a, b) || a.name.localeCompare(b.name));
+const long = s => s < 3600 ? Math.max(1, Math.round(s / 60)) + ' min' : Math.floor(s / 3600) + ' h ' + (Math.round(s % 3600 / 60) ? Math.round(s % 3600 / 60) + ' min' : '');
+const relative = new Intl.RelativeTimeFormat('en', {numeric: 'auto'});
+const ago = at => { const m = Math.round((Date.now() / 1000 - at) / 60); return m < 1 ? 'just now' : m < 60 ? relative.format(-m, 'minute') : m < 1380 ? relative.format(-Math.round(m / 60), 'hour') : relative.format(-Math.round(m / 1440), 'day'); };
+const sessionsOf = g => (g.sessions || '').split('\n').filter(Boolean).map(l => { const [at, secs, fps, low, mode] = l.split(' '); return {at: +at, secs: +secs, fps: +fps, low: +low, mode}; });
+const artOf = g => { // what stands behind a game: its picture, or the colors of its icon
+  const c = covers.get(g.id), art = make('div', {className: 'art'});
+  if (c && c.src) art.style.backgroundImage = 'url(' + c.src + ')'; else { art.classList.add('soft'); art.style.background = tile(g).style.background; }
+  return art;
+};
+async function loadIcons() {
+  for (const g of games) {
+    if (icons.has(g.id)) continue;
+    icons.set(g.id, null);
+    const r = await run(['icon', g.id]);
+    if (r.code !== 0 || !r.out.trim()) continue;
+    const img = new Image(); img.src = 'data:image/x-icon;base64,' + r.out.trim();
+    try { await img.decode(); } catch { continue; }
+    icons.set(g.id, {src: img.src, tint: tintOf(img)});
+    draw();
+  }
+}
+function tintOf(img) { // a soft background that suits the icon
+  try {
+    const c = make('canvas', {width: 24, height: 24}), x = c.getContext('2d'); x.drawImage(img, 0, 0, 24, 24);
+    const d = x.getImageData(0, 0, 24, 24).data; let r = 0, g = 0, b = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) { const w = d[i + 3] / 255 * (.15 + (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2])) / 255); r += d[i] * w; g += d[i + 1] * w; b += d[i + 2] * w; n += w; }
+    if (!n) return null;
+    const mix = (k, t) => 'rgb(' + [r, g, b].map(v => Math.round(v / n * k + t * (1 - k))).join(' ') + ')';
+    return [mix(.42, 255), mix(.72, 90)];
+  } catch { return null; }
+}
+function tile(g) {
+  const icon = icons.get(g.id), t = make('div', {className: 'tile'});
+  const [a, b] = icon && icon.tint || TINTS[[...g.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % TINTS.length];
+  t.style.background = 'linear-gradient(160deg,' + a + ',' + b + ')'; t.setAttribute('aria-hidden', 'true');
+  const cover = covers.get(g.id);
+  if (cover && cover.src) t.append(make('img', {src: cover.src, alt: '', className: 'cover'}));
+  else if (icon) t.append(make('img', {src: icon.src, alt: ''}));
+  else t.textContent = g.name.split(/\s+/).map(w => [...w][0]).filter(Boolean).slice(0, 2).join('').toUpperCase();
+  return t;
+}
+async function showPrograms() { // lets a wrong guess be corrected
+  const id = selected;
+  $('programRow').hidden = true;
+  if (!id) return;
+  const r = await run(['programs', id]);
+  if (r.code !== 0 || id !== selected) return;
+  const p = JSON.parse(r.out);
+  if (p.all.length < 2) return;
+  if (!p.all.includes(p.now)) p.all.unshift(p.now);
+  $('sProgram').replaceChildren(...p.all.map(f => new Option(f.split('/').pop(), f, false, f === p.now)));
+  $('programRow').hidden = false;
+}
+const forced = g => g.upscalable && g.upscale === 'on';
+const modeOf = g => forced(g) ? 'dxmt' : g.mode && g.mode !== 'auto' ? g.mode : g.auto;
+const bestFps = g => { const f = (g.results || '').split('\n').filter(Boolean).map(l => +l.split(' ')[1]); return f.length ? Math.max(...f) : 0; };
+function draw() {
+  const find = $('find').value.trim().toLowerCase(), shown = sorted(games.filter(g => g.name.toLowerCase().includes(find)));
+  for (const id of ['library', 'speed', 'health', 'settings', 'apps']) $(id).hidden = !ready || view !== id;
+  $('empty').hidden = games.length > 0; $('gridHead').hidden = !games.length;
+  $('noMatch').hidden = !games.length || shown.length > 0;
+  $('gamesHead').hidden = !games.length;
+  for (const b of document.querySelectorAll('.item[data-view]')) b.setAttribute('aria-current', ready && view === b.dataset.view);
+  const listed = shown.filter(g => g.id !== 'steam');
+  $('shelf').replaceChildren(...listed.map(g => {
+    const b = make('button', {className: 'item', title: g.name}, tile(g), make('span', {textContent: g.name}));
+    b.setAttribute('aria-current', view === 'game' && g.id === selected);
+    if (running.has(g.id)) b.append(make('i', {className: 'live', title: 'Running'}));
+    b.onclick = () => show('game', g.id); b.ondblclick = () => play(g.id);
+    return b;
+  }));
+  if (view === 'library') $('grid').replaceChildren(...shown.map(g => {
+    const b = make('button', {className: 'game'}, tile(g), make('b', {textContent: g.name, title: g.name}));
+    const fps = bestFps(g);
+    b.append(make('span', {className: 'dim'}, ...(running.has(g.id) ? [make('i', {className: 'live'}), 'Running'] : [(API[g.api] || 'Windows') + (fps ? ' · ' + fps + ' FPS' : '')])));
+    b.onclick = () => show('game', g.id);
+    if (g.favorite === 'on') b.firstElementChild.append(make('span', {className: 'star', title: 'Favorite'}, symbol('star')));
+    const go = make('button', {className: 'go'}, symbol('play')); go.setAttribute('aria-label', 'Play ' + g.name); go.hidden = running.has(g.id);
+    go.onclick = () => play(g.id);
+    return make('div', {className: 'cell'}, b, go);
+  }));
+  if (view === 'library') { drawContinue(find); measureTiles(); }
+  const g = view === 'game' && games.find(x => x.id === selected);
+  $('side').hidden = !g; $('back').hidden = !g;
+  $('stop').hidden = running.size === 0;
+  $('backdrop').hidden = !g;
+  $('barTitle').textContent = g ? g.name : ready ? TITLES[view] || '' : '';
+  if (!g) return;
+  const metal = modeOf(g) === 'd3dmetal', art = artOf(g);
+  $('backdrop').replaceChildren(art);
+  for (const b of $('tabs').children) { b.setAttribute('aria-pressed', b.dataset.tab === tab); b.setAttribute('aria-selected', b.dataset.tab === tab); }
+  for (const p of document.querySelectorAll('[data-page]')) p.hidden = p.dataset.page !== tab;
+  const loved = g.favorite === 'on';
+  $('favorite').setAttribute('aria-pressed', loved); $('favorite').style.color = loved ? '#e6a700' : ''; $('favorite').firstElementChild.style.fill = loved ? 'currentColor' : '';
+  $('noCover').hidden = !(covers.get(g.id) || {}).src; $('sButton').value = g.button || 'on'; $('sButton').disabled = g.overlay === 'off';
+  drawPlan(g); drawSessions(g);
+  $('gTile').replaceWith(Object.assign(tile(g), {id: 'gTile'}));
+  $('gName').textContent = g.name;
+  $('gInfo').textContent = [API[g.api] || 'Graphics not detected', {x64: '64-bit', x86: '32-bit'}[g.arch], MODES[modeOf(g)]].filter(Boolean).join(' · ');
+  const warning = g.anticheat ? g.anticheat + ' blocks this kind of software, so online play will most likely not work.'
+    : g.api === 'dx12' && !modes.includes('d3dmetal') ? 'DirectX 12 games need macOS 15 or newer.' : '';
+  $('gWarn').hidden = !warning; $('gWarnText').textContent = warning;
+  $('gProblem').hidden = !g.problem || running.has(g.id); $('gProblemText').textContent = g.problem || '';
+  $('play').disabled = running.has(g.id); $('playText').textContent = running.has(g.id) ? 'Running' : 'Play';
+  for (const [id, value] of [['sName', g.name], ['sArgs', g.args]]) if (document.activeElement !== $(id)) $(id).value = value;
+  const overlay = g.overlay !== 'off';
+  $('menuHint').hidden = !overlay; $('sOverlay').checked = overlay;
+  $('sBoost').value = overlay && g.boost || 'off'; $('sSharp').checked = overlay && g.sharp === 'on';
+  $('sLimit').value = g.limit || '0'; $('sQuick').checked = g.quick === 'on'; $('sFps').checked = g.fps === 'on';
+  for (const id of ['sBoost', 'sSharp', 'sLimit', 'sQuick', 'sFps']) $(id).disabled = !overlay;
+  $('tuneRow').hidden = !g.tunable; $('sTune').value = g.tune || 'off';
+  const now = preset(g);
+  for (const b of $('presets').children) b.setAttribute('aria-pressed', b.dataset.preset === now);
+  $('presetHint').textContent = now !== 'auto' ? (now ? 'These settings stay as they are.' : 'You chose your own settings.')
+    : g.way === 'try' ? 'Next time Winepress tries its own engine with this game, and keeps it if it is faster.'
+    : g.way === 'try12' ? 'Next time Apple’s engine gets its turn with this game, and Winepress keeps whichever is faster.'
+    : 'Winepress looks at your Mac and the game before the start, then learns from every session. It aims for 60 FPS.';
+  drawResults(g);
+  $('sMode').value = forced(g) ? 'dxmt' : g.mode || 'auto'; $('sMode').disabled = forced(g);
+  $('sSpeed').value = g.speed || 'normal'; $('upscaleRow').hidden = !g.upscalable; $('sUpscale').checked = forced(g);
+  $('sMode').options[0].textContent = 'Automatic (' + MODES[g.auto] + ')';
+  for (const o of $('sMode').options) o.disabled = o.value !== 'auto' && !modes.includes(o.value);
+  $('sHud').checked = g.hud === 'on'; $('sDxr').checked = g.dxr === 'on'; $('sMetalfx').checked = g.metalfx === 'on';
+  document.querySelectorAll('.metal').forEach(e => e.hidden = !metal);
+}
+$('find').oninput = () => { if (view !== 'library') { selected = null; view = 'library'; } draw(); };
+const PRESETS = {quality: 'normal off off off', balanced: 'faster light off off', fast: 'fastest strong off off'};
+const preset = g => /^[1-4]$/.test(g.pilot) ? 'auto' : Object.keys(PRESETS).find(p => PRESETS[p] === [g.speed || 'normal', g.tune || 'off', g.boost || 'off', g.sharp || 'off'].join(' ') && g.upscale !== 'on');
+const SIZES = {normal: 'full picture', faster: 'smaller picture', fastest: 'smallest picture'};
+function limitedBy(g) { // what the last session was waiting for
+  const [gpu, cpu, swap] = (g.load || '').split(' ').map(Number);
+  if (!(gpu > 0)) return '';
+  const why = swap > 4 ? 'Memory was full, which slows everything down. Close other apps before you play.'
+    : gpu >= 88 ? 'The graphics chip was the limit. A smaller picture helps most.'
+    : cpu >= 85 && gpu < 75 ? 'The processor was the limit.' + (g.tunable ? ' Unreal tuning helps most.' : ' The Winepress engine helps most, where the game can use it.')
+    : 'Nothing was at its limit for long.';
+  return 'Last time: graphics chip ' + gpu + '% busy, busiest game thread ' + cpu + '%. ' + why;
+}
+function drawResults(g) { // one line per combination of settings that was played for a while
+  const all = (g.results || '').split('\n').filter(Boolean).map(l => {
+    const [setup, typical, low] = l.split(' '), [mode, speed, tune, upscale, ...extra] = setup.split('.'), boost = extra.includes('boost') ? 'on' : extra.includes('early') ? 'early' : 'off', sharp = extra.includes('sharp');
+    return {setup, typical: +typical, low: +low, text: [MODES[mode] || mode, SIZES[speed], tune !== 'off' && tune + ' tuning', upscale === 'metalfx' && 'MetalFX', boost !== 'off' && 'Frame Boost' + (boost === 'early' ? ' (low delay)' : ''), sharp && 'upscaler'].filter(Boolean).join(', '),
+      now: mode === modeOf(g) && speed === (g.speed || 'normal') && tune === (g.tune || 'off') && (upscale === 'metalfx') === forced(g) && boost === (g.boost || 'off') && sharp === (g.sharp === 'on')};
+  }).sort((a, b) => b.typical - a.typical);
+  $('noResults').hidden = all.length > 0 || sessionsOf(g).length > 0; $('comboGroup').hidden = !all.length;
+  $('limitedBy').textContent = limitedBy(g); $('limitedBy').hidden = !limitedBy(g);
+  $('results').replaceChildren(...all.map(r => {
+    const row = make('div', {}, make('span', {}, make('b', {textContent: r.typical + ' FPS'}), make('span', {className: 'dim', textContent: r.text + '. ' + r.low + ' in busy scenes.'})));
+    if (r.now) row.append(make('span', {className: 'tag', textContent: 'In use'}));
+    else { const b = make('button', {className: 'push', textContent: 'Use'}); b.setAttribute('aria-label', 'Use ' + r.text); b.onclick = () => change(['use', g.id, r.setup]); row.append(b); }
+    return row;
+  }));
+}
+const LEVELS = ['', 'Full size, nothing turned down.', 'Slightly smaller, without effects that are hardly missed.', 'Smaller and lighter, for a steady frame rate.', 'The smallest and lightest there is.'];
+const PLAN_ICONS = {'Your Mac': 'mac', 'This game': 'game', Engine: 'chip', Picture: 'picture', Memory: 'chip'};
+function drawPlan(g) { // what Winepress makes of this Mac and this game, and why
+  const auto = preset(g) === 'auto';
+  const rows = (g.plan || '').split('\n').map(l => l.split('\t')).filter(l => l.length === 2);
+  if (auto && !rows.length) rows.push(['This game', 'Winepress looks at this Mac and this game right before the next start, and shows here what it chose and why.']);
+  $('planGroup').hidden = !rows.length;
+  $('plan').replaceChildren(...rows.filter(([t]) => auto || t !== 'Picture' && t !== 'Memory').map(([title, text]) => {
+    if (title === 'Picture' && g['plan.level'] && g.pilot !== g['plan.level']) text = LEVELS[g.pilot] + ' Learned from your sessions.';
+    if (title === 'Engine' && (forced(g) || g.mode && g.mode !== 'auto')) text = MODES[modeOf(g)] + ', as you chose.';
+    return make('div', {}, symbol(PLAN_ICONS[title] || 'note'), make('span', {}, make('b', {textContent: title}), text));
+  }));
+}
+function drawSessions(g) {
+  const all = sessionsOf(g), shown = all.filter(s => s.fps > 0).slice(-24), mean = shown.length ? Math.round(shown.reduce((n, s) => n + s.fps * s.secs, 0) / shown.reduce((n, s) => n + s.secs, 0)) : 0;
+  const stat = (value, label) => make('div', {}, make('b', {textContent: value}), make('span', {textContent: label}));
+  $('stats').hidden = !all.length; $('chartList').hidden = !shown.length;
+  if (!all.length) return;
+  $('stats').replaceChildren(stat(long(+g.time || 0), 'played in all'), stat(String(all.length), all.length === 1 ? 'session' : 'sessions'), ...(mean ? [stat(mean + ' FPS', 'on average')] : []));
+  if (!shown.length) return;
+  const top = Math.max(60, ...shown.map(s => s.fps)) * 1.12;
+  const say = s => { $('chartSay').replaceChildren(make('b', {textContent: s.fps + ' FPS'}), ', ' + s.low + ' in busy scenes, ' + (MODES[s.mode] || s.mode)); $('chartWhen').textContent = long(s.secs) + ', ' + ago(s.at); };
+  const aim = make('div', {className: 'aim'}, make('span', {textContent: '60 FPS'})); aim.style.bottom = 60 / top * 100 + '%';
+  $('chart').replaceChildren(...shown.map(s => {
+    const bar = make('i'), b = make('button', {}, bar); bar.style.setProperty('--h', Math.max(2, s.fps / top * 100) + '%');
+    b.setAttribute('aria-label', s.fps + ' FPS, ' + long(s.secs) + ', ' + ago(s.at)); b.onpointerenter = b.onfocus = () => say(s); b.onpointerleave = b.onblur = () => say(shown.at(-1));
+    return b;
+  }), aim);
+  say(shown.at(-1));
+}
+function drawContinue(find) {
+  const g = [...games].filter(x => x.played && x.id !== 'steam').sort(FIRST.played)[0], box = $('cont');
+  box.hidden = !g || !!find || !games.length;
+  if (box.hidden) return;
+  const last = sessionsOf(g).at(-1), on = running.has(g.id);
+  const go = make('button', {className: 'push play'}, symbol('play'), on ? 'Running' : 'Play'); go.disabled = on; go.onclick = () => play(g.id);
+  const more = make('button', {className: 'more', textContent: 'Details'}); more.onclick = () => show('game', g.id);
+  box.replaceChildren(artOf(g), tile(g), make('div', {className: 'what'}, make('div', {className: 'over', textContent: on ? 'Playing now' : 'Continue playing'}), make('h2', {textContent: g.name}),
+    make('div', {className: 'last', textContent: last ? long(last.secs) + ' ' + ago(last.at) + (last.fps ? ', at ' + last.fps + ' FPS' : '') : 'Last opened ' + ago(+g.played)})), make('div', {className: 'row'}, more, go));
+}
+function measureTiles() { const t = $('grid').querySelector('.tile'); if (t && t.offsetHeight) $('grid').style.setProperty('--side-len', t.offsetHeight + 'px'); }
+addEventListener('resize', measureTiles);
+
+async function change(args) { const r = await run(args); if (r.code !== 0) problem(r.out); await refresh(); }
+
+// ---- speed test
+function drawTest(out) {
+  const all = [...out.matchAll(/^RESULT (\S+) (\d+) (\d+) (\d+) ?(.*)$/gm)].map(([, mode, fps, pixels, objects, why]) => ({mode, fps: +fps, pixels, objects, why}));
+  const engine = (out.match(/^ENGINE (\S+)$/m) || [])[1], most = Math.max(1, ...all.map(r => r.fps));
+  $('bars').hidden = !all.length;
+  $('bars').replaceChildren(...all.sort((a, b) => b.fps - a.fps).map(r => {
+    const top = make('div', {className: 'top'}, make('b', {textContent: TESTED[r.mode] || r.mode}));
+    const used = engine === 'tuned' && r.mode === 'tuned' || engine === 'standard' && r.mode === 'dxmt';
+    if (used) top.append(make('span', {className: 'tag', textContent: 'In use for DirectX 10 and 11'}));
+    top.append(make('span', {className: 'fps', textContent: r.fps ? r.fps + ' FPS' : 'Did not run'}));
+    const line = make('i'); line.style.setProperty('--w', r.fps / most * 100 + '%');
+    return make('div', {className: 'bar' + (used ? ' best' : '')}, top, line, make('span', {className: 'dim', textContent: r.fps ? r.pixels + ' FPS with many pixels, ' + r.objects + ' FPS with many objects' : 'It reported: ' + r.why}));
+  }));
+  const d3d = all.find(r => r.mode === 'd3dmetal');
+  $('speedNote').textContent = !all.length ? 'Not tested yet.' : 'The scene uses DirectX 11. ' + (d3d && !d3d.fps ? 'D3DMetal not running it does not affect DirectX 12 games, which reach it another way.' : 'DirectX 12 games start with D3DMetal.');
+}
+async function lastTest() { if (testing) return; const r = await run(['speedtest', '--last']); if (r.code === 0 && !testing) drawTest(r.out); }
+function speedTest(first) {
+  if (testing) return testing;
+  if (running.size) { status('Close the running game first, so that it does not affect the test.', true); return null; }
+  $('test').disabled = true; $('testBar').hidden = false; $('testBar').value = 0;
+  if (first) status('Finding the fastest graphics engine for this Mac…');
+  testing = run(['speedtest'], out => { const p = progress(out); if (p) { $('testBar').value = +p[1]; $('testText').textContent = p[2] + '…'; } drawTest(out); }).then(r => {
+    testing = null; $('test').disabled = false; $('testBar').hidden = true; $('testText').textContent = '';
+    if (r.code !== 0) problem(r.out); else { drawTest(r.out); info.engine = (r.out.match(/^ENGINE (\S+)$/m) || [])[1]; nameEngine(); if (first) status('Winepress is set up for this Mac.'); }
+    if (view === 'health') health();
+    return refresh();
+  });
+  return testing;
+}
+$('test').onclick = () => { speedTest(); };
+
+// ---- playing
+let making = false;
+async function play(id, again) {
+  if (running.has(id) || making) return;
+  const name = games.find(g => g.id === id).name;
+  if (!again) { making = true; const go = await makeRoom(name); making = false; if (!go) return; }
+  running.add(id); draw();
+  if (testing) { status('Starting ' + name + ' in a few seconds, after the speed test…'); await testing; }
+  status('Starting ' + name + '…');
+  const r = await run(['play', id], out => status(lastLine(out)));
+  running.delete(id);
+  await refresh();
+  const pilot = r.out.match(/^PILOT (.+)$/m), why = r.out.match(/^WHY (.+)$/m);
+  if (r.code === 0) status(pilot ? pilot[1] : name + ' closed.');
+  else if (await nextStep(id, name, r.out)) return;
+  else if (/^Error: /m.test(r.out)) problem(r.out);
+  else { lastProblem = r.out; status(why ? name + ': ' + why[1] : name + ' stopped with code ' + r.code + '.', true); }
+  countProblems();
+}
+const PARTS = {vcrun: 'Microsoft Visual C++', d3d: 'a DirectX component from Microsoft', xact: 'DirectX sound from Microsoft', xinput: 'DirectX controller support from Microsoft', physx: 'NVIDIA PhysX', openal: 'OpenAL sound', mfc: 'Microsoft Visual C++'};
+// When a game fails in a way Winepress recognizes, offer the fix. Returns true if it took over.
+async function nextStep(id, name, out) {
+  const needs = out.match(/^NEEDS (.+)$/m), other = out.match(/^TRY (.+)$/m), why = (out.match(/^WHY (.+)$/m) || [])[1] || '';
+  if ($('ask').open) return false;
+  let args;
+  if (needs) {
+    const list = [...new Set(needs[1].split(' ').map(p => PARTS[Object.keys(PARTS).find(k => p.startsWith(k))] || p))].join(' and ');
+    if (!await ask(name + ' needs something else', 'It is missing ' + list + '. Winepress can download and install it, then start the game again.', [['Install and Play', true, true], ['Not Now', false]])) return false;
+    status('Installing ' + list + '. This can take a few minutes…');
+    args = ['fix', id];
+  } else if (/^PLAIN$/m.test(out)) {
+    if (!await ask(name + ' stopped right away', 'It may not support DirectX 11, which Force MetalFX needs. Turn Force MetalFX off and try again?', [['Turn Off and Play', true, true], ['Not Now', false]])) return false;
+    args = ['set', id, 'upscale', 'off'];
+  } else if (other && modes.includes(other[1])) {
+    if (!await ask(name + ' stopped right away', (why ? why + ' ' : '') + 'Try it with ' + MODES[other[1]] + ' instead?', [['Try ' + MODES[other[1]], true, true], ['Not Now', false]])) return false;
+    args = ['set', id, 'mode', other[1]];
+  } else return false;
+  const r = await run(args);
+  if (r.code !== 0) { problem(r.out); return true; }
+  await refresh();
+  play(id, true);
+  return true;
+}
+async function save(key, value) {
+  const r = await run(['set', selected, key, value]);
+  if (r.code !== 0) problem(r.out);
+  refresh();
+}
+
+// ---- other apps
+const CHOICES = [['pause', 'Pause'], ['quit', 'Quit, then reopen'], ['leave', 'Leave alone']];
+const memory = mb => mb >= 1000 ? (mb / 1024).toFixed(1) + ' GB' : mb + ' MB';
+async function openApps() {
+  const r = await run(['apps']);
+  return r.code !== 0 ? [] : r.out.split('\n').map(l => l.split('\t')).filter(l => l.length === 3).map(([mb, choice, name]) => ({mb: +mb, choice, name}));
+}
+function appRow(a, onchange) {
+  const s = make('select', {onchange: () => onchange(s.value)}, ...CHOICES.map(([v, t]) => new Option(t, v)));
+  s.value = a.choice === 'new' ? 'pause' : a.choice; s.setAttribute('aria-label', a.name + ' while you play');
+  return make('div', {}, make('span', {}, a.name, make('span', {className: 'dim', textContent: 'About ' + memory(a.mb) + ' of memory'})), s);
+}
+// Asks once per app, before the game. False if the player changed their mind.
+async function makeRoom(name) {
+  const all = await openApps(), fresh = all.filter(a => a.choice === 'new' && a.mb >= 500).slice(0, 8);
+  if (!fresh.length || document.querySelector('dialog[open]')) return true;
+  const total = fresh.reduce((n, a) => n + a.mb, 0), picked = new Map(fresh.map(a => [a.name, 'pause']));
+  $('roomTitle').textContent = 'Make room for ' + name + '?';
+  $('roomText').textContent = (fresh.length === 1 ? fresh[0].name + ' uses' : 'These apps use') + ' about ' + memory(total) + ' of memory. What should happen while you play?';
+  $('roomList').replaceChildren(...fresh.map(a => appRow(a, v => picked.set(a.name, v))));
+  const how = await new Promise(resolve => {
+    const end = v => { $('roomBox').close(); resolve(v); };
+    $('roomGo').onclick = () => end('go'); $('roomLeave').onclick = () => end('leave'); $('roomBox').oncancel = () => resolve(null);
+    $('roomBox').showModal(); $('roomGo').focus();
+  });
+  if (!how) return false;
+  for (const [app, choice] of picked) await run(['apps', 'set', app, how === 'leave' ? 'leave' : choice]);
+  return true;
+}
+async function listApps() {
+  if (!$('appList').childElementCount) $('appNote').textContent = 'Looking…';
+  const all = await openApps();
+  $('appList').hidden = !all.length;
+  $('appList').replaceChildren(...all.map(a => { const row = appRow(a, async v => { const r = await run(['apps', 'set', a.name, v]); if (r.code !== 0) problem(r.out); });
+    if (a.choice === 'new') { const s = row.lastChild; s.prepend(new Option('Ask before playing', 'new')); s.value = 'new'; s.options[0].disabled = true; } return row; }));
+  $('appNote').textContent = all.length ? 'Music, calls, recordings and downloads are left alone unless you say otherwise.' : 'No app uses much memory right now.';
+}
+
+// ---- saves
+async function listCopies() {
+  const id = selected, r = await run(['saves', id]);
+  if (id !== selected || tab !== 'saves') return;
+  const all = [...r.out.matchAll(/^SAVE (\d+) (\d+)$/gm)], shared = [...r.out.matchAll(/^SHARED (.+)$/gm)].map(m => m[1]);
+  $('copies').hidden = !all.length; $('noCopies').hidden = all.length > 0;
+  $('sharedWith').hidden = !shared.length; $('sharedWith').textContent = 'These copies also hold the saves of ' + shared.join(', ') + ', which shares a Windows folder with this game.';
+  $('copies').replaceChildren(...all.map(([, at, kb]) => {
+    const when = new Date(at * 1000).toLocaleString('en', {weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'});
+    const b = make('button', {className: 'push', textContent: 'Go Back…'}); b.setAttribute('aria-label', 'Go back to ' + when);
+    b.onclick = async () => {
+      if (running.size) return status('Close the running game first.', true);
+      const g = games.find(x => x.id === id);
+      if (!await ask('Go back to ' + when + '?', 'The saves of ' + g.name + (shared.length ? ' and ' + shared.join(', ') : '') + ' return to that moment. Winepress copies the present ones first.', [['Go Back', true, true], ['Cancel', false]])) return;
+      const done = await run(['saves', id, 'restore', at]);
+      if (done.code !== 0) problem(done.out); else status(lastLine(done.out));
+      listCopies();
+    };
+    return make('div', {}, make('span', {}, when, make('span', {className: 'dim', textContent: ago(at) + ', ' + size(+kb)})), b);
+  }));
+}
+for (const b of $('tabs').children) b.onclick = () => { tab = b.dataset.tab; draw(); if (tab === 'saves') listCopies(); };
+$('copySaves').onclick = async () => { $('copySaves').disabled = true; const r = await run(['saves', selected, 'backup']); $('copySaves').disabled = false; if (r.code !== 0) problem(r.out); else status(lastLine(r.out)); listCopies(); };
+$('sort').value = order; $('sort').onchange = e => { order = e.target.value; try { localStorage.setItem('order', order); } catch { /* as above */ } draw(); };
+$('favorite').onclick = () => { const g = games.find(x => x.id === selected); save('favorite', g.favorite === 'on' ? 'off' : 'on'); };
+$('cover').onclick = async () => { const f = await pick('Choose a picture'); if (f) change(['cover', selected, f]); };
+$('noCover').onclick = () => change(['cover', selected, 'none']);
+
+// ---- adding
+// Anything dropped or chosen waits its turn here, also while setup still runs.
+const queue = []; let adding = false, ready = false;
+function openFiles(paths) { queue.push(paths); nextFile(); }
+async function nextFile() {
+  if (!ready) { if (queue.length) $('setupText').textContent ||= 'Your game is added right after this.'; return; }
+  if (adding || !queue.length) { if (queue.length) status('Waiting for the current game to finish…'); return; }
+  adding = true;
+  const paths = queue.shift(), name = paths[0].split('/').pop();
+  status('Looking at ' + name + '…');
+  let r = await add(paths);
+  while (r.code === 4) {
+    const wrong = /did not open/.test(r.out);
+    const go = await ask(wrong ? 'Wrong password' : 'Password needed', name + ' is locked. The page you downloaded it from usually shows the password.', [['Unlock', true, true], ['Cancel', false]], true);
+    const password = $('askInput').value;
+    if (!go || !password) break;
+    r = await add(paths, password);
+  }
+  const added = [...r.out.matchAll(/^ADDED (.+)$/gm)].pop();
+  if (r.code !== 0) problem(r.out); else status(lastLine(r.out));
+  await refresh(added ? added[1] : undefined);
+  adding = false;
+  if (queue.length) nextFile();
+}
+async function add(paths, password) {
+  const r = await run(['open', ...(password ? ['--password', password] : []), ...paths], out => {
+    const p = progress(out);
+    $('work').hidden = !p;
+    if (p) { $('work').value = +p[1]; status(p[2] + ', ' + p[1] + '%'); } else status(lastLine(out));
+  });
+  $('work').hidden = true;
+  return r;
+}
+
+// ---- controls
+const choose = async () => { const f = await pick('Choose the download, installer or game folder'); if (f) openFiles([f]); };
+$('add').onclick = $('firstAdd').onclick = choose;
+$('steam').onclick = async () => {
+  $('steam').disabled = true; status('Preparing Steam…');
+  if (testing) await testing;
+  const r = await run(['steam'], out => { status(lastLine(out)); if (!games.some(g => g.id === 'steam') && /Starting Steam/.test(out)) refresh(); });
+  $('steam').disabled = false;
+  if (r.code === 0) status('Steam closed.'); else problem(r.out);
+  refresh();
+};
+$('play').onclick = () => play(selected);
+$('stop').onclick = async () => { await run(['kill']); status('Games stopped.'); };
+$('log').onclick = async () => { const r = await run(['log', selected]); if (r.code !== 0) return problem(r.out); sheet('Last launch log', r.out); };
+$('details').onclick = () => show('health');
+$('askInput').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('askButtons').firstElementChild.click(); } };
+$('logClose').onclick = () => $('logBox').close();
+$('remove').onclick = async () => {
+  const g = games.find(x => x.id === selected);
+  const choice = g.owned
+    ? await ask('Remove ' + g.name + '?', 'Winepress holds this game’s files and saves. Moving them to the Trash frees up space; the file you downloaded is not affected.', [['Move to Trash', 'files', true], ['Only Hide It', 'hide'], ['Cancel', null]])
+    : await ask('Remove ' + g.name + '?', 'It leaves your library. The game’s files and saves stay on your Mac.', [['Remove', 'hide', true], ['Cancel', null]]);
+  if (!choice) return;
+  const r = await run(choice === 'files' ? ['remove', g.id, '--files'] : ['remove', g.id]);
+  if (r.code !== 0) return problem(r.out);
+  icons.delete(g.id); status('Removed ' + g.name + '.'); refresh(null);
+};
+$('sName').onchange = e => save('name', e.target.value.trim());
+$('sArgs').onchange = e => save('args', e.target.value);
+$('sProgram').onchange = e => { icons.delete(selected); save('program', e.target.value); };
+$('sMode').onchange = e => save('mode', e.target.value);
+for (const [id, key] of [['sSpeed', 'speed'], ['sTune', 'tune'], ['sLimit', 'limit'], ['sBoost', 'boost'], ['sButton', 'button']]) $(id).onchange = e => save(key, e.target.value);
+for (const [id, key] of [['sHud', 'hud'], ['sSharp', 'sharp'], ['sQuick', 'quick'], ['sFps', 'fps'], ['sOverlay', 'overlay'], ['sDxr', 'dxr'], ['sMetalfx', 'metalfx'], ['sUpscale', 'upscale']]) $(id).onchange = e => save(key, e.target.checked ? 'on' : 'off');
+for (const b of $('presets').children) b.onclick = () => change(['preset', selected, b.dataset.preset]);
+async function checkUp() { // what else slows games down right now
+  const r = await run(['checkup']), found = [];
+  if (r.code !== 0) return;
+  const low = /^POWER$/m.test(r.out), full = /^MEMORY$/m.test(r.out), disk = r.out.match(/^DISK (\d+)$/m);
+  if (low) found.push('Low Power Mode is on, so games run much slower.');
+  if (full) found.push('Memory is nearly full.');
+  if (disk) found.push('Only ' + disk[1] + ' GB of disk space is left.');
+  $('slow').hidden = !found.length; $('slowText').textContent = found.join(' '); $('battery').hidden = !low; $('closeApps').hidden = !full;
+}
+$('closeApps').onclick = () => show('apps');
+$('battery').onclick = () => run(['power', 'open']);
+addEventListener('focus', () => { if (ready && view === 'game') checkUp(); if (ready && view === 'apps') listApps(); });
+
+// ---- health
+const FIXES = {setup: 'Install', repair: 'Repair…', speedtest: 'Test', battery: 'Open Settings', game: 'Show'};
+const SAYS = {ok: 'Fine', note: 'For your information', warn: 'Needs a look', bad: 'Problem'};
+const count = n => { $('badge').hidden = !n; $('badge').textContent = n; };
+const countProblems = () => count(games.filter(g => g.problem).length);
+let checking = false;
+async function health() {
+  if (checking) return;
+  checking = true; $('healthText').textContent = 'Checking…';
+  const [r, h] = await Promise.all([run(['health']), run(['history'])]);
+  checking = false;
+  const rows = r.out.split('\n').map(l => l.split('\t')).filter(l => l.length > 2), open = rows.filter(l => l[0] === 'bad' || l[0] === 'warn');
+  count(open.length);
+  $('healthText').textContent = !rows.length ? 'The check did not work. Try again.' : open.length ? (open.length === 1 ? 'One thing needs' : open.length + ' things need') + ' a look.' : 'Everything works.';
+  const rank = {bad: 0, warn: 1, note: 2, ok: 3};
+  $('checks').replaceChildren(...rows.sort((a, b) => rank[a[0]] - rank[b[0]]).map(([state, title, detail, action]) => {
+    const s = symbol(state), row = make('div', {}, s, make('span', {}, title, make('span', {className: 'dim', textContent: detail})));
+    s.setAttribute('class', state === 'note' ? 'plain' : state); s.removeAttribute('aria-hidden'); s.setAttribute('role', 'img'); s.setAttribute('aria-label', SAYS[state]);
+    row.children[1].style.flex = 1;
+    const [what, id] = (action || '').split(' ');
+    if (FIXES[what]) { const b = make('button', {className: 'push', textContent: FIXES[what]}); b.onclick = () => fix(what, id); row.append(b); }
+    return row;
+  }));
+  const past = h.out.split('\n').map(l => l.split('\t')).filter(l => l.length > 3).slice(0, 12);
+  $('historyGroup').hidden = !past.length;
+  $('history').replaceChildren(...past.map(([at, name, , text]) => make('div', {}, make('span', {}, name, make('span', {className: 'dim', textContent: text})), make('time', {textContent: ago(at)}))));
+}
+function fix(what, id) {
+  if (what === 'game') return show('game', id);
+  if (what === 'battery') return run(['power', 'open']);
+  if (what === 'speedtest') { show('speed'); return speedTest(); }
+  if (what === 'repair') return repair();
+  ready = false; start();
+}
+async function repair() {
+  if (running.size || adding || testing) return status('Wait until nothing else is running, then repair.', true);
+  if (!await ask('Repair the engine?', 'Winepress sets Windows and the graphics engines up again, which takes a few minutes. Your games, saves and settings stay.', [['Repair', true, true], ['Cancel', false]])) return;
+  setUp('repair');
+}
+$('repair').onclick = repair;
+async function report(how) {
+  const button = $(how === 'copy' ? 'report' : 'saveReport');
+  button.disabled = true;
+  const r = await run(how === 'copy' ? ['report', '--copy', lastProblem] : ['report', lastProblem]);
+  button.disabled = false;
+  if (how === 'copy') return sheet('Report copied. Paste it where you asked for help.', r.out);
+  const s = await request({save: r.out});
+  if (s.code === 0) status('Report saved.'); else if (s.code === 1) problem(s.out);
+}
+$('report').onclick = () => report('copy');
+$('saveReport').onclick = () => report('save');
+$('problemReport').onclick = async () => { $('problemReport').disabled = true; const r = await run(['report', '--copy', lastProblem]); $('problemReport').disabled = false; sheet('Report copied. Paste it where you asked for help.', r.out); };
+
+// ---- uninstall
+const size = kb => kb >= 1048576 ? (kb / 1048576).toFixed(1) + ' GB' : kb >= 1024 ? Math.round(kb / 1024) + ' MB' : kb + ' KB';
+async function uninstall() {
+  if ($('uninstall').disabled || document.querySelector('dialog[open]')) return;
+  if (adding || settingUp || testing) return status('Wait for the current work to finish, then uninstall.', true);
+  $('uninstall').disabled = true;
+  const list = await run(['uninstall', '--list']);
+  $('uninstall').disabled = false;
+  if (list.code !== 0) return problem(list.out);
+  const rows = kind => list.out.split('\n').map(l => l.split('\t')).filter(l => l[0] === kind);
+  const line = ([, name, kb, where]) => make('div', {}, make('span', {}, name, ...(where ? [make('span', {className: 'dim', textContent: where})] : [])), make('span', {className: 'size', textContent: +kb ? size(+kb) : ''}));
+  $('goAll').checked = false;
+  const all = () => {
+    const keep = $('goAll').checked ? [] : rows('KEEP');
+    $('goKeep').hidden = !keep.length; $('goKeepList').replaceChildren(...keep.map(line));
+    $('goList').replaceChildren(...($('goAll').checked ? rows('KEEP').filter(r => +r[2]).map(r => [r[0], r[1], r[2], 'Moves to the Trash']) : []).concat(rows('REMOVE')).map(line));
+    $('goText').textContent = $('goAll').checked ? 'Everything goes. Games and saves wait in the Trash until you empty it.' : rows('KEEP').length ? 'Your games stay on this Mac, with their saves. Everything else goes.' : 'Everything that belongs to Winepress goes.';
+  };
+  $('goAll').onchange = all; all(); $('goAllRow').hidden = !rows('KEEP').length;
+  const choice = await new Promise(resolve => {
+    $('goNow').onclick = () => { $('goBox').close(); resolve($('goAll').checked ? 'all' : 'keep'); };
+    $('goCancel').onclick = () => { $('goBox').close(); resolve(null); };
+    $('goBox').oncancel = () => resolve(null);
+    $('goBox').showModal(); $('goCancel').focus();
+  });
+  if (!choice) return;
+  $('uninstall').disabled = true; locked(true); status('Uninstalling…');
+  const r = await run(choice === 'all' ? ['uninstall', '--everything'] : ['uninstall'], out => status(lastLine(out)));
+  if (r.code !== 0) { $('uninstall').disabled = false; locked(false); return problem(r.out); }
+  const manual = /drag Winepress itself/.test(r.out), kept = r.out.match(/^KEPT (.+)$/m), left = /^LEFT/m.test(r.out);
+  await ask(manual ? 'One step left' : 'Winepress is uninstalled', [manual && 'Drag the Winepress app itself to the Trash.', left && lastLine(r.out.replace(/^(Winepress was|Almost).*$/gm, '')), kept ? 'Your games are in the folder “Winepress Games” in your home folder. If you install Winepress again, drag them in to play them, saves included.' : 'Empty the Trash to free up the space.'].filter(Boolean).join(' '), [['Quit', true, true]]);
+  post({quit: true});
+}
+$('uninstall').onclick = uninstall;
+
+// ---- start
+let settingUp = false;
+function locked(on) { for (const id of ['add', 'steam', 'test', 'repair']) $(id).disabled = on; }
+async function setUp(how) {
+  ready = false; view = 'library'; draw(); $('setup').hidden = false; locked(true);
+  settingUp = true;
+  $('doSetup').hidden = true; $('setupBar').hidden = false; $('setupBar').removeAttribute('value');
+  status('You can leave this open and do something else.');
+  const r = await run([how === 'repair' ? 'repair' : 'setup'], out => {
+    const p = progress(out);
+    if (p) { $('setupBar').value = +p[1]; $('setupText').textContent = p[2] + ', ' + p[1] + '%'; }
+    else { $('setupBar').removeAttribute('value'); $('setupText').textContent = lastLine(out); }
+  });
+  $('setupBar').hidden = true; settingUp = false;
+  if (r.code !== 0) { $('doSetup').hidden = false; $('doSetup').textContent = 'Try Again'; $('setupText').textContent = ''; return problem(r.out); }
+  start();
+}
+$('doSetup').onclick = () => setUp();
+$('firstSteam').onclick = () => $('steam').click();
+
+const nameEngine = () => $('engineText').textContent = {tuned: 'Winepress’s own tuned build of DXMT', standard: 'The standard DXMT, chosen by the test on this Mac'}[info.engine] || 'Not tested yet';
+async function start() {
+  const r = await run(['status']);
+  if (r.code !== 0) return problem(r.out);
+  info = JSON.parse(r.out);
+  modes = info.modes.split(' ');
+  $('version').textContent = info.version;
+  $('setup').hidden = info.ready; locked(!info.ready);
+  ready = info.ready;
+  if (ready) {
+    status('Ready', false, true); await refresh(); countProblems(); nextFile();
+    // Quick, silent, and once per version: finds out which engine suits this Mac.
+    if (info.tested === false && !queue.length && !adding) speedTest(true);
+    nameEngine();
+    return;
+  }
+  draw(); status('', false, true);
+  if (info.rosetta) return setUp();
+  // Rosetta comes with Apple's own license, so that one needs a yes first.
+  $('setupIntro').textContent = 'This happens once. It installs Rosetta 2 from Apple, then downloads the game engine, about 270 MB. Continuing accepts Apple’s Rosetta license.';
+  $('doSetup').hidden = false;
+}
+post({hello: true});
+start();
+</script>
+</html>

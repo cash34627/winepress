@@ -1,0 +1,7 @@
+*.dll binary
+*.exe binary
+*.zip binary
+*.xz binary
+*.icns binary
+*.profdata binary
+*.ttf binary

@@ -1,0 +1,47 @@
+name: Mac tests
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  download: # the exact file that people install
+    name: Download on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - run: ditto -x -k dist/Winepress.zip unpacked
+      - run: bash test/mac.sh unpacked/Winepress.app
+      - if: always()
+        run: cat results/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.os }}
+          path: results
+  build: # the same app, made from this source with Apple's own tools
+    name: Build from source
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n winepress && /bin/bash -n winepress
+      - run: cargo test --locked
+        working-directory: app
+      - run: cargo test --locked --lib
+        working-directory: overlay
+      - run: bash build.sh
+      - run: ditto -c -k --keepParent out/Winepress.app Winepress-from-source.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Winepress-from-source
+          path: Winepress-from-source.zip

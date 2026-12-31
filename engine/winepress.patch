@@ -1,0 +1,2056 @@
+diff --git a/src/d3d11/d3d11_buffer.cpp b/src/d3d11/d3d11_buffer.cpp
+index c354db3..f96ae1f 100644
+--- a/src/d3d11/d3d11_buffer.cpp
++++ b/src/d3d11/d3d11_buffer.cpp
+@@ -131,19 +131,19 @@ public:
+   staging(UINT Subresource) final {
+     return nullptr;
+   }
+-  Rc<DynamicBuffer>
++  DynamicBuffer *
+   dynamicBuffer(UINT *pBufferLength, UINT *pBindFlags) override {
+     *pBufferLength = desc.ByteWidth;
+     *pBindFlags = desc.BindFlags;
+-    return dynamic_;
++    return dynamic_.ptr();
+   }
+-  Rc<DynamicLinearTexture>
++  DynamicLinearTexture *
+   dynamicLinearTexture(UINT *, UINT *) final {
+-    return {};
++    return nullptr;
+   };
+-  Rc<DynamicBuffer>
++  DynamicBuffer *
+   dynamicTexture(UINT , UINT *, UINT *) final {
+-    return {};
++    return nullptr;
+   };
+ 
+   HRESULT
+diff --git a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
+index a49dd16..27eb231 100644
+--- a/src/d3d11/d3d11_context_def.cpp
++++ b/src/d3d11/d3d11_context_def.cpp
+@@ -15,6 +15,7 @@ struct DynamicBufferAllocation {
+ 
+ struct DeferredContextInternalState {
+   using device_mutex_t = null_mutex;
++  static constexpr bool lends = false;
+   CommandQueue &cmd_queue;
+   Com<MTLD3D11CommandList> current_cmdlist;
+   std::unordered_map<DynamicBuffer *, DynamicBufferAllocation> current_dynamic_buffer_allocations;
+@@ -67,11 +68,11 @@ void DeferredContextBase::UseCopySource(Rc<StagingResource> &staging) {
+ 
+ template <>
+ std::pair<BufferAllocation *, uint32_t>
+-DeferredContextBase::GetDynamicBufferAllocation(Rc<DynamicBuffer> &dynamic) {
++DeferredContextBase::GetDynamicBufferAllocation(DynamicBuffer *dynamic) {
+   D3D11_ASSERT(
+-      ctx_state.current_dynamic_buffer_allocations.contains(dynamic.ptr()) &&
++      ctx_state.current_dynamic_buffer_allocations.contains(dynamic) &&
+       "GetDynamicBufferAllocation() failed on deferred context");
+-  auto &ret = ctx_state.current_dynamic_buffer_allocations.at(dynamic.ptr());
++  auto &ret = ctx_state.current_dynamic_buffer_allocations.at(dynamic);
+   return {ret.allocation, ret.suballocation};
+ }
+ 
+@@ -106,8 +107,8 @@ public:
+   }
+ 
+   void *
+-  MapDynamicBuffer(Rc<DynamicBuffer> &dynamic) {
+-    auto ret = ctx_state.current_dynamic_buffer_allocations.find(dynamic.ptr());
++  MapDynamicBuffer(DynamicBuffer *dynamic) {
++    auto ret = ctx_state.current_dynamic_buffer_allocations.find(dynamic);
+     if (ret != ctx_state.current_dynamic_buffer_allocations.end()) {
+       auto &allocation_state = ret->second;
+       auto allocation = allocation_state.allocation;
+@@ -126,7 +127,7 @@ public:
+     uint32_t id = ctx_state.current_cmdlist->used_dynamic_buffers.size();
+     // track the current allocation in case of a following NO_OVERWRITE map
+     if (ret == ctx_state.current_dynamic_buffer_allocations.end()) {
+-      ctx_state.current_dynamic_buffer_allocations.insert(ret, {dynamic.ptr(), {new_allocation.ptr(), id, 0}});
++      ctx_state.current_dynamic_buffer_allocations.insert(ret, {dynamic, {new_allocation.ptr(), id, 0}});
+     } else {
+       auto previous_allocation_id = ret->second.allocation_id;
+       ctx_state.current_cmdlist->used_dynamic_buffers[previous_allocation_id].latest = false;
+@@ -134,7 +135,7 @@ public:
+     }
+     // collect allocated buffers and recycle them when the command list is released
+     ctx_state.current_cmdlist->used_dynamic_buffers.push_back(
+-        used_dynamic_buffer{dynamic.ptr(), new_allocation, 0, true}
++        used_dynamic_buffer{dynamic, new_allocation, 0, true}
+     );
+     EmitST([allocation = new_allocation, buffer = Rc(dynamic->buffer)](ArgumentEncodingContext &enc) mutable {
+       allocation->useSuballocation(0);
+@@ -160,18 +161,12 @@ public:
+       case D3D11_MAP_READ_WRITE:
+         return E_INVALIDARG;
+       case D3D11_MAP_WRITE_DISCARD: {
+-        if (bind_flag & D3D11_BIND_VERTEX_BUFFER) {
+-          state_.InputAssembler.VertexBuffers.set_dirty();
+-        }
+-        if (bind_flag & D3D11_BIND_CONSTANT_BUFFER) {
+-          for (auto &stage : state_.ShaderStages) {
+-            stage.ConstantBuffers.set_dirty();
+-          }
+-        }
++        if (bind_flag & D3D11_BIND_VERTEX_BUFFER)
++          state_.InvalidateVertexBuffer(pResource);
++        if (bind_flag & D3D11_BIND_CONSTANT_BUFFER)
++          state_.InvalidateConstantBuffer(pResource);
+         if (bind_flag & D3D11_BIND_SHADER_RESOURCE) {
+-          for (auto &stage : state_.ShaderStages) {
+-            stage.SRVs.set_dirty();
+-          }
++          state_.InvalidateShaderResource(pResource);
+         }
+ 
+         pMappedResource->pData = MapDynamicBuffer(dynamic);
+@@ -180,7 +175,7 @@ public:
+         break;
+       }
+       case D3D11_MAP_WRITE_NO_OVERWRITE: {
+-        auto ret = ctx_state.current_dynamic_buffer_allocations.find(dynamic.ptr());
++        auto ret = ctx_state.current_dynamic_buffer_allocations.find(dynamic);
+         if (ret == ctx_state.current_dynamic_buffer_allocations.end()) {
+           ERR("DeferredContext: Invalid NO_OVERWRITE map on deferred context occurs without any prior DISCARD map.");
+           return E_INVALIDARG;
+@@ -203,16 +198,14 @@ public:
+       case D3D11_MAP_READ_WRITE:
+         return E_INVALIDARG;
+       case D3D11_MAP_WRITE_DISCARD: {
+-        for (auto &stage : state_.ShaderStages) {
+-            stage.SRVs.set_dirty();
+-        }
++        state_.InvalidateShaderResource(pResource);
+         Rc<TextureAllocation> new_allocation = dynamic->allocate(ctx_state.cmd_queue.CoherentSeqId());
+         uint32_t id = ctx_state.current_cmdlist->used_dynamic_lineartextures.size();
+         // track the current allocation in case of a following NO_OVERWRITE map
+-        auto ret = ctx_state.current_dynamic_texture_allocations.find(dynamic.ptr());
++        auto ret = ctx_state.current_dynamic_texture_allocations.find(dynamic);
+         if (ret == ctx_state.current_dynamic_texture_allocations.end()) {
+           ctx_state.current_dynamic_texture_allocations.insert(
+-              ret, {dynamic.ptr(), {new_allocation.ptr(), id}});
++              ret, {dynamic, {new_allocation.ptr(), id}});
+         } else {
+           auto previous_allocation_id = ret->second.second;
+           ctx_state.current_cmdlist->used_dynamic_lineartextures[previous_allocation_id].latest = false;
+@@ -230,7 +223,7 @@ public:
+         break;
+       }
+       case D3D11_MAP_WRITE_NO_OVERWRITE: {
+-        auto ret = ctx_state.current_dynamic_texture_allocations.find(dynamic.ptr());
++        auto ret = ctx_state.current_dynamic_texture_allocations.find(dynamic);
+         if (ret == ctx_state.current_dynamic_texture_allocations.end()) {
+           ERR("DeferredContext: Invalid NO_OVERWRITE map on deferred context occurs without any prior DISCARD map.");
+           return E_INVALIDARG;
+@@ -253,9 +246,7 @@ public:
+       case D3D11_MAP_WRITE_NO_OVERWRITE:
+         return E_INVALIDARG;
+       case D3D11_MAP_WRITE_DISCARD: {
+-        for (auto &stage : state_.ShaderStages) {
+-            stage.SRVs.set_dirty();
+-        }
++        state_.InvalidateShaderResource(pResource);
+         pMappedResource->pData = MapDynamicBuffer(dynamic);
+         pMappedResource->RowPitch = row_pitch;
+         pMappedResource->DepthPitch = depth_pitch;
+@@ -425,6 +416,7 @@ public:
+       RestoreEncodingContextState();
+     else
+       ResetD3D11ContextState();
++    RenewKept();
+ 
+     return S_OK;
+   }
+diff --git a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
+index 90e0703..3e1143a 100644
+--- a/src/d3d11/d3d11_context_imm.cpp
++++ b/src/d3d11/d3d11_context_imm.cpp
+@@ -13,6 +13,7 @@ struct ContextInternalState {
+   using device_mutex_t = d3d11_device_mutex;
+   CommandQueue &cmd_queue;
+   bool has_dirty_op_since_last_event = false;
++  static constexpr bool lends = true;
+ };
+ 
+ 
+@@ -67,7 +68,7 @@ ImmediateContextBase::UseCopySource(Rc<StagingResource> &staging) {
+ 
+ template <>
+ std::pair<BufferAllocation *, uint32_t>
+-ImmediateContextBase::GetDynamicBufferAllocation(Rc<DynamicBuffer> &dynamic) {
++ImmediateContextBase::GetDynamicBufferAllocation(DynamicBuffer *dynamic) {
+   return {dynamic->immediateName().ptr(), dynamic->immediateSuballocation()};
+ }
+ 
+@@ -122,15 +123,16 @@ public:
+   }
+ 
+   void *
+-  MapDynamicBuffer(Rc<DynamicBuffer> &dynamic, uint64_t current_seq_id, uint64_t coherent_seq_id) {
++  MapDynamicBuffer(DynamicBuffer *dynamic, uint64_t current_seq_id, uint64_t coherent_seq_id) {
++    dynamic->lend(cmd_queue.graveyard);
+     if (auto next_sub = dynamic->nextSuballocation()) {
+-      EmitST([allocation = dynamic->immediateName(), next_sub](ArgumentEncodingContext &enc) mutable {
++      EmitST([allocation = dynamic->immediateName().ptr(), next_sub](ArgumentEncodingContext &enc) mutable {
+         allocation->useSuballocation(next_sub);
+       });
+     } else {
+       dynamic->updateImmediateName(current_seq_id, dynamic->allocate(coherent_seq_id), 0, false);
+       EmitST([allocation = dynamic->immediateName(),
+-              buffer = Rc(dynamic->buffer)](ArgumentEncodingContext &enc) mutable {
++              buffer = Rc<Buffer>(dynamic->buffer)](ArgumentEncodingContext &enc) mutable {
+         allocation->useSuballocation(0);
+         auto _ = buffer->rename(forward_rc(allocation));
+       });
+@@ -160,18 +162,12 @@ public:
+       case D3D11_MAP_READ_WRITE:
+         return E_INVALIDARG;
+       case D3D11_MAP_WRITE_DISCARD: {
+-        if (bind_flag & D3D11_BIND_VERTEX_BUFFER) {
+-          state_.InputAssembler.VertexBuffers.set_dirty();
+-        }
+-        if (bind_flag & D3D11_BIND_CONSTANT_BUFFER) {
+-          for (auto &stage : state_.ShaderStages) {
+-            stage.ConstantBuffers.set_dirty();
+-          }
+-        }
++        if (bind_flag & D3D11_BIND_VERTEX_BUFFER)
++          state_.InvalidateVertexBuffer(pResource);
++        if (bind_flag & D3D11_BIND_CONSTANT_BUFFER)
++          state_.InvalidateConstantBuffer(pResource);
+         if (bind_flag & D3D11_BIND_SHADER_RESOURCE) {
+-          for (auto &stage : state_.ShaderStages) {
+-            stage.SRVs.set_dirty();
+-          }
++          state_.InvalidateShaderResource(pResource);
+         }
+ 
+         pMappedResource->pData = MapDynamicBuffer(dynamic, current_seq_id, coherent_seq_id);
+@@ -198,9 +194,7 @@ public:
+       case D3D11_MAP_WRITE_NO_OVERWRITE:
+         return E_INVALIDARG;
+       case D3D11_MAP_WRITE_DISCARD: {
+-        for (auto &stage : state_.ShaderStages) {
+-          stage.SRVs.set_dirty();
+-        }
++        state_.InvalidateShaderResource(pResource);
+ 
+         pMappedResource->pData = MapDynamicBuffer(dynamic, current_seq_id, coherent_seq_id);
+         pMappedResource->RowPitch = row_pitch;
+@@ -219,13 +213,11 @@ public:
+       case D3D11_MAP_READ_WRITE:
+         return E_INVALIDARG;
+       case D3D11_MAP_WRITE_DISCARD: {
+-        for (auto &stage : state_.ShaderStages) {
+-          stage.SRVs.set_dirty();
+-        }
++        state_.InvalidateShaderResource(pResource);
+ 
+         dynamic->updateImmediateName(current_seq_id, dynamic->allocate(coherent_seq_id), false);
+         EmitST([allocation = dynamic->immediateName(),
+-              texture = Rc(dynamic->texture)](ArgumentEncodingContext &enc) mutable {
++              texture = Rc<Texture>(dynamic->texture)](ArgumentEncodingContext &enc) mutable {
+           auto _ = texture->rename(forward_rc(allocation));
+         });
+ 
+@@ -506,6 +498,8 @@ public:
+       InvalidateCurrentPass(true);
+       Commit();
+     }
++    commits_since_renewal_ = 0;
++    RenewKept();
+     if (hEvent) {
+       auto shared_event_listener = cmd_queue.GetSharedEventListener();
+       MTLSharedEvent_setWin32EventAtValue(
+@@ -605,6 +599,11 @@ public:
+     promote_flush = false;
+     D3D11_ASSERT(cmdbuf_state == CommandBufferState::Idle);
+     ctx_state.cmd_queue.CommitCurrentChunk();
++    // Winepress: often enough to not hold on to memory, seldom enough to cost nothing
++    if (++commits_since_renewal_ >= 8) {
++      commits_since_renewal_ = 0;
++      RenewKept();
++    }
+     ctx_state.has_dirty_op_since_last_event = false;
+   };
+ 
+@@ -654,6 +653,8 @@ public:
+     if (!state_object_)
+       state_object_ = new MTLD3D11DeviceContextState(device);
+     
++    state_object_->kept.clear();
++    state_.ForEachBorrowed([&](auto object) { state_object_->kept.keep(object); });
+     state_object_->state = std::move(state_);
+ 
+     if (ppPreviousState)
+@@ -661,6 +662,8 @@ public:
+ 
+     state_object_ = static_cast<MTLD3D11DeviceContextState *>(pState);
+     state_ = std::move(state_object_->state);
++    RenewKept();
++    state_object_->kept.clear();
+     
+     RestoreEncodingContextState();
+   }
+@@ -708,6 +711,7 @@ private:
+   D3D11Multithread d3dmt_;
+   bool ignore_map_flag_no_wait_;
+   Com<MTLD3D11DeviceContextState, false> state_object_;
++  uint32_t commits_since_renewal_ = 0;
+ };
+ 
+ std::unique_ptr<MTLD3D11DeviceContextBase>
+diff --git a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
+index d2ef5d4..33cf722 100644
+--- a/src/d3d11/d3d11_context_impl.cpp
++++ b/src/d3d11/d3d11_context_impl.cpp
+@@ -46,6 +46,10 @@ namespace dxmt {
+ 
+ template<typename Object> Rc<Object> forward_rc(Rc<Object>& obj);
+ 
++/* Winepress: what a recorded binding carries, a plain pointer or (in a command list) a reference */
++template <typename Object> Object *lent(Object *object) { return object; }
++template <typename Object> Object *lent(const Rc<Object> &object) { return object.ptr(); }
++
+ inline bool
+ to_metal_primitive_type(D3D11_PRIMITIVE_TOPOLOGY topo, WMTPrimitiveType& primitive, uint32_t& control_point_num) {
+   control_point_num = 0;
+@@ -1911,6 +1915,7 @@ public:
+ 
+     ResetEncodingContextState();
+     ResetD3D11ContextState();
++    RenewKept();
+   }
+ 
+ #pragma region InputAssembler
+@@ -1968,12 +1973,13 @@ public:
+     auto pBuffer = GetResourceCommon(pIndexBuffer);
+     if (pBuffer && (pBuffer->bindFlags() & D3D11_BIND_INDEX_BUFFER) && ValidateIAHazard(pBuffer)) {
+       state_.InputAssembler.IndexBuffer = pBuffer;
+-      EmitST([buffer = state_.InputAssembler.IndexBuffer->buffer()](ArgumentEncodingContext &enc) mutable {
+-        enc.bindIndexBuffer(forward_rc(buffer));
++      Keep(pBuffer);
++      EmitST([buffer = Lend(state_.InputAssembler.IndexBuffer->buffer())](ArgumentEncodingContext &enc) mutable {
++        enc.bindIndexBuffer(lent(buffer));
+       });
+     } else {
+       state_.InputAssembler.IndexBuffer = nullptr;
+-      EmitST([](ArgumentEncodingContext &enc) { enc.bindIndexBuffer({}); });
++      EmitST([](ArgumentEncodingContext &enc) { enc.bindIndexBuffer(nullptr); });
+     }
+     state_.InputAssembler.IndexBufferFormat = Format;
+     state_.InputAssembler.IndexBufferOffset = Offset;
+@@ -2771,7 +2777,7 @@ public:
+       if (CheckOverlap(Bound.SRV.ptr(), pViewOrBuffer)) {
+         if (SRVs.unbind(Slot)) {
+           EmitST([=](ArgumentEncodingContext& enc) {
+-            enc.bindBuffer<Stage>(Slot, {}, 0, {});
++            enc.bindBuffer<Stage>(Slot, nullptr, 0, {});
+           });
+         }
+         hazard = true;
+@@ -2794,7 +2800,7 @@ public:
+         state_.InputAssembler.IndexBuffer = nullptr;
+         state_.InputAssembler.IndexBufferFormat = DXGI_FORMAT_UNKNOWN;
+         state_.InputAssembler.IndexBufferOffset = 0;
+-        EmitST([](ArgumentEncodingContext &enc) { enc.bindIndexBuffer({}); });
++        EmitST([](ArgumentEncodingContext &enc) { enc.bindIndexBuffer(nullptr); });
+         hazard = true;
+       }
+     }
+@@ -2805,7 +2811,7 @@ public:
+         const auto &[Slot, Bound] = *it;
+         if (CheckOverlap(Bound.Buffer.ptr(), pViewOrBuffer)) {
+           if (state_.InputAssembler.VertexBuffers.unbind(Slot)) {
+-            EmitST([=](ArgumentEncodingContext &enc) { enc.bindVertexBuffer(Slot, 0, 0, {}); });
++            EmitST([=](ArgumentEncodingContext &enc) { enc.bindVertexBuffer(Slot, 0, 0, nullptr); });
+           }
+           hazard = true;
+         }
+@@ -3278,7 +3284,57 @@ public:
+   void UseCopySource(Rc<StagingResource> &);
+ 
+   std::pair<BufferAllocation *, uint32_t>
+-  GetDynamicBufferAllocation(Rc<DynamicBuffer> &dynamic);
++  GetDynamicBufferAllocation(DynamicBuffer *dynamic);
++
++  template <typename Object>
++  auto
++  Lend(Object *object) {
++    if constexpr (ContextInternalState::lends)
++      return object;
++    else
++      return Rc<Object>(object);
++  }
++  template <typename Object>
++  auto
++  Lend(const Rc<Object> &object) {
++    return Lend(object.ptr());
++  }
++
++  void LendContent(D3D11ResourceCommon *object) {
++    if (object->buffer_)
++      object->buffer_->lend(ctx_state.cmd_queue.graveyard);
++  }
++  void LendContent(D3D11ShaderResourceView *object) {
++    if (object->buffer_)
++      object->buffer_->lend(ctx_state.cmd_queue.graveyard);
++    if (object->texture_)
++      object->texture_->lend(ctx_state.cmd_queue.graveyard);
++  }
++
++  /**
++   * Winepress: hold a reference to something that is being bound. The
++   * immediate context does it once in a period, no matter how often it's bound.
++   */
++  template <typename Object>
++  void
++  Keep(Object *object) {
++    if constexpr (ContextInternalState::lends) {
++      if (likely(object->kept_in_ == kept_period_))
++        return;
++      object->kept_in_ = kept_period_;
++      LendContent(object);
++    }
++    kept_.keep(object);
++  }
++
++  /* start a new period: let go of everything that isn't bound any more */
++  void
++  RenewKept() {
++    KeptReferences old;
++    old.swap(kept_);
++    kept_period_++;
++    state_.ForEachBorrowed([this](auto object) { Keep(object); });
++  }
+ 
+   uint64_t *allocated_encoder_argbuf_size_ = nullptr;
+ 
+@@ -3488,12 +3544,13 @@ public:
+           entry.NumConstants = desc.ByteWidth >> 4;
+         }
+         entry.Buffer = GetResourceCommon(pConstantBuffer);
+-        EmitST([=, buffer = entry.Buffer->buffer(), offset = entry.FirstConstant << 4](ArgumentEncodingContext &enc
+-             ) mutable { enc.bindConstantBuffer<Stage>(slot, offset, forward_rc(buffer)); });
++        Keep(entry.Buffer.ptr());
++        EmitST([=, buffer = Lend(entry.Buffer->buffer()), offset = entry.FirstConstant << 4](ArgumentEncodingContext &enc
++             ) mutable { enc.bindConstantBuffer<Stage>(slot, offset, lent(buffer)); });
+       } else {
+         // BIND NULL
+         if (ShaderStage.ConstantBuffers.unbind(slot)) {
+-          EmitST([=](ArgumentEncodingContext &enc) { enc.bindConstantBuffer<Stage>(slot, 0, {}); });
++          EmitST([=](ArgumentEncodingContext &enc) { enc.bindConstantBuffer<Stage>(slot, 0, nullptr); });
+         }
+       }
+     }
+@@ -3592,21 +3649,22 @@ public:
+         if (!replaced)
+           continue;
+         entry.SRV = pView;
++        Keep(pView);
+         if (auto buffer = entry.SRV->buffer()) {
+-          EmitST([=, buffer = std::move(buffer), viewId = pView->viewId(),
++          EmitST([=, buffer = Lend(buffer), viewId = pView->viewId(),
+                 slice = pView->bufferSlice()](ArgumentEncodingContext &enc) mutable {
+-            enc.bindBuffer<Stage>(slot, forward_rc(buffer), viewId, slice);
++            enc.bindBuffer<Stage>(slot, lent(buffer), viewId, slice);
+           });
+         } else {
+-          EmitST([=, texture = pView->texture(), viewId = pView->viewId()](ArgumentEncodingContext &enc) mutable {
+-            enc.bindTexture<Stage>(slot, forward_rc(texture), viewId);
++          EmitST([=, texture = Lend(pView->texture()), viewId = pView->viewId()](ArgumentEncodingContext &enc) mutable {
++            enc.bindTexture<Stage>(slot, lent(texture), viewId);
+           });
+         }
+       } else {
+         // BIND NULL
+         if (ShaderStage.SRVs.unbind(slot)) {
+           EmitST([=](ArgumentEncodingContext& enc) {
+-            enc.bindBuffer<Stage>(slot, {}, 0, {});
++            enc.bindBuffer<Stage>(slot, nullptr, 0, {});
+           });
+         }
+       }
+@@ -3646,13 +3704,13 @@ public:
+           continue;
+         entry.Sampler = pSampler;
+         EmitST([=, sampler = pSampler->sampler()](ArgumentEncodingContext &enc) mutable {
+-          enc.bindSampler<Stage>(Slot, forward_rc(sampler));
++          enc.bindSampler<Stage>(Slot, sampler);
+         });
+       } else {
+         // BIND NULL
+         if (ShaderStage.Samplers.unbind(Slot)) {
+           EmitST([=](ArgumentEncodingContext& enc) {
+-            enc.bindSampler<Stage>(Slot, {});
++            enc.bindSampler<Stage>(Slot, nullptr);
+           });
+         }
+       }
+@@ -3736,14 +3794,19 @@ public:
+         bool replaced = false;
+         auto &entry = VertexBuffers.bind(slot, {pVertexBuffer}, replaced, !pVertexBuffer->hazardsFree());
+         if (!replaced) {
++          bool changed = false;
+           if (pStrides && pStrides[slot - StartSlot] != entry.Stride) {
+             VertexBuffers.set_dirty(slot);
+             entry.Stride = pStrides[slot - StartSlot];
++            changed = true;
+           }
+           if (pOffsets && pOffsets[slot - StartSlot] != entry.Offset) {
+             VertexBuffers.set_dirty(slot);
+             entry.Offset = pOffsets[slot - StartSlot];
++            changed = true;
+           }
++          if (!changed)
++            continue;
+           EmitST([=, offset = entry.Offset,
+                 stride = entry.Stride](ArgumentEncodingContext &enc) mutable {
+             enc.bindVertexBufferOffset(slot, offset, stride);
+@@ -3763,14 +3826,15 @@ public:
+           entry.Offset = 0;
+         }
+         entry.Buffer = pVertexBuffer;
+-          EmitST([=, buffer = entry.Buffer->buffer(), offset = entry.Offset,
++        Keep(pVertexBuffer);
++          EmitST([=, buffer = Lend(entry.Buffer->buffer()), offset = entry.Offset,
+                 stride = entry.Stride](ArgumentEncodingContext &enc) mutable {
+-            enc.bindVertexBuffer(slot, offset, stride, forward_rc(buffer));
++            enc.bindVertexBuffer(slot, offset, stride, lent(buffer));
+         });
+       } else {
+         if (VertexBuffers.unbind(slot)) {
+           EmitST([=](ArgumentEncodingContext& enc) {
+-            enc.bindVertexBuffer(slot, 0, 0, {});
++            enc.bindVertexBuffer(slot, 0, 0, nullptr);
+           });
+         }
+       }
+@@ -5037,24 +5101,24 @@ public:
+   void RestoreEncodingContextStageState() {
+       auto &ShaderStage = state_.ShaderStages[Stage];
+       for (const auto &[slot, entry] : ShaderStage.ConstantBuffers) {
+-        EmitST([=, buffer = entry.Buffer->buffer(), offset = entry.FirstConstant << 4](ArgumentEncodingContext &enc
+-             ) mutable { enc.bindConstantBuffer<Stage>(slot, offset, forward_rc(buffer)); });
++        EmitST([=, buffer = Lend(entry.Buffer->buffer()), offset = entry.FirstConstant << 4](ArgumentEncodingContext &enc
++             ) mutable { enc.bindConstantBuffer<Stage>(slot, offset, lent(buffer)); });
+       }
+       for (const auto &[slot, entry] : ShaderStage.Samplers) {
+         EmitST([=, sampler = entry.Sampler->sampler()](ArgumentEncodingContext &enc) mutable {
+-          enc.bindSampler<Stage>(slot, forward_rc(sampler));
++          enc.bindSampler<Stage>(slot, sampler);
+         });
+       }
+       for (const auto &[slot, entry] : ShaderStage.SRVs) {
+         auto pView = entry.SRV.ptr();
+         if (auto buffer = pView->buffer()) {
+-          EmitST([=, buffer = std::move(buffer), viewId = pView->viewId(),
++          EmitST([=, buffer = Lend(buffer), viewId = pView->viewId(),
+                 slice = pView->bufferSlice()](ArgumentEncodingContext &enc) mutable {
+-            enc.bindBuffer<Stage>(slot, forward_rc(buffer), viewId, slice);
++            enc.bindBuffer<Stage>(slot, lent(buffer), viewId, slice);
+           });
+         } else {
+-          EmitST([=, texture = pView->texture(), viewId = pView->viewId()](ArgumentEncodingContext &enc) mutable {
+-            enc.bindTexture<Stage>(slot, forward_rc(texture), viewId);
++          EmitST([=, texture = Lend(pView->texture()), viewId = pView->viewId()](ArgumentEncodingContext &enc) mutable {
++            enc.bindTexture<Stage>(slot, lent(texture), viewId);
+           });
+         }
+       }
+@@ -5063,15 +5127,15 @@ public:
+   void
+   RestoreEncodingContextState() {
+     for (const auto &[slot, element] : state_.InputAssembler.VertexBuffers) {
+-      EmitST([=, buffer = element.Buffer->buffer(), offset = element.Offset,
++      EmitST([=, buffer = Lend(element.Buffer->buffer()), offset = element.Offset,
+             stride = element.Stride](ArgumentEncodingContext &enc) mutable {
+-        enc.bindVertexBuffer(slot, offset, stride, forward_rc(buffer));
++        enc.bindVertexBuffer(slot, offset, stride, lent(buffer));
+       });
+     }
+ 
+     if (state_.InputAssembler.IndexBuffer) {
+-      EmitST([buffer = state_.InputAssembler.IndexBuffer->buffer()](ArgumentEncodingContext &enc) mutable {
+-        enc.bindIndexBuffer(forward_rc(buffer));
++      EmitST([buffer = Lend(state_.InputAssembler.IndexBuffer->buffer())](ArgumentEncodingContext &enc) mutable {
++        enc.bindIndexBuffer(lent(buffer));
+       });
+     }
+ 
+@@ -5128,6 +5192,9 @@ protected:
+   MTLD3D11Device *device;
+   CommandBufferState cmdbuf_state = CommandBufferState::Idle;
+   CommandBufferState previous_render_pipeline_state = CommandBufferState::Idle;
++
++  KeptReferences kept_;
++  uint64_t kept_period_ = 1;
+   ContextInternalState &ctx_state;
+   ContextInternalState::device_mutex_t &mutex;
+ 
+diff --git a/src/d3d11/d3d11_context_state.hpp b/src/d3d11/d3d11_context_state.hpp
+index ce748ff..df81dac 100644
+--- a/src/d3d11/d3d11_context_state.hpp
++++ b/src/d3d11/d3d11_context_state.hpp
+@@ -13,6 +13,58 @@
+ 
+ namespace dxmt {
+ 
++/**
++ * Winepress: something bound which is kept alive by the context's list of
++ * references (see KeptReferences) instead of by a count for each binding.
++ */
++template <typename T> class Borrowed {
++public:
++  Borrowed(T *object = nullptr) : object_(object) {}
++  T *ptr() const { return object_; }
++  T *operator->() const { return object_; }
++  explicit operator bool() const { return object_ != nullptr; }
++
++private:
++  T *object_;
++};
++
++class KeptReferences {
++public:
++  KeptReferences() {}
++  KeptReferences(const KeptReferences &) = delete;
++  KeptReferences &operator=(const KeptReferences &) = delete;
++  ~KeptReferences() { clear(); }
++
++  void
++  keep(D3D11ResourceCommon *object) {
++    object->AddRefPrivate();
++    resources_.push_back(object);
++  }
++  void
++  keep(D3D11ShaderResourceView *object) {
++    object->AddRefPrivate();
++    views_.push_back(object);
++  }
++  void
++  swap(KeptReferences &other) {
++    resources_.swap(other.resources_);
++    views_.swap(other.views_);
++  }
++  void
++  clear() {
++    for (auto object : resources_)
++      object->ReleasePrivate();
++    for (auto object : views_)
++      object->ReleasePrivate();
++    resources_.clear();
++    views_.clear();
++  }
++
++private:
++  std::vector<D3D11ResourceCommon *> resources_;
++  std::vector<D3D11ShaderResourceView *> views_;
++};
++
+ struct UAV_B {
+   IUnknown *RawPointer = 0;
+   Com<D3D11UnorderedAccessView, false> View;
+@@ -32,9 +84,9 @@ struct D3D11ComputeStageState {
+ 
+ struct CONSTANT_BUFFER_B {
+   IUnknown *RawPointer = 0;
+-  Com<D3D11ResourceCommon, false> Buffer;
+-  UINT FirstConstant;
+-  UINT NumConstants;
++  Borrowed<D3D11ResourceCommon> Buffer;
++  UINT FirstConstant = 0;
++  UINT NumConstants = 0;
+ };
+ 
+ typedef BindingSet<CONSTANT_BUFFER_B, 14> ConstantBufferBindingSet;
+@@ -61,7 +113,7 @@ template <> struct redundant_binding_trait<SAMPLER_B> {
+ 
+ struct SRV_B {
+   IUnknown *RawPointer = 0;
+-  Com<D3D11ShaderResourceView, false> SRV;
++  Borrowed<D3D11ShaderResourceView> SRV;
+ };
+ 
+ typedef BindingSet<SRV_B, 128> SRVBindingSet;
+@@ -81,9 +133,9 @@ struct D3D11ShaderStageState {
+ 
+ struct VERTEX_BUFFER_B {
+   IUnknown *RawPointer = 0;
+-  Com<D3D11ResourceCommon, false> Buffer;
+-  UINT Stride;
+-  UINT Offset;
++  Borrowed<D3D11ResourceCommon> Buffer;
++  UINT Stride = 0;
++  UINT Offset = 0;
+ };
+ 
+ template <> struct redundant_binding_trait<VERTEX_BUFFER_B> {
+@@ -96,7 +148,7 @@ template <> struct redundant_binding_trait<VERTEX_BUFFER_B> {
+ struct D3D11InputAssemblerStageState {
+   Com<IMTLD3D11InputLayout> InputLayout;
+   BindingSet<VERTEX_BUFFER_B, D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT> VertexBuffers;
+-  Com<D3D11ResourceCommon, false> IndexBuffer;
++  Borrowed<D3D11ResourceCommon> IndexBuffer;
+   /**
+   either DXGI_FORMAT_R16_UINT or DXGI_FORMAT_R32_UINT
+   */
+@@ -172,12 +224,50 @@ public:
+ 
+ struct D3D11ContextState {
+   D3D11StagesState<D3D11ShaderStageState> ShaderStages = {{}};
++
++  /* Winepress: the content of a resource is replaced, find where it's in use */
++  void
++  InvalidateVertexBuffer(ID3D11Resource *pResource) {
++    auto resource = static_cast<D3D11ResourceCommon *>(pResource);
++    InputAssembler.VertexBuffers.set_dirty_if([=](const VERTEX_BUFFER_B &e) { return e.Buffer.ptr() == resource; });
++  }
++  void
++  InvalidateConstantBuffer(ID3D11Resource *pResource) {
++    auto resource = static_cast<D3D11ResourceCommon *>(pResource);
++    for (auto &stage : ShaderStages)
++      stage.ConstantBuffers.set_dirty_if([=](const CONSTANT_BUFFER_B &e) { return e.Buffer.ptr() == resource; });
++  }
++  void
++  InvalidateShaderResource(ID3D11Resource *pResource) {
++    auto resource = static_cast<D3D11ResourceCommon *>(pResource);
++    for (auto &stage : ShaderStages)
++      stage.SRVs.set_dirty_if([=](const SRV_B &e) { return e.SRV && e.SRV->resource_.ptr() == resource; });
++  }
+   D3D11ComputeStageState ComputeStageUAV = {};
+   D3D11StreamOutputStageState StreamOutput = {};
+   D3D11InputAssemblerStageState InputAssembler = {};
+   D3D11OutputMergerStageState OutputMerger = {};
+   D3D11RasterizerStageState Rasterizer = {};
+ 
++  /* Winepress: everything bound that isn't counted */
++  template <typename Fn>
++  void
++  ForEachBorrowed(Fn &&fn) const {
++    for (const auto &[_, entry] : InputAssembler.VertexBuffers)
++      if (entry.Buffer)
++        fn(entry.Buffer.ptr());
++    if (InputAssembler.IndexBuffer)
++      fn(InputAssembler.IndexBuffer.ptr());
++    for (const auto &stage : ShaderStages) {
++      for (const auto &[_, entry] : stage.ConstantBuffers)
++        if (entry.Buffer)
++          fn(entry.Buffer.ptr());
++      for (const auto &[_, entry] : stage.SRVs)
++        if (entry.SRV)
++          fn(entry.SRV.ptr());
++    }
++  }
++
+   Com<ID3D11Predicate> predicate = nullptr;
+   BOOL predicate_value = FALSE;
+ };
+@@ -213,6 +303,8 @@ public:
+   }
+ 
+   D3D11ContextState state = {};
++  /* Winepress: keeps what is bound in `state` alive */
++  KeptReferences kept;
+ };
+ 
+ } // namespace dxmt
+\ No newline at end of file
+diff --git a/src/d3d11/d3d11_resource.hpp b/src/d3d11/d3d11_resource.hpp
+index 2a86ff5..5e07382 100644
+--- a/src/d3d11/d3d11_resource.hpp
++++ b/src/d3d11/d3d11_resource.hpp
+@@ -133,11 +133,13 @@ struct D3D11ResourceCommon : ID3D11Resource {
+   virtual HRESULT CreateSubresourceSurface(UINT Index, IDXGISurface2 **ppSurface) = 0;
+ 
+   virtual Rc<StagingResource> staging(UINT Subresource) = 0;
+-  virtual Rc<DynamicBuffer> dynamicBuffer(UINT *pBufferLength, UINT *pBindFlags) = 0;
+-  virtual Rc<DynamicLinearTexture> dynamicLinearTexture(UINT *pBytesPerRow, UINT *pBytesPerImage) = 0;
+-  virtual Rc<DynamicBuffer> dynamicTexture(UINT Subresource, UINT *pBytesPerRow, UINT *pBytesPerImage) = 0;
++  virtual DynamicBuffer * dynamicBuffer(UINT *pBufferLength, UINT *pBindFlags) = 0;
++  virtual DynamicLinearTexture * dynamicLinearTexture(UINT *pBytesPerRow, UINT *pBytesPerImage) = 0;
++  virtual DynamicBuffer * dynamicTexture(UINT Subresource, UINT *pBytesPerRow, UINT *pBytesPerImage) = 0;
+ 
+   Rc<Buffer> buffer_{};
++  /* Winepress: the period in which the immediate context already holds a reference */
++  uint64_t kept_in_ = 0;
+   Rc<Texture> texture_{};
+   uint32_t bind_flags_{};
+   Rc<KeyedMutex> keyed_mutex_{};
+@@ -165,15 +167,15 @@ inline D3D11ResourceCommon* GetResourceCommon(ID3D11Resource *pResource) {
+   return static_cast<D3D11ResourceCommon *>(pResource);
+ }
+ 
+-inline Rc<DynamicBuffer>
++inline DynamicBuffer *
+ GetDynamicBuffer(ID3D11Resource *pResource, UINT *pBufferLength, UINT *pBindFlags) {
+   return static_cast<D3D11ResourceCommon *>(pResource)->dynamicBuffer(pBufferLength, pBindFlags);
+ }
+-inline Rc<DynamicLinearTexture>
++inline DynamicLinearTexture *
+ GetDynamicLinearTexture(ID3D11Resource *pResource, UINT *pBytesPerRow, UINT *pBytesPerImage) {
+   return static_cast<D3D11ResourceCommon *>(pResource)->dynamicLinearTexture(pBytesPerRow, pBytesPerImage);
+ }
+-inline Rc<DynamicBuffer>
++inline DynamicBuffer *
+ GetDynamicTexture(ID3D11Resource *pResource, UINT Subresource, UINT *pBufferLength, UINT *pBindFlags) {
+   return static_cast<D3D11ResourceCommon *>(pResource)->dynamicTexture(Subresource, pBufferLength, pBindFlags);
+ }
+diff --git a/src/d3d11/d3d11_resource_staging.cpp b/src/d3d11/d3d11_resource_staging.cpp
+index e75fd2c..90d72a2 100644
+--- a/src/d3d11/d3d11_resource_staging.cpp
++++ b/src/d3d11/d3d11_resource_staging.cpp
+@@ -25,17 +25,17 @@ public:
+     assert(Subresource == 0);
+     return internal;
+   }
+-  Rc<DynamicBuffer>
++  DynamicBuffer *
+   dynamicBuffer(UINT*, UINT*) final {
+-    return {};
++    return nullptr;
+   };
+-  Rc<DynamicLinearTexture>
++  DynamicLinearTexture *
+   dynamicLinearTexture(UINT *, UINT *) final {
+-    return {};
++    return nullptr;
+   };
+-  Rc<DynamicBuffer>
++  DynamicBuffer *
+   dynamicTexture(UINT , UINT *, UINT *) final {
+-    return {};
++    return nullptr;
+   };
+ 
+   HRESULT CreateSubresourceSurface(UINT Index, IDXGISurface2 **ppSurface) override {
+@@ -87,17 +87,17 @@ public:
+   staging(UINT Subresource) final {
+     return subresources.at(Subresource);
+   }
+-  Rc<DynamicBuffer>
++  DynamicBuffer *
+   dynamicBuffer(UINT *, UINT *) final {
+-    return {};
++    return nullptr;
+   };
+-  Rc<DynamicLinearTexture>
++  DynamicLinearTexture *
+   dynamicLinearTexture(UINT *, UINT *) final {
+-    return {};
++    return nullptr;
+   };
+-  Rc<DynamicBuffer>
++  DynamicBuffer *
+   dynamicTexture(UINT , UINT *, UINT *) final {
+-    return {};
++    return nullptr;
+   };
+ 
+   HRESULT CreateSubresourceSurface(UINT Index, IDXGISurface2 **ppSurface) override {
+diff --git a/src/d3d11/d3d11_state_object.cpp b/src/d3d11/d3d11_state_object.cpp
+index f0a61f7..fe665c0 100644
+--- a/src/d3d11/d3d11_state_object.cpp
++++ b/src/d3d11/d3d11_state_object.cpp
+@@ -239,7 +239,7 @@ public:
+     *pDesc = desc_;
+   }
+ 
+-  virtual Rc<Sampler> sampler() { return sampler_; }
++  virtual Sampler *sampler() { return sampler_.ptr(); }
+ 
+ private:
+   Rc<Sampler> sampler_;
+diff --git a/src/d3d11/d3d11_state_object.hpp b/src/d3d11/d3d11_state_object.hpp
+index f7c260e..50543bf 100644
+--- a/src/d3d11/d3d11_state_object.hpp
++++ b/src/d3d11/d3d11_state_object.hpp
+@@ -153,7 +153,7 @@ namespace dxmt {
+ 
+ class D3D11SamplerState : public ID3D11SamplerState {
+ public:
+-  virtual Rc<Sampler> sampler() = 0;
++  virtual Sampler *sampler() = 0;
+ };
+ 
+ template <typename DESC, typename Object> class StateObjectCache {
+diff --git a/src/d3d11/d3d11_texture_device.cpp b/src/d3d11/d3d11_texture_device.cpp
+index 0647de1..5d96e12 100644
+--- a/src/d3d11/d3d11_texture_device.cpp
++++ b/src/d3d11/d3d11_texture_device.cpp
+@@ -165,9 +165,9 @@ public:
+   }
+ 
+   Rc<StagingResource> staging(UINT) final { return nullptr; }
+-  Rc<DynamicBuffer> dynamicBuffer(UINT*, UINT*) final { return {}; }
+-  Rc<DynamicLinearTexture> dynamicLinearTexture(UINT*, UINT*) final { return {}; };
+-  Rc<DynamicBuffer> dynamicTexture(UINT , UINT *, UINT *) final { return {}; };
++  DynamicBuffer * dynamicBuffer(UINT*, UINT*) final { return nullptr; }
++  DynamicLinearTexture * dynamicLinearTexture(UINT*, UINT*) final { return nullptr; };
++  DynamicBuffer * dynamicTexture(UINT , UINT *, UINT *) final { return nullptr; };
+ 
+   HRESULT STDMETHODCALLTYPE CreateRenderTargetView(const D3D11_RENDER_TARGET_VIEW_DESC1 *pDesc,
+                                  ID3D11RenderTargetView1 **ppView) override {
+diff --git a/src/d3d11/d3d11_texture_dynamic.cpp b/src/d3d11/d3d11_texture_dynamic.cpp
+index 12479e8..0cad251 100644
+--- a/src/d3d11/d3d11_texture_dynamic.cpp
++++ b/src/d3d11/d3d11_texture_dynamic.cpp
+@@ -51,15 +51,15 @@ public:
+     this->texture_ = std::move(u_texture);
+   }
+   Rc<StagingResource> staging(UINT) final { return nullptr; }
+-  Rc<DynamicBuffer> dynamicBuffer(UINT*, UINT*) final { return {}; }
+-  Rc<DynamicLinearTexture> dynamicLinearTexture(UINT*, UINT*) final { return {}; };
+-  Rc<DynamicBuffer> dynamicTexture(UINT subresource, UINT *bytes_per_row,
++  DynamicBuffer * dynamicBuffer(UINT*, UINT*) final { return nullptr; }
++  DynamicLinearTexture * dynamicLinearTexture(UINT*, UINT*) final { return nullptr; };
++  DynamicBuffer * dynamicTexture(UINT subresource, UINT *bytes_per_row,
+                                    UINT *bytes_per_depth) final {
+     if (subresource < subresources_.size()) {
+       auto &sub = subresources_[subresource];
+       *bytes_per_row = sub.bytes_per_row;
+       *bytes_per_depth = sub.bytes_per_depth;
+-      return sub.dynamic;
++      return sub.dynamic.ptr();
+     }
+     return {};
+   };
+diff --git a/src/d3d11/d3d11_texture_linear.cpp b/src/d3d11/d3d11_texture_linear.cpp
+index 15c6d15..e51e5ba 100644
+--- a/src/d3d11/d3d11_texture_linear.cpp
++++ b/src/d3d11/d3d11_texture_linear.cpp
+@@ -74,13 +74,13 @@ TDynamicLinearTexture(
+     dynamic_ = new DynamicLinearTexture(this->texture_.ptr(), flags);
+   }
+   Rc<StagingResource> staging(UINT) final { return nullptr; }
+-  Rc<DynamicBuffer> dynamicBuffer(UINT*, UINT*) final { return {}; };
+-  Rc<DynamicLinearTexture> dynamicLinearTexture(UINT* pBytesPerRow, UINT* pBytesPerImage) final {
++  DynamicBuffer * dynamicBuffer(UINT*, UINT*) final { return nullptr; };
++  DynamicLinearTexture * dynamicLinearTexture(UINT* pBytesPerRow, UINT* pBytesPerImage) final {
+     *pBytesPerRow = bytes_per_row_;
+     *pBytesPerImage = bytes_per_image_;
+-    return dynamic_; 
++    return dynamic_.ptr(); 
+   };
+-  Rc<DynamicBuffer> dynamicTexture(UINT , UINT *, UINT *) final { return {}; };
++  DynamicBuffer * dynamicTexture(UINT , UINT *, UINT *) final { return nullptr; };
+ 
+   HRESULT
+   STDMETHODCALLTYPE
+diff --git a/src/d3d11/d3d11_view.hpp b/src/d3d11/d3d11_view.hpp
+index df2b455..6880a3c 100644
+--- a/src/d3d11/d3d11_view.hpp
++++ b/src/d3d11/d3d11_view.hpp
+@@ -42,10 +42,12 @@ struct D3D11ShaderResourceView : ID3D11ShaderResourceView1 {
+   BufferSlice slice_{};
+   Texture *texture_{};
+   uint64_t view_id_{};
+-  ResourceSubsetState subset_{};
+   uint32_t bind_flags_{};
++  /* Winepress: the period in which the immediate context already holds a reference */
++  uint64_t kept_in_ = 0;
++  ResourceSubsetState subset_{};
+ 
+-  Rc<Buffer>
++  Buffer *
+   buffer() const {
+     return buffer_;
+   };
+@@ -53,7 +55,7 @@ struct D3D11ShaderResourceView : ID3D11ShaderResourceView1 {
+   bufferSlice() const {
+     return slice_;
+   };
+-  Rc<Texture>
++  Texture *
+   texture() const {
+     return texture_;
+   };
+diff --git a/src/dxmt/dxmt_binding_set.hpp b/src/dxmt/dxmt_binding_set.hpp
+index ad9256d..4c95036 100644
+--- a/src/dxmt/dxmt_binding_set.hpp
++++ b/src/dxmt/dxmt_binding_set.hpp
+@@ -122,6 +122,24 @@ public:
+     dirty.set(slot, true);
+   };
+ 
++  /**
++  Winepress: mark only the bound slots that satisfy the predicate, so that an
++  update of one resource doesn't re-encode everything that is unrelated to it
++  */
++  template <typename Pred>
++  inline void
++  set_dirty_if(Pred &&pred) {
++    for (size_t base = 0; base < NumElements; base += 64) {
++      uint64_t todo = bound.qword(base / 64);
++      while (todo) {
++        size_t slot = base + bit::tzcnt(todo);
++        todo &= todo - 1;
++        if (pred(storage[slot]))
++          dirty.set(slot, true);
++      }
++    }
++  };
++
+   /**
+   try to bind element at specific slot, and return a reference to the
+   corresponding element storage it also tells if a replacement does happen
+diff --git a/src/dxmt/dxmt_buffer.cpp b/src/dxmt/dxmt_buffer.cpp
+index 9a4139d..c65b1ce 100644
+--- a/src/dxmt/dxmt_buffer.cpp
++++ b/src/dxmt/dxmt_buffer.cpp
+@@ -40,7 +40,9 @@ BufferAllocation::BufferAllocation(WMT::Device device, const WMTBufferInfo &info
+     suballocation_count_ = DXMT_PAGE_SIZE / suballocation_size_;
+     info_.length = DXMT_PAGE_SIZE;
+   }
+-  fenceTrackers.resize(suballocation_count_);
++  // Winepress: one for all slices of the page. The chip can only write to such a buffer by copying
++  // to it, then a copy waits for the readers of every slice, which is never too little.
++  fenceTrackers.resize(1);
+   if (flags_.test(BufferAllocationFlag::CpuPlaced)) {
+     placed_buffer = wsi::aligned_malloc(info_.length, DXMT_PAGE_SIZE);
+     info_.memory.set(placed_buffer);
+@@ -61,7 +63,9 @@ BufferAllocation::BufferAllocation(
+   if (flags_.test(BufferAllocationFlag::SuballocateFromOnePage)) {
+     assert(0 && "heap-backed buffer doesn't support suballocation");
+   }
+-  fenceTrackers.resize(suballocation_count_);
++  // Winepress: one for all slices of the page. The chip can only write to such a buffer by copying
++  // to it, then a copy waits for the readers of every slice, which is never too little.
++  fenceTrackers.resize(1);
+   if (flags_.test(BufferAllocationFlag::CpuPlaced)) {
+     assert(0 && "heap doesn't support placed buffer");
+   }
+@@ -221,8 +225,7 @@ Buffer::incRef() {
+ 
+ void
+ Buffer::decRef() {
+-  if (refcount_.fetch_sub(1u, std::memory_order_release) == 1u)
+-    delete this;
++  release(this);
+ };
+ 
+ } // namespace dxmt
+\ No newline at end of file
+diff --git a/src/dxmt/dxmt_buffer.hpp b/src/dxmt/dxmt_buffer.hpp
+index 057e767..4b0fa9f 100644
+--- a/src/dxmt/dxmt_buffer.hpp
++++ b/src/dxmt/dxmt_buffer.hpp
+@@ -22,6 +22,7 @@
+ #include "dxmt_deptrack.hpp"
+ #include "dxmt_residency.hpp"
+ #include "dxmt_allocation.hpp"
++#include "dxmt_graveyard.hpp"
+ #include "rc/util_rc_ptr.hpp"
+ #include "thread.hpp"
+ #include "util_flags.hpp"
+@@ -144,7 +145,6 @@ public:
+   }
+ 
+   DXMT_RESOURCE_RESIDENCY_STATE residencyState;
+-  small_vector<GenericAccessTracker, 1> fenceTrackers;
+ 
+ private:
+   BufferAllocation(WMT::Device device, const WMTBufferInfo &info, Flags<BufferAllocationFlag> flags);
+@@ -157,21 +157,29 @@ private:
+   BufferAllocation(const BufferAllocation &) = delete;
+   BufferAllocation(BufferAllocation &&) = delete;
+ 
+-  WMT::Reference<WMT::Buffer> obj_;
+-  WMTBufferInfo info_;
+-  uint32_t version_ = 0;
+-  Flags<BufferAllocationFlag> flags_;
+-  small_vector<std::unique_ptr<BufferView>, 1> cached_view_;
+-  void *mappedMemory_;
++  // Winepress: what every draw reads comes first, next to the residency state
+   uint64_t gpuAddress_;
+   uint32_t current_suballocation_ = 0;
+   uint32_t suballocation_size_;
+   uint32_t suballocation_count_ = 1;
++  Flags<BufferAllocationFlag> flags_;
++  void *mappedMemory_;
++  WMT::Reference<WMT::Buffer> obj_;
++  uint32_t version_ = 0;
++
++public:
++  small_vector<GenericAccessTracker, 1> fenceTrackers;
++
++private:
++  small_vector<std::unique_ptr<BufferView>, 1> cached_view_;
++  WMTBufferInfo info_;
+ 
+   void * placed_buffer = nullptr;
+ };
+ 
+-class Buffer {
++class Buffer : public Lendable {
++  friend class Lendable;
++
+ public:
+   void incRef();
+   void decRef();
+@@ -215,7 +223,6 @@ private:
+ 
+   Rc<BufferAllocation> current_;
+   uint32_t version_ = 0;
+-  std::atomic<uint32_t> refcount_ = {0u};
+ 
+   small_vector<BufferViewDescriptor, 1> viewDescriptors_;
+   dxmt::mutex mutex_;
+diff --git a/src/dxmt/dxmt_command_list.hpp b/src/dxmt/dxmt_command_list.hpp
+index 5aac820..452ad2c 100644
+--- a/src/dxmt/dxmt_command_list.hpp
++++ b/src/dxmt/dxmt_command_list.hpp
+@@ -1,6 +1,10 @@
+ #pragma once
+ #include <concepts>
++#include <cstddef>
+ #include <functional>
++#include <new>
++#include <type_traits>
++#include <utility>
+ 
+ namespace dxmt {
+ 
+@@ -10,34 +14,55 @@ concept CommandWithContext = requires(F f, context &ctx) {
+ };
+ 
+ namespace impl {
+-template <typename context> class CommandBase {
+-public:
+-  virtual void invoke(context &) = 0;
+-  virtual ~CommandBase() noexcept {};
+-  CommandBase<context> *next = nullptr;
++
++/**
++ * Winepress: a command is a function pointer and what it needs. The few which
++ * own something are linked a second time, so that cleaning up afterwards
++ * doesn't have to walk over all the others.
++ */
++template <typename context> struct CommandBase {
++  void (*invoke)(CommandBase *, context &);
++  CommandBase *next;
+ };
+ 
+-template <typename context, typename F> class LambdaCommand final : public CommandBase<context> {
+-public:
+-  void
+-  invoke(context &ctx) final {
+-    std::invoke(func, ctx);
+-  };
+-  ~LambdaCommand() noexcept final = default;
+-  LambdaCommand(F &&ff) : CommandBase<context>(), func(std::forward<F>(ff)) {}
+-  LambdaCommand(const LambdaCommand &copy) = delete;
+-  LambdaCommand &operator=(const LambdaCommand &copy_assign) = delete;
++struct CommandCleanup {
++  void (*destroy)(CommandCleanup *);
++  CommandCleanup *next;
++};
+ 
+-private:
++template <typename context, typename F> struct PlainCommand final : CommandBase<context> {
+   F func;
++
++  explicit PlainCommand(F &&ff) : CommandBase<context>{&run, nullptr}, func(std::forward<F>(ff)) {}
++
++  static void
++  run(CommandBase<context> *self, context &ctx) {
++    std::invoke(static_cast<PlainCommand *>(self)->func, ctx);
++  }
+ };
+ 
+-template <typename context> class EmptyCommand final : public CommandBase<context> {
+-public:
+-  void invoke(context &ctx) final{/* nop */};
+-  ~EmptyCommand() noexcept = default;
++template <typename context, typename F> struct OwningCommand final : CommandBase<context>, CommandCleanup {
++  F func;
++
++  explicit OwningCommand(F &&ff) :
++      CommandBase<context>{&run, nullptr},
++      CommandCleanup{&clean, nullptr},
++      func(std::forward<F>(ff)) {}
++
++  static void
++  run(CommandBase<context> *self, context &ctx) {
++    std::invoke(static_cast<OwningCommand *>(self)->func, ctx);
++  }
++  static void
++  clean(CommandCleanup *self) {
++    static_cast<OwningCommand *>(self)->~OwningCommand();
++  }
+ };
+ 
++template <typename context, typename F>
++using Command = std::conditional_t<
++    std::is_trivially_destructible_v<F>, PlainCommand<context, F>, OwningCommand<context, F>>;
++
+ template <typename value_t> struct LinkedListNode {
+   value_t value;
+   LinkedListNode *next;
+@@ -47,77 +72,92 @@ template <typename value_t> struct LinkedListNode {
+ 
+ template <typename Context> class CommandList {
+ 
+-  impl::EmptyCommand<Context> empty;
+-  impl::CommandBase<Context> *list_end;
++  impl::CommandBase<Context> *first = nullptr;
++  impl::CommandBase<Context> *last = nullptr;
++  impl::CommandCleanup *first_cleanup = nullptr;
++  impl::CommandCleanup *last_cleanup = nullptr;
+ 
+-public:
+-  CommandList() : list_end(&empty) {
+-    empty.next = nullptr;
++  void
++  forget() {
++    first = last = nullptr;
++    first_cleanup = last_cleanup = nullptr;
++  }
++
++  void
++  take(CommandList &other) {
++    first = other.first;
++    last = other.last;
++    first_cleanup = other.first_cleanup;
++    last_cleanup = other.last_cleanup;
++    other.forget();
+   }
++
++public:
++  CommandList() {}
+   ~CommandList() {
+     reset();
+   }
+ 
+   void
+   reset() {
+-    impl::CommandBase<Context> *cur = empty.next;
++    impl::CommandCleanup *cur = first_cleanup;
++    forget();
+     while (cur) {
+       auto next = cur->next;
+-      cur->~CommandBase<Context>(); // call destructor
++      cur->destroy(cur);
+       cur = next;
+     }
+-    empty.next = nullptr;
+-    list_end = &empty;
+   }
+ 
+   CommandList(const CommandList &copy) = delete;
+   CommandList(CommandList &&move) {
+-    this->reset();
+-    empty.next = move.empty.next;
+-    list_end = move.list_end;
+-    move.empty.next = nullptr;
+-    move.list_end = nullptr;
++    take(move);
+   }
+ 
+-  CommandList& operator=(CommandList&& move) {
+-    this->reset();
+-    empty.next = move.empty.next;
+-    list_end = move.list_end;
+-    move.empty.next = nullptr;
+-    move.list_end = nullptr;
++  CommandList &
++  operator=(CommandList &&move) {
++    if (this != &move) {
++      reset();
++      take(move);
++    }
+     return *this;
+   }
+ 
+   template <CommandWithContext<Context> Fn>
+   constexpr unsigned
+   calculateCommandSize() {
+-    using command_t = impl::LambdaCommand<Context, Fn>;
+-    return sizeof(command_t);
++    return sizeof(impl::Command<Context, Fn>);
+   }
+ 
+   template <CommandWithContext<Context> Fn>
+   unsigned
+   emit(Fn &&cmd, void *buffer) {
+-    using command_t = impl::LambdaCommand<Context, Fn>;
+-    auto cmd_h = new (buffer) command_t(std::forward<Fn>(cmd));
+-    list_end->next = cmd_h;
+-    list_end = cmd_h;
++    using command_t = impl::Command<Context, Fn>;
++    auto command = new (buffer) command_t(std::forward<Fn>(cmd));
++    if (last)
++      last->next = command;
++    else
++      first = command;
++    last = command;
++    if constexpr (!std::is_trivially_destructible_v<Fn>) {
++      if (last_cleanup)
++        last_cleanup->next = command;
++      else
++        first_cleanup = command;
++      last_cleanup = command;
++    }
+     return sizeof(command_t);
+   }
+ 
+-  void append(CommandList &&list) {
+-    list_end->next = list.empty.next;
+-    list_end = list.list_end;
+-    list.empty.next = nullptr;
+-    list.list_end = nullptr;
+-  }
+-
+   void
+   execute(Context &context) {
+-    impl::CommandBase<Context> *cur = &empty;
++    impl::CommandBase<Context> *cur = first;
+     while (cur) {
+-      cur->invoke(context);
+-      cur = cur->next;
++      auto next = cur->next;
++      if (next)
++        __builtin_prefetch(next + 4);
++      cur->invoke(cur, context);
++      cur = next;
+     }
+   };
+ };
+diff --git a/src/dxmt/dxmt_command_queue.cpp b/src/dxmt/dxmt_command_queue.cpp
+index 89ffc37..c6eb3d8 100644
+--- a/src/dxmt/dxmt_command_queue.cpp
++++ b/src/dxmt/dxmt_command_queue.cpp
+@@ -28,11 +28,6 @@
+ 
+ namespace dxmt {
+ 
+-void *
+-CommandChunk::allocate_cpu_heap(size_t size, size_t alignment) {
+-  return queue->AllocateCommandData(size, alignment);
+-}
+-
+ CommandQueue::CommandQueue(WMT::Device device) :
+     encodeThread([this]() { this->EncodingThread(); }),
+     finishThread([this]() { this->WaitForFinishThread(); }),
+@@ -87,6 +82,8 @@ CommandQueue::~CommandQueue() {
+     chunk.reset();
+   };
+   event_listener_thread.join();
++  argument_encoding_ctx.clearState();
++  graveyard->close();
+   TRACE("Destructed command queue");
+ }
+ 
+@@ -114,6 +111,7 @@ CommandQueue::CommitCurrentChunk() {
+   CommitChunkInternal(chunk, ready_for_encode.fetch_add(1, std::memory_order_relaxed));
+ #endif
+ 
++  command_cursor_ = command_end_ = 0;
+   cpu_command_allocator.free_blocks(cpu_coherent.signaledValue());
+ }
+ 
+@@ -217,6 +215,7 @@ CommandQueue::WaitForFinishThread() {
+     staging_allocator.free_blocks(internal_seq);
+     copy_temp_allocator.free_blocks(internal_seq);
+     argbuf_allocator.free_blocks(internal_seq);
++    graveyard->reap(internal_seq);
+ 
+     internal_seq++;
+   }
+diff --git a/src/dxmt/dxmt_command_queue.hpp b/src/dxmt/dxmt_command_queue.hpp
+index e109af7..d9a737b 100644
+--- a/src/dxmt/dxmt_command_queue.hpp
++++ b/src/dxmt/dxmt_command_queue.hpp
+@@ -96,7 +96,7 @@ class CommandChunk {
+ public:
+   CommandChunk(const CommandChunk &) = delete; // delete copy constructor
+ 
+-  void *
++  force_inline void *
+   allocate_cpu_heap(size_t size, size_t alignment);
+ 
+   template <CommandWithContext<ArgumentEncodingContext> F>
+@@ -201,6 +201,8 @@ public:
+   FrameStatisticsContainer statistics;
+   ResourceInitializer initializer;
+   CounterPool counter_pool;
++  /* Winepress: outlives the queue, objects may still refer to it */
++  Graveyard *const graveyard = new Graveyard(ready_for_encode);
+ 
+   CommandQueue(WMT::Device device);
+ 
+@@ -305,14 +307,48 @@ public:
+     return {ptr_add(block.mapped_address, offset), block.buffer, offset};
+   }
+ 
+-  void *
++  /**
++   * Winepress: commands are carved out of a slice, the allocator is only asked
++   * for the next one. A slice belongs to the chunk that's being recorded.
++   */
++  force_inline void *
+   AllocateCommandData(size_t size, size_t alignment) {
++    auto start = (command_cursor_ + alignment - 1) & ~(uintptr_t)(alignment - 1);
++    if (likely(start + size <= command_end_)) {
++      command_cursor_ = start + size;
++      __builtin_prefetch((void *)(start + 256), 1);
++      return (void *)start;
++    }
++    return AllocateCommandSlice(size, alignment);
++  }
++
++  __attribute__((noinline)) void *
++  AllocateCommandSlice(size_t size, size_t alignment) {
++    constexpr size_t kSlice = 0x8000;
++    if (size > kSlice / 4)
++      return AllocateCommandBlock(size, alignment);
++    command_cursor_ = (uintptr_t)AllocateCommandBlock(kSlice, 64);
++    command_end_ = command_cursor_ + kSlice;
++    return AllocateCommandData(size, alignment);
++  }
++
++  void *
++  AllocateCommandBlock(size_t size, size_t alignment) {
+     auto [block, offset] =
+         cpu_command_allocator.allocate(ready_for_encode, cpu_coherent.signaledValue(), size, alignment);
+     return ptr_add(block.ptr, offset);
+   }
+ 
+   void Retain(uint64_t seq, Allocation *allocation);
++
++private:
++  uintptr_t command_cursor_ = 0;
++  uintptr_t command_end_ = 0;
+ };
+ 
++force_inline void *
++CommandChunk::allocate_cpu_heap(size_t size, size_t alignment) {
++  return queue->AllocateCommandData(size, alignment);
++}
++
+ } // namespace dxmt
+\ No newline at end of file
+diff --git a/src/dxmt/dxmt_context.cpp b/src/dxmt/dxmt_context.cpp
+index 7b29f1e..54b5cb1 100644
+--- a/src/dxmt/dxmt_context.cpp
++++ b/src/dxmt/dxmt_context.cpp
+@@ -94,7 +94,7 @@ ArgumentEncodingContext::encodeVertexBuffers(uint32_t slot_mask, uint64_t offset
+       continue;
+     auto &state = vbuf_[slot];
+     auto &buffer = state.buffer;
+-    if (!buffer.ptr()) {
++    if (!buffer) {
+       entries[index].buffer_handle = 0;
+       entries[index].stride = 0;
+       entries[index++].length = 0;
+@@ -107,7 +107,7 @@ ArgumentEncodingContext::encodeVertexBuffers(uint32_t slot_mask, uint64_t offset
+     entries[index].stride = state.stride;
+     entries[index++].length = valid_length;
+     // FIXME: did we intended to use the whole buffer?
+-    makeResident<PipelineStage::Vertex, kind>(buffer.ptr());
++    makeResident<PipelineStage::Vertex, kind>(buffer);
+   };
+   {
+     auto &cmd = encodeRenderCommand<wmtcmd_render_setbufferoffset>();
+@@ -216,16 +216,16 @@ ArgumentEncodingContext::encodeConstantBuffers(const MTL_SHADER_REFLECTION *refl
+     switch (arg.Type) {
+     case SM50BindingType::ConstantBuffer: {
+       auto &cbuf = cbuf_[slot];
+-      if (!cbuf.buffer.ptr()) {
++      if (!cbuf.buffer) {
+         encoded_buffer[arg.StructurePtrOffset] = dummy_cbuffer_info_.gpu_address;
+         makeResident<stage, kind>(dummy_cbuffer_, GetResidencyMask<kind>(stage, true, false));
+         continue;
+       }
+-      auto argbuf = cbuf.buffer;
++      auto &argbuf = cbuf.buffer;
+       auto valid_length = argbuf->length() > cbuf.offset ? argbuf->length() - cbuf.offset : 0;
+       auto [argbuf_alloc, argbuf_offset] = access<stage>(argbuf, cbuf.offset, valid_length, ResourceAccess::Read);
+       encoded_buffer[arg.StructurePtrOffset] = argbuf_alloc->gpuAddress() + argbuf_offset + cbuf.offset;
+-      makeResident<stage, kind>(argbuf.ptr());
++      makeResident<stage, kind>(argbuf);
+       break;
+     }
+     default:
+@@ -335,30 +335,34 @@ ArgumentEncodingContext::encodeShaderResources(
+       auto &srv = resview_[slot];
+ 
+       if (arg.Flags & MTL_SM50_SHADER_ARGUMENT_BUFFER) {
+-        if (srv.buffer.ptr()) {
++        if (srv.buffer) {
+           auto [srv_alloc, offset] = access<stage>(srv.buffer, srv.slice.byteOffset, srv.slice.byteLength, ResourceAccess::Read);
+           encoded_buffer[arg.StructurePtrOffset] = srv_alloc->gpuAddress() + offset + srv.slice.byteOffset;
+           encoded_buffer[arg.StructurePtrOffset + 1] = srv.slice.byteLength;
+-          makeResident<stage, kind>(srv.buffer.ptr());
++          makeResident<stage, kind>(srv.buffer);
+         } else {
+           encoded_buffer[arg.StructurePtrOffset] = 0;
+           encoded_buffer[arg.StructurePtrOffset + 1] = 0;
+         }
+       } else if (arg.Flags & MTL_SM50_SHADER_ARGUMENT_TEXTURE) {
+-        if (srv.buffer.ptr()) {
++        if (srv.buffer) {
+           assert(arg.Flags & MTL_SM50_SHADER_ARGUMENT_TBUFFER_OFFSET);
+           auto [view, offset] = access<stage>(srv.buffer, srv.viewId, ResourceAccess::Read);
+           encoded_buffer[arg.StructurePtrOffset] = view.gpu_resource_id;
+           encoded_buffer[arg.StructurePtrOffset + 1] =
+               ((uint64_t)srv.slice.elementCount << 32) | (uint64_t)(srv.slice.firstElement + offset);
+-          makeResident<stage, kind>(srv.buffer.ptr(), srv.viewId);
+-        } else if (srv.texture.ptr()) {
++          makeResident<stage, kind>(srv.buffer, srv.viewId);
++        } else if (srv.texture) {
+           assert(arg.Flags & MTL_SM50_SHADER_ARGUMENT_TEXTURE_MINLOD_CLAMP);
+-          auto viewIdChecked = srv.texture->checkViewUseArray(srv.viewId, arg.Flags & MTL_SM50_SHADER_ARGUMENT_TEXTURE_ARRAY);
++          // Winepress: the view itself knows, that saves a lock and a copy for each texture of each draw
++          const bool as_array = arg.Flags & MTL_SM50_SHADER_ARGUMENT_TEXTURE_ARRAY;
++          uint64_t viewIdChecked = srv.viewId;
++          if (unlikely(srv.texture->view(srv.viewId).isArray != as_array))
++            viewIdChecked = srv.texture->checkViewUseArray(srv.viewId, as_array);
+           encoded_buffer[arg.StructurePtrOffset] =
+               access<stage>(srv.texture, viewIdChecked, ResourceAccess::Read).gpuResourceID;
+           encoded_buffer[arg.StructurePtrOffset + 1] = TextureMetadata(srv.texture->arrayLength(viewIdChecked), 0);
+-          makeResident<stage, kind>(srv.texture.ptr(), viewIdChecked);
++          makeResident<stage, kind>(srv.texture, viewIdChecked);
+         } else {
+           encoded_buffer[arg.StructurePtrOffset] = 0;
+           encoded_buffer[arg.StructurePtrOffset + 1] = 0;
+diff --git a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
+index eabe872..2b38b3d 100644
+--- a/src/dxmt/dxmt_context.hpp
++++ b/src/dxmt/dxmt_context.hpp
+@@ -70,25 +70,26 @@ constexpr unsigned kUAVBindings = 64;
+ constexpr unsigned kVertexBufferSlots = 32;
+ constexpr unsigned kStreamOutputSlots = 4;
+ 
++/* Winepress: these are lent, see dxmt_graveyard.hpp */
+ struct VertexBufferBinding {
+-  Rc<Buffer> buffer;
+-  unsigned offset;
+-  unsigned stride;
++  Buffer *buffer = nullptr;
++  unsigned offset = 0;
++  unsigned stride = 0;
+ };
+ 
+ struct ConstantBufferBinding {
+-  Rc<Buffer> buffer;
+-  unsigned offset;
++  Buffer *buffer = nullptr;
++  unsigned offset = 0;
+ };
+ 
+ struct SamplerBinding {
+-  Rc<Sampler> sampler;
++  Sampler *sampler = nullptr;
+ };
+ 
+ struct ResourceViewBinding {
+-  uint64_t viewId;
+-  Rc<Buffer> buffer;
+-  Rc<Texture> texture;
++  uint64_t viewId = 0;
++  Buffer *buffer = nullptr;
++  Texture *texture = nullptr;
+   BufferSlice slice;
+ };
+ 
+@@ -343,7 +344,7 @@ public:
+     retainAllocation(allocation);
+     if (allocation->flags().test(BufferAllocationFlag::GpuReadonly))
+       return;
+-    auto &tracker = allocation->fenceTrackers[allocation->currentSuballocation()];
++    auto &tracker = allocation->fenceTrackers[0];
+     track<stage>(tracker, flags);
+   }
+ 
+@@ -351,6 +352,12 @@ public:
+   template<PipelineStage stage = PipelineStage::Compute>
+   std::pair<BufferAllocation *, uint64_t>
+   access(Rc<Buffer> const &buffer, unsigned offset, unsigned length, int flags) {
++    return access<stage>(buffer.ptr(), offset, length, flags);
++  }
++
++  template<PipelineStage stage = PipelineStage::Compute>
++  std::pair<BufferAllocation *, uint64_t>
++  access(Buffer *buffer, unsigned offset, unsigned length, int flags) {
+     auto allocation = buffer->current();
+     trackBuffer<stage>(allocation, flags);
+     return {allocation, allocation->currentSuballocationOffset()};
+@@ -359,6 +366,12 @@ public:
+   template<PipelineStage stage = PipelineStage::Compute>
+   std::pair<BufferView const &, uint32_t>
+   access(Rc<Buffer> const &buffer, uint64_t viewId, int flags) {
++    return access<stage>(buffer.ptr(), viewId, flags);
++  }
++
++  template<PipelineStage stage = PipelineStage::Compute>
++  std::pair<BufferView const &, uint32_t>
++  access(Buffer *buffer, uint64_t viewId, int flags) {
+     auto allocation = buffer->current();
+     trackBuffer<stage>(allocation, flags);
+     auto &view = buffer->view_(viewId, allocation);
+@@ -384,6 +397,12 @@ public:
+   template<PipelineStage stage = PipelineStage::Compute>
+   TextureView &
+   access(Rc<Texture> const &texture, uint64_t viewId, int flags) {
++    return access<stage>(texture.ptr(), viewId, flags);
++  }
++
++  template<PipelineStage stage = PipelineStage::Compute>
++  TextureView &
++  access(Texture *texture, uint64_t viewId, int flags) {
+     assert(viewId);
+     auto allocation = texture->current();
+     retainAllocation(allocation);
+@@ -425,11 +444,11 @@ public:
+ 
+   template <PipelineStage stage>
+   void
+-  bindConstantBuffer(unsigned slot, unsigned offset, Rc<Buffer> &&buffer) {
++  bindConstantBuffer(unsigned slot, unsigned offset, Buffer *buffer) {
+     unsigned idx = slot + 14 * unsigned(stage);
+     auto &entry = cbuf_[idx];
+     entry.offset = offset;
+-    entry.buffer = std::move(buffer);
++    entry.buffer = buffer;
+   }
+ 
+   template <PipelineStage stage>
+@@ -442,7 +461,7 @@ public:
+ 
+   template <PipelineStage stage>
+   void
+-  bindSampler(unsigned slot, Rc<Sampler> sampler) {
++  bindSampler(unsigned slot, Sampler *sampler) {
+     unsigned idx = slot + 16 * unsigned(stage);
+     auto &entry = sampler_[idx];
+     entry.sampler = sampler;
+@@ -450,22 +469,22 @@ public:
+ 
+   template <PipelineStage stage>
+   void
+-  bindBuffer(unsigned slot, Rc<Buffer> &&buffer, uint64_t viewId, BufferSlice slice) {
++  bindBuffer(unsigned slot, Buffer *buffer, uint64_t viewId, BufferSlice slice) {
+     unsigned idx = slot + kSRVBindings * unsigned(stage);
+     auto &entry = resview_[idx];
+-    entry.texture = {};
+-    entry.buffer = std::move(buffer);
++    entry.texture = nullptr;
++    entry.buffer = buffer;
+     entry.viewId = viewId;
+     entry.slice = slice;
+   }
+ 
+   template <PipelineStage stage>
+   void
+-  bindTexture(unsigned slot, Rc<Texture> &&texture, uint64_t viewId) {
++  bindTexture(unsigned slot, Texture *texture, uint64_t viewId) {
+     unsigned idx = slot + kSRVBindings * unsigned(stage);
+     auto &entry = resview_[idx];
+-    entry.buffer = {};
+-    entry.texture = std::move(texture);
++    entry.buffer = nullptr;
++    entry.texture = texture;
+     entry.viewId = viewId;
+   }
+ 
+@@ -487,9 +506,9 @@ public:
+   }
+ 
+   void
+-  bindVertexBuffer(unsigned slot, unsigned offset, unsigned stride, Rc<Buffer> &&buffer) {
++  bindVertexBuffer(unsigned slot, unsigned offset, unsigned stride, Buffer *buffer) {
+     auto &entry = vbuf_[slot];
+-    entry.buffer = std::move(buffer);
++    entry.buffer = buffer;
+     entry.offset = offset;
+     entry.stride = stride;
+   }
+@@ -502,8 +521,8 @@ public:
+   }
+ 
+   void
+-  bindIndexBuffer(Rc<Buffer> &&buffer) {
+-    ibuf_ = std::move(buffer);
++  bindIndexBuffer(Buffer *buffer) {
++    ibuf_ = buffer;
+   }
+ 
+   std::pair<WMT::Buffer, uint64_t>
+@@ -515,7 +534,7 @@ public:
+ 
+   void clearState() {
+     vbuf_ = {{}};
+-    ibuf_ = {};
++    ibuf_ = nullptr;
+     cbuf_ = {{}};
+     sampler_ = {{}};
+     resview_ = {{}};
+@@ -861,7 +880,7 @@ private:
+   ResolveSignatureMatchResult isResolveSignatureMatched(RenderEncoderData *former, ResolveEncoderData *latter);
+ 
+   std::array<VertexBufferBinding, kVertexBufferSlots> vbuf_;
+-  Rc<Buffer> ibuf_;
++  Buffer *ibuf_ = nullptr;
+ 
+   std::array<ConstantBufferBinding, 14 * kStages> cbuf_;
+   std::array<SamplerBinding, 16 * kStages> sampler_;
+diff --git a/src/dxmt/dxmt_deptrack.hpp b/src/dxmt/dxmt_deptrack.hpp
+index de3e0b1..08d6c6b 100644
+--- a/src/dxmt/dxmt_deptrack.hpp
++++ b/src/dxmt/dxmt_deptrack.hpp
+@@ -215,17 +215,19 @@ public:
+       cursor = cursor % Sz;
+     }
+     storage_[cursor] = id;
++    last_ = id;
+     return true;
+   };
+ 
+   bool
+   isLastAccess(EncoderId id) {
+-    return storage_[cursor] == id;
++    return last_ == id;
+   }
+ 
+   void
+   clear() {
+     storage_[cursor] = 0;
++    last_ = 0;
+   };
+ 
+   template <typename Fn>
+@@ -250,8 +252,10 @@ public:
+   }
+ 
+ private:
+-  EncoderId storage_[Sz + Forward];
++  // Winepress: a copy of storage_[cursor], so that the usual question needs one cache line
++  EncoderId last_;
+   uint32_t cursor;
++  EncoderId storage_[Sz + Forward];
+ };
+ 
+ constexpr auto kBarrierTypeRW = 1 << 0;
+@@ -276,10 +280,6 @@ public:
+   void accessExclusiveFragment(EncoderId id, FenceSet &wait_fences, EncoderBarrierState &barrier_state, bool uav);
+ 
+ private:
+-  /**
+-   * Previous shared access
+-   */
+-  TrackingSet<> shared_;
+   /**
+    * Last exclusive access
+    */
+@@ -287,6 +287,10 @@ private:
+   uint64_t isShared               : 1 = 0;
+   uint64_t isSharedPreRaster      : 1 = 0;
+   uint64_t lastWriteFromPreRaster : 1 = 0;
++  /**
++   * Previous shared access
++   */
++  TrackingSet<> shared_;
+ };
+ 
+ class FenceLocalityCheck {
+diff --git a/src/dxmt/dxmt_dynamic.cpp b/src/dxmt/dxmt_dynamic.cpp
+index ce7941e..c2c825a 100644
+--- a/src/dxmt/dxmt_dynamic.cpp
++++ b/src/dxmt/dxmt_dynamic.cpp
+@@ -14,8 +14,7 @@ DynamicBuffer::incRef() {
+ 
+ void
+ DynamicBuffer::decRef() {
+-  if (refcount_.fetch_sub(1u, std::memory_order_release) == 1u)
+-    delete this;
++  release(this);
+ };
+ 
+ Rc<BufferAllocation>
+@@ -26,7 +25,7 @@ DynamicBuffer::allocate(uint64_t coherent_seq_id) {
+     if (fifo.empty()) {
+       break;
+     }
+-    auto entry = fifo.front();
++    auto &entry = fifo.front();
+     if (entry.will_free_at > coherent_seq_id) {
+       break;
+     }
+@@ -82,8 +81,7 @@ DynamicLinearTexture::incRef() {
+ 
+ void
+ DynamicLinearTexture::decRef() {
+-  if (refcount_.fetch_sub(1u, std::memory_order_release) == 1u)
+-    delete this;
++  release(this);
+ };
+ 
+ Rc<TextureAllocation>
+@@ -94,7 +92,7 @@ DynamicLinearTexture::allocate(uint64_t coherent_seq_id) {
+     if (fifo.empty()) {
+       break;
+     }
+-    auto entry = fifo.front();
++    auto &entry = fifo.front();
+     if (entry.will_free_at > coherent_seq_id) {
+       break;
+     }
+diff --git a/src/dxmt/dxmt_dynamic.hpp b/src/dxmt/dxmt_dynamic.hpp
+index 9ee3b1d..6367945 100644
+--- a/src/dxmt/dxmt_dynamic.hpp
++++ b/src/dxmt/dxmt_dynamic.hpp
+@@ -5,7 +5,8 @@
+ 
+ namespace dxmt {
+ 
+-class DynamicBuffer {
++class DynamicBuffer : public Lendable {
++  friend class Lendable;
+ public:
+   void incRef();
+   void decRef();
+@@ -15,7 +16,7 @@ public:
+   void recycle(uint64_t current_seq_id, Rc<BufferAllocation> &&allocation);
+   uint32_t nextSuballocation();
+ 
+-  Rc<BufferAllocation>
++  const Rc<BufferAllocation> &
+   immediateName() {
+     return name_;
+   }
+@@ -44,7 +45,6 @@ public:
+ 
+ private:
+   Flags<BufferAllocationFlag> flags_;
+-  std::atomic<uint32_t> refcount_ = {0u};
+   std::queue<QueueEntry> fifo;
+   dxmt::mutex mutex_;
+   Rc<BufferAllocation> name_;
+@@ -52,7 +52,8 @@ private:
+   bool owned_by_command_list_ = false;
+ };
+ 
+-class DynamicLinearTexture {
++class DynamicLinearTexture : public Lendable {
++  friend class Lendable;
+ public:
+   void incRef();
+   void decRef();
+@@ -61,7 +62,7 @@ public:
+   void updateImmediateName(uint64_t current_seq_id, Rc<TextureAllocation> &&allocation, bool owned_by_command_list);
+   void recycle(uint64_t current_seq_id, Rc<TextureAllocation> &&allocation);
+ 
+-  Rc<TextureAllocation>
++  const Rc<TextureAllocation> &
+   immediateName() {
+     return name_;
+   };
+@@ -84,7 +85,6 @@ public:
+ 
+ private:
+   Flags<TextureAllocationFlag> flags_;
+-  std::atomic<uint32_t> refcount_ = {0u};
+   std::queue<QueueEntry> fifo;
+   dxmt::mutex mutex_;
+   Rc<TextureAllocation> name_;
+diff --git a/src/dxmt/dxmt_graveyard.hpp b/src/dxmt/dxmt_graveyard.hpp
+new file mode 100644
+index 0000000..c888a02
+--- /dev/null
++++ b/src/dxmt/dxmt_graveyard.hpp
+@@ -0,0 +1,111 @@
++/*
++ * Winepress: objects that the encoding thread uses without holding a reference
++ * to them.
++ *
++ * Binding a buffer, a texture or a sampler happens thousands of times a frame.
++ * Counting a reference for each of them makes two threads fight over the same
++ * cache lines. Instead, a binding is only a pointer, and an object that was
++ * ever lent this way isn't freed when its last reference goes, but once every
++ * command that was recorded until then has been encoded and finished.
++ */
++#pragma once
++
++#include "thread.hpp"
++#include <atomic>
++#include <cstdint>
++#include <deque>
++#include <mutex>
++#include <vector>
++
++namespace dxmt {
++
++class Graveyard {
++public:
++  explicit Graveyard(std::atomic_uint64_t &recording) : recording_(&recording) {}
++
++  void
++  bury(void *object, void (*destroy)(void *)) {
++    {
++      std::lock_guard<dxmt::mutex> lock(mutex_);
++      if (recording_) {
++        entries_.push_back({recording_->load(std::memory_order_acquire), object, destroy});
++        count_.fetch_add(1, std::memory_order_relaxed);
++        return;
++      }
++    }
++    destroy(object);
++  }
++
++  /* everything up to and including the chunk `finished` is done */
++  void
++  reap(uint64_t finished) {
++    if (!count_.load(std::memory_order_relaxed))
++      return;
++    std::vector<Entry> due;
++    {
++      std::lock_guard<dxmt::mutex> lock(mutex_);
++      while (!entries_.empty() && entries_.front().seq <= finished) {
++        due.push_back(entries_.front());
++        entries_.pop_front();
++      }
++    }
++    count_.fetch_sub(due.size(), std::memory_order_relaxed);
++    // not under the lock: freeing one object can bury another
++    for (auto &entry : due)
++      entry.destroy(entry.object);
++  }
++
++  /* no more encoding: from now on objects are freed at once */
++  void
++  close() {
++    {
++      std::lock_guard<dxmt::mutex> lock(mutex_);
++      recording_ = nullptr;
++    }
++    reap(~0ull);
++  }
++
++private:
++  struct Entry {
++    uint64_t seq;
++    void *object;
++    void (*destroy)(void *);
++  };
++  dxmt::mutex mutex_;
++  std::deque<Entry> entries_;
++  std::atomic<uint64_t> count_ = 0;
++  std::atomic_uint64_t *recording_;
++};
++
++/* the counted part of an object which can be lent */
++class Lendable {
++public:
++  void
++  lend(Graveyard *graveyard) {
++    if (graveyard_ != graveyard)
++      graveyard_ = graveyard;
++  }
++
++protected:
++  std::atomic<uint32_t> refcount_ = {0u};
++
++  template <typename T>
++  static void
++  release(T *object) {
++    if (object->refcount_.fetch_sub(1u, std::memory_order_acq_rel) != 1u)
++      return;
++    if (!object->graveyard_) {
++      delete object;
++      return;
++    }
++    // the encoding thread may take and drop a reference in the meantime
++    if (!object->buried_.exchange(true, std::memory_order_acq_rel))
++      object->graveyard_->bury(object, [](void *ptr) { delete static_cast<T *>(ptr); });
++  }
++
++private:
++  std::atomic<bool> buried_ = false;
++  Graveyard *graveyard_ = nullptr;
++};
++
++} // namespace dxmt
+diff --git a/src/dxmt/dxmt_texture.cpp b/src/dxmt/dxmt_texture.cpp
+index 0e5b4bd..c792989 100644
+--- a/src/dxmt/dxmt_texture.cpp
++++ b/src/dxmt/dxmt_texture.cpp
+@@ -37,16 +37,24 @@ TextureView::decRef() {
+     delete this;
+ };
+ 
++static bool
++IsArrayTextureType(WMTTextureType type) {
++  constexpr uint32_t ARRAY_TYPE_MASK = 0b0101001010;
++  return (1u << uint32_t(type)) & ARRAY_TYPE_MASK;
++}
++
+ TextureView::TextureView(TextureAllocation *allocation) :
+     texture(allocation->texture()),
+     gpuResourceID(allocation->gpuResourceID),
+     allocation(allocation),
+-    key(allocation->descriptor->fullView) {}
++    key(allocation->descriptor->fullView),
++    isArray(IsArrayTextureType(allocation->descriptor->textureType())) {}
+ 
+ TextureView::TextureView(TextureAllocation *allocation, unsigned index, TextureViewDescriptor descriptor) :
+     gpuResourceID(0),
+     allocation(allocation),
+-    key(descriptor, index, allocation->descriptor->miplevelCount()) {
++    key(descriptor, index, allocation->descriptor->miplevelCount()),
++    isArray(IsArrayTextureType(descriptor.type)) {
+   auto parent = allocation->texture();
+   texture = parent.newTextureView(
+       descriptor.format, descriptor.type, descriptor.firstMiplevel, descriptor.miplevelCount,
+@@ -333,8 +341,7 @@ void Texture::incRef(){
+ };
+ 
+ void Texture::decRef(){
+-  if (refcount_.fetch_sub(1u, std::memory_order_release) == 1u)
+-    delete this;
++  release(this);
+ };
+ 
+ RenamableTexturePool::RenamableTexturePool(
+diff --git a/src/dxmt/dxmt_texture.hpp b/src/dxmt/dxmt_texture.hpp
+index ba57499..793fb50 100644
+--- a/src/dxmt/dxmt_texture.hpp
++++ b/src/dxmt/dxmt_texture.hpp
+@@ -21,6 +21,7 @@
+ #include "dxmt_deptrack.hpp"
+ #include "dxmt_residency.hpp"
+ #include "dxmt_allocation.hpp"
++#include "dxmt_graveyard.hpp"
+ #include "rc/util_rc_ptr.hpp"
+ #include "thread.hpp"
+ #include "util_flags.hpp"
+@@ -97,6 +98,7 @@ public:
+   DXMT_RESOURCE_RESIDENCY_STATE residency{};
+   TextureAllocation *allocation; // `TextureAllocation` holds strong reference to `TextureView`
+   TextureViewKey key;
++  bool isArray;
+ 
+   TextureView(const TextureView &) = delete;
+   TextureView(TextureView &&) = delete;
+@@ -173,7 +175,8 @@ private:
+   small_vector<TextureViewRef, 4> cached_view_;
+ };
+ 
+-class Texture {
++class Texture : public Lendable {
++  friend class Lendable;
+ 
+ public:
+   void incRef();
+@@ -300,7 +303,6 @@ private:
+ 
+   Rc<TextureAllocation> current_;
+   uint32_t version_ = 0;
+-  std::atomic<uint32_t> refcount_ = {0u};
+ 
+   small_vector<TextureViewDescriptor, 4> viewDescriptors_;
+   dxmt::shared_mutex mutex_;

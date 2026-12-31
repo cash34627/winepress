@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>CFBundleExecutable</key><string>Winepress</string>
+	<key>CFBundleIconFile</key><string>Winepress</string>
+	<key>CFBundleIdentifier</key><string>local.winepress</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>Winepress</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>1.0.0</string>
+	<key>CFBundleVersion</key><string>12</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.games</string>
+	<key>LSAppNapIsDisabled</key><true/>
+	<key>LSArchitecturePriority</key><array><string>arm64</string></array>
+	<key>LSRequiresNativeExecution</key><true/>
+	<key>LSMinimumSystemVersion</key><string>14.0</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSDownloadsFolderUsageDescription</key><string>Winepress reads the games and installers you open from here.</string>
+	<key>NSDocumentsFolderUsageDescription</key><string>Many Windows games keep their saves in Documents.</string>
+	<key>NSDesktopFolderUsageDescription</key><string>Winepress reads the games and installers you open from here.</string>
+	<key>NSRemovableVolumesUsageDescription</key><string>Winepress reads the games you keep on external drives.</string>
+	<key>NSMicrophoneUsageDescription</key><string>Games can use the microphone for voice chat.</string>
+	<key>CFBundleDocumentTypes</key>
+	<array><dict>
+		<key>CFBundleTypeName</key><string>Windows program</string>
+		<key>CFBundleTypeRole</key><string>Viewer</string>
+		<key>LSHandlerRank</key><string>Alternate</string>
+		<key>CFBundleTypeExtensions</key><array><string>exe</string><string>msi</string><string>bat</string><string>cmd</string></array>
+	</dict><dict>
+		<key>CFBundleTypeName</key><string>Game download</string>
+		<key>CFBundleTypeRole</key><string>Viewer</string>
+		<key>LSHandlerRank</key><string>Alternate</string>
+		<key>CFBundleTypeExtensions</key><array><string>zip</string><string>rar</string><string>7z</string><string>001</string><string>iso</string><string>cue</string><string>bin</string><string>mdf</string><string>nrg</string></array>
+	</dict><dict>
+		<key>CFBundleTypeName</key><string>Game folder</string>
+		<key>CFBundleTypeRole</key><string>Viewer</string>
+		<key>LSHandlerRank</key><string>None</string>
+		<key>LSItemContentTypes</key><array><string>public.folder</string></array>
+	</dict></array>
+</dict>
+</plist>

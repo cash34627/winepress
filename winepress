@@ -1,0 +1,2311 @@
+#!/bin/bash
+# Winepress - run Windows games on a Mac.
+#
+# Downloads a Wine engine built from CrossOver's open source, works out what a
+# game needs by reading its .exe, and launches it with the right
+# DirectX-to-Metal translator.
+#
+# Must stay compatible with bash 3.2 (the version macOS ships).
+set -u
+set -o pipefail
+
+VERSION="1.0.0"
+
+# An app opened from Finder gets no language settings, and without them file
+# names with accents or non-Latin letters come out garbled.
+case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+  *UTF-8|*utf-8|*UTF8|*utf8) ;;
+  *) export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 ;;
+esac
+
+# ---------------------------------------------------------------- components
+# Every download is pinned to a version and checked against its SHA-256.
+
+# Wine 10.0 with CrossOver's Mac changes: Metal hooks and fast "msync" locking.
+# Not the newer Wine 11.0 build: outside its makers' own launcher, that one
+# silently ends every Windows program as soon as it starts.
+ENGINE_URL="https://github.com/Sikarugir-App/Engines/releases/download/v1.0/WS12WineSikarugir10.0_8.tar.xz"
+ENGINE_SHA="2a6bcf2a3bf13cddf825599b6bc1e3659cbf71e1282c6d77141a92f6ac8d4c68"
+ENGINE_SIZE=166321980
+
+# The translators (D3DMetal, DXMT, DXVK) and the libraries that Wine loads.
+# Only those open or freely distributable folders are unpacked from this file.
+PARTS_URL="https://github.com/Sikarugir-App/Wrapper/releases/download/v1.0/Template-1.0.31.tar.xz"
+PARTS_SHA="39f8d3ee1bfbb6f106cddef7a6106159b49d4ac5427e7f138f1284e7091a81f5"
+PARTS_SIZE=103184164
+PARTS_TOP="Template-1.0.31.app"
+
+WINETRICKS_URL="https://raw.githubusercontent.com/Winetricks/winetricks/20260125/src/winetricks"
+WINETRICKS_SHA="431f82fc74000e6c864409f1d8fb495d696c03928808e3e8acffc45179312a7b"
+
+# 7-Zip, which opens almost every archive and disc image.
+UNPACKER_URL="https://github.com/ip7z/7zip/releases/download/26.07/7z2607-mac"
+UNPACKER_SHA="c3278c141c50d4dbd3a6e884a88ef25802f1b64bdbdd49ee1525c180c58cf400"
+
+STEAM_URL="https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe"
+
+TAB=$(printf '\t')
+
+# --------------------------------------------------------------------- paths
+ROOT="${WINEPRESS_HOME:-${HOME:?}/Library/Application Support/Winepress}"
+ENGINE="$ROOT/engine"
+WINE="$ENGINE/wswine.bundle/bin/wine"
+WINESERVER="$ENGINE/wswine.bundle/bin/wineserver"
+LIBS="$ENGINE/Contents/Frameworks"
+RENDERERS="$ENGINE/Contents/SharedSupport/renderer"
+BOTTLES="$ROOT/bottles"
+GAMES="$ROOT/games"
+LOGS="$ROOT/logs"
+CACHE="$ROOT/cache"
+RUNTIME="$ROOT/tools/vcredist"
+# Microsoft Visual C++ Runtime 2015-2026, from Microsoft (links and checksums as
+# in its winget package list). Unreal Engine games refuse to start without it.
+RUNTIME_ID="14.52.37029"
+RUNTIME_URL="https://download.visualstudio.microsoft.com/download/pr/78d061c5-9ef3-42ab-98ed-3309d1095dc4"
+RUNTIME_X64_SHA="9c02c9ed120f671b900e6b9471d890e3b2414117a7e53f4ae2e855466fa2b7c9"
+RUNTIME_X86_SHA="7b0117e6e20e9e349029c000a8a2715a52cf37c15b6bb697b2908e8bc7066cdf"
+TEMPLATE=".template" # a finished, empty bottle that new ones are copied from
+UNPACKER="$ROOT/tools/7zz"
+# What gets loaded into a running game, and the scene that measures speed.
+PARTS="${WINEPRESS_PARTS:-$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)}"
+OVERLAY="$ROOT/tools/overlay.dylib"
+SPEED_DIR="$ROOT/speedtest"
+TUNED="$ROOT/tools/metal" # Winepress's own build of DXMT, see tuned_ready
+HISTORY="$ROOT/history"
+APPS="$ROOT/apps"     # what happens to other apps during a game: CHOICE, tab, NAME
+PAUSED="$ROOT/paused" # who paused which apps right now, so that nobody stays paused
+KEPT="${HOME:?}/Winepress Games" # where games go when Winepress is uninstalled
+# The app itself, which looks inside files on this script's behalf.
+HELPER="${WINEPRESS_HELPER:-$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)/../MacOS/Winepress}"
+
+say()  { printf '%s\n' "$*"; }
+warn() { printf 'Warning: %s\n' "$*" >&2; }
+die()  { printf 'Error: %s\n' "$*" >&2; exit 1; }
+
+json_str() { # JSON-escape $1, with quotes
+  local s=$1
+  s=${s//\\/\\\\}; s=${s//\"/\\\"}
+  s=${s//$'\n'/\\n}; s=${s//$'\r'/\\r}; s=${s//$'\t'/\\t}
+  printf '"%s"' "$s"
+}
+
+valid_name() { # bottle names and game ids become folder names
+  case "$1" in ''|.*|*[!A-Za-z0-9._-]*) return 1 ;; esac
+}
+
+slug() {
+  printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -cs 'a-z0-9' '-' |
+    sed -e 's/^-*//' -e 's/-*$//' | cut -c1-48
+}
+
+abspath() {
+  local d
+  d=$(cd "$(dirname "$1")" 2>/dev/null && pwd -P) || return 1
+  printf '%s/%s' "${d%/}" "$(basename "$1")"
+}
+
+sha256() {
+  if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1"; else sha256sum "$1"; fi | cut -d' ' -f1
+}
+
+is_mac()     { [ "$(uname -s)" = Darwin ]; }
+is_silicon() { # a shell running under Rosetta reports x86_64, so ask the kernel
+  [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] || [ "$(uname -m)" = arm64 ]
+}
+mac_major()  { sw_vers -productVersion 2>/dev/null | cut -d. -f1; }
+has_rosetta() { ! is_silicon || arch -x86_64 /usr/bin/true >/dev/null 2>&1; }
+
+# ------------------------------------------------------------------- engine
+engine_ready() { [ "$(cat "$ENGINE/.version" 2>/dev/null)" = "$ENGINE_SHA $PARTS_SHA" ]; }
+
+engine_starts() { ( wine_env "$TEMPLATE"; exec "$WINE" --version ) 2>&1; }
+
+# Asking for a version number proves little, so this runs a real Windows program
+# (Wine's cmd.exe) in bottle $1 and looks for the file it writes.
+engine_works() { # engine_works BOTTLE [system32|syswow64] [OUTPUT]
+  local drive="$BOTTLES/$1/drive_c"
+  rm -f "${drive:?}/winepress-check.txt"
+  windows_cmd "$1" "${2:-system32}" "${3:-/dev/null}"
+  [ -s "$drive/winepress-check.txt" ] || return 1
+  rm -f "${drive:?}/winepress-check.txt"
+}
+
+windows_cmd() {
+  run_limited 90 in_bottle "$1" "$WINE" "C:\\windows\\$2\\cmd.exe" /c 'echo ok> C:\winepress-check.txt' >"$3" 2>&1
+}
+
+in_bottle() { # in_bottle BOTTLE COMMAND...: without a window, and with errors logged
+  local bottle=$1; shift
+  ( wine_env "$bottle"
+    export WINEDEBUG="${WINEDEBUG:-fixme-all}" WINEDLLOVERRIDES="winemenubuilder.exe=d${NO_DISPLAY:+;winemac.drv=d}"
+    exec "$@" )
+}
+
+window_works() { # the same test, inside a small window that closes by itself
+  local file="$BOTTLES/$TEMPLATE/drive_c/winepress-check.txt"
+  run_limited 40 in_bottle "$TEMPLATE" "$WINE" explorer /desktop=check,320x200 'C:\windows\system32\cmd.exe' /c 'echo ok> C:\winepress-check.txt' >"$LOGS/window-check.log" 2>&1
+  [ -s "$file" ] || return 1
+  rm -f "${file:?}"
+  ! grep -q nodrv_CreateWindow "$LOGS/window-check.log"
+}
+
+run_limited() { # run_limited SECONDS COMMAND...: macOS has no "timeout" command
+  local limit=$1 pid start; shift
+  "$@" </dev/null &
+  pid=$!; start=$(date +%s)
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ $(($(date +%s) - start)) -ge "$limit" ]; then
+      pkill -9 -P "$pid" 2>/dev/null; kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; return 124
+    fi
+    sleep 0.3
+  done
+  wait "$pid"
+}
+
+need_engine() { engine_ready || die "the engine is not installed. Run: winepress setup"; }
+
+# Graphics modes and the Macs that can run them.
+#   d3dmetal  Apple's translator, DirectX 11 and 12, 64-bit
+#   dxmt      DirectX 10 and 11 straight to Metal
+#   dxvk      DirectX 10 and 11 through Vulkan
+#   d9vk      DirectX 8 and 9 through Vulkan
+#   wined3d   Wine's own OpenGL translator, for everything older
+valid_mode() { case "$1" in d3dmetal|dxmt|dxvk|d9vk|wined3d) ;; *) return 1 ;; esac; }
+can_d3dmetal() { is_silicon && [ "$(mac_major)" -ge 15 ]; }
+can_d9vk()     { is_silicon && [ "$(mac_major)" -ge 26 ]; }
+
+fetch() { # fetch URL SHA SIZE DEST LABEL
+  local url=$1 sha=$2 size=$3 dest=$4 label=$5 pid have pct last=-1
+  if [ -f "$dest" ] && [ "$(sha256 "$dest")" = "$sha" ]; then return 0; fi
+  mkdir -p "$(dirname "$dest")"
+  say "Downloading $label..."
+  curl -fsSL --retry 3 --connect-timeout 20 -C - -o "$dest.part" "$url" &
+  pid=$!
+  trap 'kill "$pid" 2>/dev/null; exit 130' INT TERM
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 1
+    if [ "$size" -gt 0 ] && [ -f "$dest.part" ]; then
+      have=$(wc -c < "$dest.part"); pct=$((have * 100 / size))
+      if [ "$pct" -ne "$last" ]; then say "PROGRESS $pct $label"; last=$pct; fi
+    fi
+  done
+  trap - INT TERM
+  wait "$pid" || die "could not download $label. Check your connection and run setup again; it resumes where it stopped."
+  if [ "$(sha256 "$dest.part")" != "$sha" ]; then
+    rm -f "${dest:?}.part"
+    die "$label did not match its expected checksum, so it was discarded. Run setup again."
+  fi
+  mv "$dest.part" "$dest"
+}
+
+need_unpacker() {
+  local url="$UNPACKER_URL.tar.xz" sha=$UNPACKER_SHA
+  [ ! -x "$UNPACKER" ] || return 0
+  fetch "$url" "$sha" 0 "$CACHE/7zz.tar.xz" "the unpacker"
+  mkdir -p "$ROOT/tools"
+  tar -xJf "$CACHE/7zz.tar.xz" -C "$ROOT/tools" 7zz License.txt 2>/dev/null && [ -x "$UNPACKER" ] || die "could not unpack 7-Zip."
+  rm -f "${CACHE:?}/7zz.tar.xz"
+}
+
+cmd_setup() {
+  local avail old reuse=0 new="$ROOT/engine.new"
+  is_mac || die "Winepress runs on macOS only."
+  is_silicon || die "Winepress needs a Mac with Apple silicon (M1 or newer)."
+  [ "$(mac_major)" -ge 14 ] || die "macOS 14 (Sonoma) or newer is required; this Mac has $(sw_vers -productVersion)."
+  if ! has_rosetta; then
+    say "Installing Rosetta 2, Apple's Intel translator. This accepts Apple's Rosetta license."
+    softwareupdate --install-rosetta --agree-to-license || die "Rosetta 2 could not be installed."
+  fi
+  mkdir -p "$BOTTLES" "$GAMES" "$LOGS" "$CACHE"
+  need_unpacker
+  for old in "$BOTTLES"/*/; do # leftovers of failed starts; finished ones carry a mark
+    if [ -d "$old" ] && [ ! -f "$old/.winepress" ] && [ ! -d "$old/drive_c/Games" ]; then rm -rf "${old:?}"; fi
+  done
+  if engine_ready; then prepare_template; say "Setup complete."; return 0; fi
+  avail=$(df -Pk "$ROOT" | awk 'NR==2 {print $4}')
+  [ "${avail:-0}" -ge 5242880 ] || die "setup needs about 5 GB of free disk space."
+
+  fetch "$ENGINE_URL" "$ENGINE_SHA" "$ENGINE_SIZE" "$CACHE/engine.tar.xz" "Wine engine"
+  # After an engine change, the translators already here are still right.
+  case "$(cat "$ENGINE/.version" 2>/dev/null)" in *" $PARTS_SHA") [ -d "$RENDERERS" ] && [ -x "$ENGINE/bin/cabextract" ] && reuse=1 ;; esac
+  [ $reuse -eq 1 ] || fetch "$PARTS_URL" "$PARTS_SHA" "$PARTS_SIZE" "$CACHE/parts.tar.xz" "DirectX translators"
+  fetch "$WINETRICKS_URL" "$WINETRICKS_SHA" 0 "$CACHE/winetricks" "winetricks"
+
+  say "Unpacking..."
+  rm -rf "${ROOT:?}/engine.new"; mkdir -p "$new/bin"
+  tar -xJf "$CACHE/engine.tar.xz" -C "$new" 2>/dev/null || die "could not unpack the engine (is the disk full?)"
+  if [ $reuse -eq 1 ]; then
+    cp -Rpc "$ENGINE/Contents" "$new/" 2>/dev/null || { rm -rf "${ROOT:?}/engine.new/Contents"; cp -Rp "$ENGINE/Contents" "$new/"; } || die "could not copy the translators (is the disk full?)"
+    cp "$ENGINE/bin/cabextract" "$new/bin/cabextract"
+  else
+    tar -xJf "$CACHE/parts.tar.xz" -C "$new" --strip-components 1 \
+        "$PARTS_TOP/Contents/Frameworks" "$PARTS_TOP/Contents/SharedSupport/renderer" \
+        "$PARTS_TOP/Contents/Resources/vulkan" "$PARTS_TOP/Contents/Configure.app/Contents/Resources/cabextract" \
+        2>/dev/null || die "could not unpack the translators (is the disk full?)"
+    mv "$new/Contents/Configure.app/Contents/Resources/cabextract" "$new/bin/cabextract"
+    rm -rf "${ROOT:?}/engine.new/Contents/Configure.app"
+  fi
+  cp "$CACHE/winetricks" "$new/bin/winetricks"; chmod +x "$new/bin/winetricks"
+  [ -x "$new/wswine.bundle/bin/wine" ] || die "the engine download did not contain Wine."
+  xattr -drs com.apple.quarantine "$new" 2>/dev/null
+  printf '%s' "$ENGINE_SHA $PARTS_SHA" > "$new/.version"
+  rm -rf "${ROOT:?}/engine"
+  mv "$new" "$ENGINE" || die "could not move the engine into place"
+  rm -f "${CACHE:?}/engine.tar.xz" "${CACHE:?}/parts.tar.xz" "${CACHE:?}/winetricks"
+  prepare_template
+  say "Setup complete."
+}
+
+# ----------------------------------------------------------------- detection
+# Sets D_ARCH (x64|x86|arm64|dos|script|msi), D_API, D_ANTICHEAT.
+pe_arch() {
+  local off sig machine
+  [ "$(LC_ALL=C head -c 2 "$1" 2>/dev/null)" = MZ ] || { echo none; return; }
+  off=$(od -An -tu4 -j60 -N4 "$1" 2>/dev/null | tr -d ' ')
+  [ -n "$off" ] || { echo dos; return; }
+  sig=$(od -An -tx1 -j"$off" -N4 "$1" 2>/dev/null | tr -d ' \n')
+  [ "$sig" = 50450000 ] || { echo dos; return; }
+  machine=$(od -An -tx1 -j$((off + 4)) -N2 "$1" 2>/dev/null | tr -d ' \n')
+  case "$machine" in 6486) echo x64 ;; 4c01) echo x86 ;; 64aa) echo arm64 ;; *) echo unknown ;; esac
+}
+
+graphics_dlls() { # DLL names mentioned in $1; dropping NULs also catches UTF-16 strings
+  LC_ALL=C tr -d '\000' < "$1" 2>/dev/null |
+    LC_ALL=C grep -aoiE '(d3d(12|11|10|9|8)|ddraw|opengl32|vulkan-1)[a-z0-9_]*\.dll' |
+    LC_ALL=C tr '[:upper:]' '[:lower:]' | sort -u
+}
+
+best_api() { # newest API in a list of DLL names on stdin
+  local dlls; dlls=$(cat)
+  case "$dlls" in
+    *d3d12*) echo dx12 ;; *d3d11*) echo dx11 ;; *d3d10*) echo dx10 ;;
+    *vulkan-1*) echo vulkan ;;
+    *d3d9*) echo dx9 ;; *d3d8*) echo dx8 ;; *ddraw*) echo dx7 ;;
+    *opengl32*) echo opengl ;; *) echo unknown ;;
+  esac
+}
+
+detect() {
+  local file=$1 dir f lower dlls
+  D_ARCH=unknown; D_API=unknown; D_ANTICHEAT=""
+  lower=$(printf '%s' "$file" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+  case "$lower" in *.msi) D_ARCH=msi; return ;; *.bat|*.cmd) D_ARCH=script; return ;; esac
+  D_ARCH=$(pe_arch "$file")
+  dir=$(dirname "$file")
+
+  dlls=$(graphics_dlls "$file")
+  # Engines often keep the renderer beside or below a tiny launcher: Unity's
+  # UnityPlayer.dll, Unreal's Binaries/Win64/*-Shipping.exe. Other games' files
+  # must not leak in, so only look when the .exe itself names no graphics API.
+  if [ -z "$dlls" ]; then
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      dlls="$dlls
+$(graphics_dlls "$f")"
+      case "$f" in *-[Ss]hipping.exe) [ "$(pe_arch "$f")" = x64 ] && D_ARCH=x64 ;; esac
+    done <<EOT
+$(find "$dir" -maxdepth 1 -type f -iname '*.dll' ! -iname 'd3d*' ! -iname 'opengl32*' ! -iname 'vulkan*' 2>/dev/null | head -60
+  find "$dir" -maxdepth 5 -type f -iname '*-shipping.exe' 2>/dev/null | head -4)
+EOT
+  fi
+  D_API=$(printf '%s' "$dlls" | best_api)
+
+  if [ -n "$(find "$dir" -maxdepth 3 -iname '*easyanticheat*' 2>/dev/null | head -1)" ]; then D_ANTICHEAT="Easy Anti-Cheat"
+  elif [ -n "$(find "$dir" -maxdepth 3 \( -iname 'battleye' -o -iname 'beservice*.exe' \) 2>/dev/null | head -1)" ]; then D_ANTICHEAT="BattlEye"
+  fi
+}
+
+choose_mode() { # uses D_ARCH / D_API
+  case "$D_ARCH:$D_API" in
+    x64:dx12) if can_d3dmetal; then echo d3dmetal; else echo dxmt; fi ;;
+    *:dx12|*:dx11|*:dx10) echo dxmt ;;
+    *:dx9|*:dx8) if can_d9vk; then echo d9vk; else echo wined3d; fi ;;
+    *) echo wined3d ;;
+  esac
+}
+
+cmd_detect() {
+  local mode
+  [ $# -ge 1 ] || die "usage: winepress detect FILE.exe"
+  [ -f "$1" ] || die "no such file: $1"
+  detect "$1"; mode=$(choose_mode)
+  say "Architecture:  $D_ARCH"
+  say "Graphics API:  $D_API"
+  say "Graphics mode: $mode"
+  print_warnings "$D_API" "$D_ANTICHEAT"
+}
+
+print_warnings() { # print_warnings API ANTICHEAT
+  if [ "$1" = dx12 ] && ! can_d3dmetal; then warn "DirectX 12 games need Apple silicon and macOS 15 or newer."; fi
+  if [ -n "$2" ]; then warn "$2 found. Online play will almost certainly be refused."; fi
+}
+
+# ------------------------------------------------------------------- bottles
+# A bottle is one isolated Windows C: drive.
+wine_env() { # everything Wine needs, whichever program it runs in bottle $1
+  # Exported here rather than set by a caller, because macOS strips DYLD_*
+  # variables whenever a system program such as bash or env is started.
+  export WINEPREFIX="$BOTTLES/$1" WINEMSYNC=1 ROSETTA_ADVERTISE_AVX=1 WINESERVER
+  if [ -f "$ENGINE/.no-msync" ]; then WINEMSYNC=0; fi # found out by prepare_template
+  export DYLD_FALLBACK_LIBRARY_PATH="$LIBS:$LIBS/GStreamer.framework/Versions/1.0/lib:$ENGINE/wswine.bundle/lib/wine/x86_64-unix:/usr/local/lib:/usr/lib"
+  export MVK_CONFIG_LOG_LEVEL=1 # errors only; it otherwise lists every feature
+  export GST_PLUGIN_SYSTEM_PATH_1_0="$LIBS/GStreamer.framework/Versions/1.0/lib/gstreamer-1.0"
+  export VK_DRIVER_FILES="$ENGINE/Contents/Resources/vulkan/icd.d/MoltenVK_icd.json"
+  # Each Windows event uses a file descriptor; macOS allows only 256 by default.
+  ulimit -n 10240 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null
+}
+server() { ( wine_env "$1"; exec "$WINESERVER" "$2" ) 2>/dev/null; }
+
+need_bottle() { if ! valid_name "$1" || [ ! -f "$BOTTLES/$1/.winepress" ]; then die "no bottle named '$1'. See: winepress bottles"; fi; }
+
+has_runtime() { [ "$(cat "$BOTTLES/$1/.vcredist" 2>/dev/null)" = "$RUNTIME_ID" ]; }
+
+get_runtime() { # download the installers and take the libraries out of them
+  local a sha size cab f
+  [ "$(cat "$RUNTIME/.version" 2>/dev/null)" != "$RUNTIME_ID" ] || return 0
+  rm -rf "${RUNTIME:?}"; mkdir -p "$RUNTIME"
+  for a in x86 x64; do
+    if [ $a = x64 ]; then sha=$RUNTIME_X64_SHA; size=18863624; else sha=$RUNTIME_X86_SHA; size=6919464; fi
+    fetch "$RUNTIME_URL/$(printf '%s' "$sha" | tr '[:lower:]' '[:upper:]')/VC_redist.$a.exe" "$sha" $size "$RUNTIME/$a.exe" "Microsoft Visual C++ Runtime"
+    mkdir -p "$RUNTIME/$a/cabs"
+    "$ENGINE/bin/cabextract" -q -d "$RUNTIME/$a/cabs" "$RUNTIME/$a.exe" >/dev/null 2>&1
+    for cab in "$RUNTIME/$a/cabs"/a*; do "$ENGINE/bin/cabextract" -q -d "$RUNTIME/$a" "$cab" >/dev/null 2>&1; done
+    rm -rf "${RUNTIME:?}/$a/cabs"
+    for f in "$RUNTIME/$a"/*; do
+      case "$a:$f" in x64:*.dll_amd64|x86:*.dll_x86) mv "$f" "${f%_*}" ;; *) rm -f "${f:?}" ;; esac
+    done
+    [ -f "$RUNTIME/$a/msvcp140.dll" ] || die "the Microsoft Visual C++ Runtime could not be unpacked."
+  done
+  printf '%s' "$RUNTIME_ID" > "$RUNTIME/.version"
+}
+
+add_runtime() { # install the Visual C++ Runtime in bottle $1, unless it is there
+  local a name dir f list="" windows="$BOTTLES/$1/drive_c/windows" log="$LOGS/runtime-$1.log" reg
+  if has_runtime "$1"; then return 0; fi
+  ( get_runtime ) || { say "Warning: without the Microsoft Visual C++ Runtime some games will not start. Winepress tries again next time."; return 0; }
+  say "Installing the Microsoft Visual C++ Runtime..."
+  : > "$log"
+  for a in x86 x64; do # Microsoft's own installer, for games' installers that look for it
+    run_limited 120 in_bottle "$1" "$WINE" "$RUNTIME/$a.exe" /install /quiet /norestart >>"$log" 2>&1
+    printf '%s installer ended with code %s\n' $a $? >> "$log"
+  done
+  # Wine has imitations of these libraries, and the installer may leave them. Put
+  # Microsoft's in place, prefer them, and record them where games look.
+  for a in x86 x64; do
+    if [ $a = x64 ]; then dir=system32; else dir=syswow64; fi
+    for f in "$RUNTIME/$a"/*.dll; do
+      cmp -s "$f" "$windows/$dir/$(basename "$f")" || { rm -f "${windows:?}/$dir/$(basename "$f")"; cp "$f" "$windows/$dir/"; } || { say "Warning: the Microsoft Visual C++ Runtime could not be copied (is the disk full?)."; return 0; }
+    done
+  done
+  for f in "$RUNTIME/x64"/*.dll; do name=$(basename "$f" .dll); list="$list\"$name\"=\"native,builtin\"
+"; done
+  reg="$BOTTLES/$1/drive_c/winepress-runtime.reg"
+  { printf 'REGEDIT4\n\n[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]\n%s\n' "$list"
+    for a in 'x64:' 'x64:Wow6432Node\' 'x86:Wow6432Node\'; do
+      printf '[HKEY_LOCAL_MACHINE\\Software\\%sMicrosoft\\VisualStudio\\14.0\\VC\\Runtimes\\%s]\n' "${a#*:}" "${a%%:*}"
+      printf '"Installed"=dword:1\n"Major"=dword:%x\n"Minor"=dword:%x\n"Bld"=dword:%x\n"Rbld"=dword:0\n"Version"="v%s.00"\n\n' ${RUNTIME_ID//./ } "$RUNTIME_ID"
+    done
+  } > "$reg"
+  if run_limited 60 in_bottle "$1" "$WINE" regedit /S 'C:\winepress-runtime.reg' >>"$log" 2>&1; then printf '%s' "$RUNTIME_ID" > "$BOTTLES/$1/.vcredist"
+  else say "Warning: the Microsoft Visual C++ Runtime could not be installed. Winepress tries again next time."; fi
+  rm -f "${reg:?}"
+}
+
+template_ready() { [ "$(cat "$BOTTLES/$TEMPLATE/.winepress" 2>/dev/null)" = "$ENGINE_SHA" ]; }
+
+finish_template() { # nothing may still be writing when the bottle gets copied
+  mkdir -p "$LOGS"; add_runtime "$TEMPLATE"
+  run_limited 30 server "$TEMPLATE" -w || server "$TEMPLATE" -k
+}
+
+# Builds one Windows bottle and proves that programs run in it. The ways are
+# tried in turn, because first start is where macOS updates tend to break Wine.
+prepare_template() {
+  local way log="$LOGS/windows-setup.log" dir="$BOTTLES/$TEMPLATE"
+  if template_ready; then
+    if ! has_runtime "$TEMPLATE"; then finish_template; fi
+    return 0
+  fi
+  mkdir -p "$BOTTLES" "$LOGS"; : > "$log"
+  say "Setting up Windows (about a minute)..."
+  for way in normal no-display no-msync; do
+    printf '\n=== %s, %s\n' "$way" "$(date)" >> "$log"
+    # The Mac window driver can hang during first start on some macOS versions.
+    # Leaving it out costs a few .NET parts, so that is only the second choice.
+    if [ $way = normal ]; then NO_DISPLAY=""; else NO_DISPLAY=1; fi
+    if [ $way = no-msync ]; then : > "$ENGINE/.no-msync"; else rm -f "${ENGINE:?}/.no-msync"; fi
+    server "$TEMPLATE" -k; rm -rf "${BOTTLES:?}/${TEMPLATE:?}"; mkdir -p "$dir"
+    run_limited "${WINEPRESS_LIMIT:-240}" in_bottle "$TEMPLATE" "$WINE" wineboot --init >>"$log" 2>&1
+    printf 'wineboot ended with code %s\n' $? >> "$log"
+    run_limited 60 server "$TEMPLATE" -w
+    # What counts is whether programs run, not the code that wineboot returned.
+    if [ -f "$dir/drive_c/windows/system32/kernel32.dll" ] && engine_works "$TEMPLATE" system32 "$log.check"; then
+      run_limited 30 server "$TEMPLATE" -w || server "$TEMPLATE" -k
+      NO_DISPLAY=""; rm -f "${log:?}.check"
+      printf '%s' "$ENGINE_SHA" > "$dir/.winepress"
+      finish_template
+      return 0
+    fi
+    cat "$log.check" >> "$log" 2>/dev/null; rm -f "${log:?}.check"
+    say "Trying another way..."
+  done
+  printf '\n=== details\n' >> "$log"
+  WINEDEBUG=+process,+module,+loaddll windows_cmd "$TEMPLATE" system32 "$log.check"
+  tail -n 80 "$log.check" >> "$log" 2>/dev/null; rm -f "${log:?}.check" "${ENGINE:?}/.no-msync"
+  server "$TEMPLATE" -k; rm -rf "${BOTTLES:?}/${TEMPLATE:?}"; NO_DISPLAY=""
+  die "the game engine cannot run Windows programs on this Mac yet. Click Copy report and send it for a fix."
+}
+
+make_bottle() {
+  local name=$1
+  valid_name "$name" || die "bottle names may only use letters, digits, dot, dash and underscore."
+  [ ! -f "$BOTTLES/$name/.winepress" ] || return 0
+  prepare_template
+  rm -rf "${BOTTLES:?}/${name:?}" # an unfinished one from an earlier failure
+  # On a Mac, -c shares the disk space until something changes.
+  cp -Rpc "$BOTTLES/$TEMPLATE" "$BOTTLES/$name" 2>/dev/null || {
+    rm -rf "${BOTTLES:?}/${name:?}"
+    cp -Rp "$BOTTLES/$TEMPLATE" "$BOTTLES/$name" 2>/dev/null || { rm -rf "${BOTTLES:?}/${name:?}"; die "could not create the game's Windows folder (is the disk full?)"; }
+  }
+}
+
+cmd_bottles() {
+  local b
+  for b in "$BOTTLES"/*/; do
+    if [ -f "$b/.winepress" ]; then basename "$b"; fi
+  done
+}
+
+to_trash() { # to_trash PATH NAME: gives it a recognizable name, then asks macOS to trash it
+  local named; named="$(dirname "$1")/$2"
+  [ -x "$HELPER" ] || die "Winepress is incomplete. Download it again."
+  [ "$1" = "$named" ] || mv "$1" "$named" || return 1
+  "$HELPER" inspect trash "$named" || { [ "$1" = "$named" ] || mv "$named" "$1"; return 1; }
+}
+
+cmd_delete_bottle() { # to the Trash, never deleted outright: saves live in here
+  local g id
+  [ $# -eq 1 ] || die "usage: winepress delete-bottle NAME"
+  need_bottle "$1"
+  server "$1" -k
+  to_trash "$BOTTLES/$1" "$1-$(date +%Y%m%d-%H%M%S)" || die "could not move the files to the Trash"
+  for g in "$GAMES"/*/; do
+    id=$(basename "$g")
+    if [ "$(get "$id" bottle)" = "$1" ]; then rm -rf "${GAMES:?}/${id:?}"; fi
+  done
+  say "Moved bottle '$1' to the Trash, including any saves inside it."
+}
+
+# ------------------------------------------------------------------- library
+# Each game is a folder holding one small file per setting.
+get() { cat "$GAMES/$1/$2" 2>/dev/null || printf '%s' "${3:-}"; }
+put() { printf '%s' "$3" > "$GAMES/$1/$2"; }
+
+need_game() { if ! valid_name "$1" || [ ! -f "$GAMES/$1/path" ]; then die "no game with id '$1'. See: winepress list"; fi; }
+
+pretty_name() {
+  local n; n=$(basename "$1"); n=${n%.*}
+  n=${n%-Win64-Shipping}; n=${n%_x64}; n=${n%_x86}
+  printf '%s' "$n" | tr '_' ' '
+}
+
+add_game() { # add_game FILE [NAME] [BOTTLE]; sets ADDED_ID
+  local file name bottle id base n=2 g inside
+  file=$(abspath "$1") || die "no such file: $1"
+  [ -f "$file" ] || die "no such file: $1"
+  for g in "$GAMES"/*/; do
+    if [ "$(cat "$g/path" 2>/dev/null)" = "$file" ]; then ADDED_ID=$(basename "$g"); return 0; fi
+  done
+  name=${2:-$(pretty_name "$file")}
+  base=$(slug "$name"); base=${base:-game}; id=$base
+  while [ -e "$GAMES/$id" ]; do id="$base-$n"; n=$((n + 1)); done
+  detect "$file"
+  mkdir -p "$GAMES/$id"
+  bottle=${3:-}
+  if [ -z "$bottle" ]; then # a file already inside a bottle has to stay in it
+    inside=$(abspath "$BOTTLES")
+    case "$file" in "$inside"/*) bottle=${file#"$inside"/}; bottle=${bottle%%/*} ;; esac
+  fi
+  put "$id" name "$name"; put "$id" bottle "$bottle"
+  put "$id" arch "$D_ARCH"; put "$id" api "$D_API"; put "$id" anticheat "$D_ANTICHEAT"
+  put "$id" auto "$(choose_mode)"; put "$id" mode auto
+  put "$id" path "$file" # its presence marks the entry complete
+  cmd_preset "$id" auto
+  ADDED_ID=$id
+}
+
+cmd_add() {
+  local file="" name="" bottle=""
+  while [ $# -gt 0 ]; do case "$1" in
+    --name) name=${2:-}; shift 2 || die "--name needs a value" ;;
+    --bottle) bottle=${2:-}; shift 2 || die "--bottle needs a value" ;;
+    *) file=$1; shift ;;
+  esac; done
+  [ -n "$file" ] || die "usage: winepress add FILE.exe [--name NAME] [--bottle BOTTLE]"
+  add_game "$file" "$name" "$bottle"
+  say "Added '$(get "$ADDED_ID" name)'. Play it with: winepress play $ADDED_ID"
+  print_warnings "$(get "$ADDED_ID" api)" "$(get "$ADDED_ID" anticheat)"
+}
+
+cmd_list() {
+  local g id sep="" k
+  if [ "${1:-}" = --json ]; then
+    printf '['
+    for g in "$GAMES"/*/; do
+      [ -f "$g/path" ] || continue
+      id=$(basename "$g"); printf '%s{"id":%s' "$sep" "$(json_str "$id")"; sep=,
+      for k in name path bottle arch api auto mode anticheat hud dxr metalfx upscale speed tune boost sharp pilot limit quick fps overlay button favorite args played load way engine problem plan plan.level sessions time; do
+        if [ $k = auto ]; then printf ',"auto":%s' "$(json_str "$(auto_mode "$id")")"
+        else printf ',"%s":%s' "$k" "$(json_str "$(get "$id" "$k")")"; fi
+      done
+      if [ -d "$g/results" ]; then printf ',"results":%s' "$(json_str "$(cd "$g/results" && for k in *; do [ -f "$k" ] && printf '%s %s\n' "$k" "$(head -1 "$k")"; done)")"; fi
+      if [ -s "$g/cover" ]; then printf ',"cover":%s' "$(json_str "$(cksum < "$g/cover")")"; fi
+      if [ -n "$(unreal_project "$(get "$id" path)")" ]; then printf ',"tunable":true'; fi
+      if can_upscale "$id"; then printf ',"upscalable":true'; fi
+      if owns_bottle "$id"; then printf ',"owned":true'; fi
+      printf '}'
+    done
+    printf ']\n'; return
+  fi
+  for g in "$GAMES"/*/; do
+    [ -f "$g/path" ] || continue
+    id=$(basename "$g"); sep=1
+    printf '%-28s %-32s %s/%s, %s\n' "$id" "$(get "$id" name)" "$(get "$id" arch)" "$(get "$id" api)" "$(effective_mode "$id")"
+  done
+  [ -n "$sep" ] || say "Your library is empty. Add a game with: winepress open FILE"
+}
+
+# Unreal and Unity games can be told to use DirectX 11, whatever they prefer.
+engine_of() { # engine_of FILE: unreal, unity or nothing
+  local dir; dir=$(dirname "$1")
+  case "$1" in */Binaries/Win64/*|*/Binaries/Win32/*) echo unreal; return ;; esac
+  if [ -d "$dir/Engine" ] && [ -n "$(find "$dir" -maxdepth 4 -type d -path '*/Binaries/Win*' 2>/dev/null | head -1)" ]; then echo unreal
+  elif [ -f "$dir/UnityPlayer.dll" ] || [ -d "${1%.*}_Data" ]; then echo unity; fi
+}
+
+# DXMT can run MetalFX on every finished picture, with no help from the game. It
+# covers DirectX 10 and 11. No picture is held back or made up, so no lag builds up.
+can_upscale() {
+  case "$(get "$1" api)" in
+    dx10|dx11) true ;;
+    dx12|unknown) [ -n "$(engine_of "$(get "$1" path)")" ] ;;
+    *) false ;;
+  esac
+}
+upscales() { [ "$(get "$1" upscale)" = on ] && can_upscale "$1"; }
+
+effective_mode() {
+  if upscales "$1"; then printf dxmt; return; fi
+  local m; m=$(get "$1" mode auto); [ "$m" = auto ] && m=$(auto_mode "$1"); printf '%s' "$m"
+}
+
+# A DirectX 12 game built with Unreal or Unity usually has a DirectX 11 half too,
+# which goes through Winepress's own engine instead of Apple's. Which is faster
+# differs by game, so the automatic settings try both and keep the better one.
+two_ways() {
+  [ "$(get "$1" mode auto)" = auto ] && [ "$(get "$1" auto)" = d3dmetal ] && [ "$(get "$1" api)" = dx12 ] && [ -n "$(engine_of "$(get "$1" path)")" ]
+}
+
+auto_mode() { # the usual choice, unless a measurement found a clearly faster one
+  local m best fps usual
+  case "$(get "$1" way)" in first|try|dx11) if two_ways "$1"; then printf dxmt; return; fi ;; esac
+  m=$(get "$1" auto wined3d)
+  if [ "$m" = dxmt ] && [ "$(get "$1" arch)" = x64 ] && [ -f "$SPEED_DIR/fastest" ]; then
+    read -r best fps < "$SPEED_DIR/fastest"
+    usual=$(sed -n 's/^dxmt //p' "$SPEED_DIR/result" 2>/dev/null)
+    if valid_mode "$best" && [ "${fps:-0}" -gt $((${usual:-0} * 115 / 100)) ]; then m=$best; fi
+  fi
+  printf '%s' "$m"
+}
+
+unreal_project() { # the project name of an Unreal game, which names its settings folder
+  local dir
+  case "$1" in
+    */Engine/Binaries/*) return ;;
+    */Binaries/Win64/*|*/Binaries/Win32/*) dir=${1%/Binaries/Win*}; basename "$dir"; return ;;
+  esac
+  dir=$(dirname "$1"); [ -d "$dir/Engine" ] || return 0
+  dir=$(find "$dir" -mindepth 3 -maxdepth 3 -type d -path '*/Binaries/Win*' ! -path '*/Engine/*' 2>/dev/null | head -1)
+  if [ -n "$dir" ]; then basename "${dir%/Binaries/Win*}"; fi
+}
+
+tune_game() { # write or remove the settings that make an Unreal game lighter
+  local project level local_dir small=""
+  project=$(unreal_project "$(get "$1" path)"); level=$(get "$1" tune off)
+  [ -n "$project" ] || return 0
+  if [ "$(get "$1" plan.small)" = on ]; then small=+small; fi
+  for local_dir in "$BOTTLES/$2/drive_c/users"/*/AppData/Local; do
+    case "$local_dir" in */Public/*|*'*'*) continue ;; esac
+    helper unreal "$local_dir" "$project" "$level$small" || say "Warning: the game's settings could not be changed."
+  done
+}
+
+cmd_preset() { # a set of choices with one name
+  [ $# -eq 2 ] || die "usage: winepress preset GAME auto|quality|balanced|fast"
+  need_game "$1"
+  case "$2" in
+    auto) rm -f "${GAMES:?}/$1/slow" "${GAMES:?}/$1/way"; put "$1" upscale off; make_plan "$1"; take_way "$1"
+      put "$1" plan.level "$P_LEVEL"; put "$1" pilot "$P_LEVEL"; choices "$1" "$(level "$1" "$P_LEVEL")"; return ;;
+    quality) choices "$1" "normal off off off" ;;
+    balanced) choices "$1" "faster light off off" ;;
+    fast) choices "$1" "fastest strong off off" ;;
+    *) die "unknown preset '$2'" ;;
+  esac
+  put "$1" upscale off; put "$1" pilot off
+}
+choices() { # choices GAME "SPEED TUNE BOOST SHARP"
+  local speed tune boost sharp
+  read -r speed tune boost sharp <<EOT
+$2
+EOT
+  put "$1" speed "$speed"; put "$1" tune "$tune"; put "$1" boost "$boost"; put "$1" sharp "$sharp"
+}
+level() { # what the automatic preset uses for GAME at LEVEL, from pretty to fast
+  local tuned=1
+  [ -n "$(unreal_project "$(get "$1" path)")" ] || tuned=""
+  case "$2" in
+    1) printf 'normal off off off' ;; 2) printf 'faster %s off off' "${tuned:+light}" ;;
+    3) printf 'fastest %s off off' "${tuned:+strong}" ;; *) printf 'fastest %s off off' "${tuned:+max}" ;;
+  esac | sed 's/  / off /'
+}
+# Before a game starts: what this Mac and the game's own files call for.
+make_plan() { # make_plan GAME; sets P_WAY and P_LEVEL, and leaves the reasons for the app
+  local file mode fps ways=0 own=1 out
+  P_WAY=""; P_LEVEL=2
+  file=$(get "$1" path); mode=$(get "$1" auto wined3d)
+  if two_ways "$1"; then ways=1; else mode=$(auto_mode "$1"); fi
+  fps=$(sed -n "s/^$mode \([1-9][0-9]*\)$/\1/p" "$SPEED_DIR/result" 2>/dev/null)
+  if grep -qx 'dxmt 0' "$SPEED_DIR/result" 2>/dev/null; then own=0; fi
+  out=$(helper plan "$file" "$(game_root "$1")" "$(engine_of "$file")" "$(get "$1" api)" "$mode" $ways $own "$fps" "$GAMES/$1/facts" 2>/dev/null)
+  case "$out" in WAY*LEVEL\ [1-4]*) ;; *) return 1 ;; esac
+  P_WAY=$(printf '%s\n' "$out" | sed -n 's/^WAY //p'); P_LEVEL=$(printf '%s\n' "$out" | sed -n 's/^LEVEL //p')
+  if [ "$P_LEVEL" = 4 ] && [ -z "$(unreal_project "$file")" ]; then P_LEVEL=3; fi
+  put "$1" plan.small "$(printf '%s\n' "$out" | sed -n 's/^SMALL //p')"
+  if [ -f "$GAMES/$1/way.fps" ]; then # both were measured, which beats any guess
+    case "$(get "$1" way)" in
+      dx11) mode="The Winepress engine. Both were measured with this game, and it was the faster one." ;;
+      dx12) mode="Apple D3DMetal. Both were measured with this game, and it was the faster one." ;;
+      *) mode="" ;;
+    esac
+    if [ -n "$mode" ]; then out=$(printf '%s\n' "$out" | sed "s/^WHY Engine$TAB.*/WHY Engine$TAB$mode/"); fi
+  fi
+  put "$1" plan "$(printf '%s\n' "$out" | sed -n 's/^WHY //p')"
+}
+take_way() { # which engine gets the first try; "first" and "try" are not decided yet
+  rm -f "${GAMES:?}/$1/way" "${GAMES:?}/$1/way.fps"
+  case "$P_WAY" in dx11) put "$1" way first ;; "dx12 sure") put "$1" way dx12 ;; esac
+}
+# Before every start: another screen, Low Power Mode or a hot Mac move the picture
+# up or down from what the last sessions taught, and back again later.
+adapt() { # adapt GAME
+  local was at now
+  make_plan "$1" || return 0
+  at=$(get "$1" pilot off); was=$(get "$1" plan.level)
+  case "$at" in [1-4]) ;; *) return 0 ;; esac
+  [ "$(get "$1" speed normal) $(get "$1" tune off) $(get "$1" boost off) $(get "$1" sharp off)" = "$(level "$1" "$at")" ] || return 0
+  put "$1" plan.level "$P_LEVEL"
+  if [ -z "$was" ]; then # from an earlier version of Winepress, whose engine was slower
+    take_way "$1"
+    if ls "$GAMES/$1/results"/* >/dev/null 2>&1; then return 0; fi
+    now=$P_LEVEL
+  else now=$((at + P_LEVEL - was)); fi
+  if [ $now -lt 1 ]; then now=1; elif [ $now -gt 4 ]; then now=4; fi
+  if [ $now -eq 4 ] && [ -z "$(unreal_project "$(get "$1" path)")" ]; then now=3; fi
+  [ $now -ne "$at" ] || return 0
+  rm -f "${GAMES:?}/$1/slow"; put "$1" pilot $now; choices "$1" "$(level "$1" $now)"
+  case "$(get "$1" way)" in try) rm -f "${GAMES:?}/$1/way" ;; try12) put "$1" way first ;; esac # compares like with like
+  if [ $now -gt "$at" ]; then say "PLAN This Mac has less power to spare than last time, so $(get "$1" name) gets a lighter picture."
+  else say "PLAN This Mac has more power to spare than last time, so $(get "$1" name) gets a nicer picture."; fi
+}
+
+# The automatic preset: looks at how fast the game ran, and picks a lighter or a
+# nicer picture for the next start. A level that was too slow is not tried again.
+pilot() { # pilot GAME SINCE
+  local at now most=4 f name fps low secs gpu cpu swap was
+  at=$(get "$1" pilot off)
+  case "$at" in [1-4]) ;; *) return 0 ;; esac
+  now="$(get "$1" speed normal) $(get "$1" tune off) $(get "$1" boost off) $(get "$1" sharp off)"
+  if [ "$now" != "$(level "$1" "$at")" ] || [ "$(get "$1" upscale off)" = on ]; then put "$1" pilot off; return 0; fi # changed in the game's menu
+  f=$(ls -t "$GAMES/$1/results" 2>/dev/null | head -1)
+  [ -n "$f" ] && [ -n "$(find "$GAMES/$1/results/$f" -newer "$2" 2>/dev/null)" ] || return 0
+  read -r fps low secs < "$GAMES/$1/results/$f"
+  read -r gpu cpu swap <<EOT
+$(get "$1" load.mean "0 0 0")
+EOT
+  [ "${secs:-0}" -ge 60 ] || return 0
+  name=$(get "$1" name)
+  [ -n "$(unreal_project "$(get "$1" path)")" ] || most=3
+  # One thing at a time: first which engine suits the game, then the picture.
+  if two_ways "$1"; then
+    case "$(get "$1" way)" in
+      first) if [ "$fps" -lt 58 ]; then
+          put "$1" way try12; put "$1" way.fps "$fps"
+          say "PILOT $name ran at $fps FPS with the Winepress engine. Next time Apple's gets its turn, through DirectX 12, and Winepress keeps whichever is faster."; return 0
+        fi ;;
+      try12) was=$(get "$1" way.fps 0)
+        if [ $((fps * 100)) -ge $((was * 108)) ]; then
+          put "$1" way dx12; say "PILOT Apple's engine is faster for $name: $fps instead of $was FPS. It stays on."
+        else put "$1" way dx11; say "PILOT $name ran at $fps FPS with Apple's engine and $was with Winepress's, so it goes back to that one."; fi
+        return 0 ;;
+      '') if [ "$fps" -lt 58 ]; then
+          put "$1" way try; put "$1" way.fps "$fps"
+          say "PILOT $name ran at $fps FPS through DirectX 12. Next time Winepress tries its own engine with DirectX 11, and keeps whichever is faster."; return 0
+        fi ;;
+      try) was=$(get "$1" way.fps 0)
+        if [ $((fps * 100)) -ge $((was * 108)) ]; then
+          put "$1" way dx11; say "PILOT The Winepress engine is faster for $name: $fps instead of $was FPS. It stays on."
+        else put "$1" way dx12; say "PILOT $name ran at $fps FPS with the Winepress engine and $was with Apple's, so it goes back to Apple's."; fi
+        return 0 ;;
+    esac
+  fi
+  if [ "$fps" -lt 50 ]; then
+    printf '%s\n' "$at" >> "$GAMES/$1/slow"
+    if [ "$at" -lt $most ]; then
+      at=$((at + 1)); put "$1" pilot $at; choices "$1" "$(level "$1" $at)"
+      say "PILOT $name ran at $fps FPS. It gets a lighter picture next time."
+    else say "PILOT $name ran at $fps FPS, with the lightest settings there are."; fi
+  elif [ "$fps" -ge 58 ] && [ "${gpu:-0}" -gt 0 ] && [ "$gpu" -lt 60 ] && [ "$at" -gt 1 ] && ! grep -qx "$((at - 1))" "$GAMES/$1/slow" 2>/dev/null; then
+    at=$((at - 1)); put "$1" pilot $at; choices "$1" "$(level "$1" $at)"
+    say "PILOT $name ran at $fps FPS with room to spare. It gets a nicer picture next time."
+  fi
+}
+
+cmd_use() { # go back to a combination of settings that was measured earlier
+  local mode speed tune upscale extra
+  [ $# -eq 2 ] || die "usage: winepress use GAME RESULT"
+  need_game "$1"; [ -f "$GAMES/$1/results/$(basename "$2")" ] || die "no such result"
+  IFS=. read -r mode speed tune upscale extra <<EOT
+$(basename "$2")
+EOT
+  put "$1" mode "$mode"; put "$1" speed "$speed"; put "$1" tune "$tune"
+  if [ "$upscale" = metalfx ]; then put "$1" upscale on; else put "$1" upscale off; fi
+  case "$extra" in *boost*) put "$1" boost on ;; *early*) put "$1" boost early ;; *) put "$1" boost off ;; esac
+  case "$extra" in *sharp*) put "$1" sharp on ;; *) put "$1" sharp off ;; esac
+  put "$1" pilot off
+}
+
+cmd_set() {
+  [ $# -eq 3 ] || die "usage: winepress set GAME name|mode|program|bottle|hud|dxr|metalfx|upscale|speed|tune|boost|sharp|limit|quick|fps|overlay|button|favorite|args VALUE"
+  need_game "$1"
+  case "$2" in
+    name) [ -n "$3" ] || die "the name cannot be empty" ;;
+    args) ;;
+    mode) [ "$3" = auto ] || valid_mode "$3" || die "unknown graphics mode '$3'" ;;
+    program) set_program "$1" "$3"; return ;;
+    bottle) [ -z "$3" ] || valid_name "$3" || die "invalid bottle name" ;;
+    speed) case "$3" in normal|faster|fastest) ;; *) die "speed must be normal, faster or fastest" ;; esac ;;
+    upscale) [ "$3" != on ] || can_upscale "$1" || die "MetalFX can only be forced in DirectX 10 and 11 games, and in Unreal and Unity games." ;;
+    tune) case "$3" in off|light|strong|max) ;; *) die "tune must be off, light, strong or max" ;; esac ;;
+    limit) case "$3" in 0|30|40|60|90|120) ;; *) die "limit must be 0, 30, 40, 60, 90 or 120" ;; esac ;;
+    boost) case "$3" in off|on|early) ;; *) die "boost must be off, on or early" ;; esac ;;
+    button) case "$3" in on|auto|off) ;; *) die "button must be on, auto or off" ;; esac ;;
+    hud|dxr|metalfx|sharp|quick|fps|overlay|favorite) case "$3" in on|off) ;; *) die "$2 must be on or off" ;; esac ;;
+    *) die "unknown setting '$2'" ;;
+  esac
+  put "$1" "$2" "$3"
+  if [ "$2" = mode ]; then
+    rm -f "${GAMES:?}/$1/way" "${GAMES:?}/$1/engine"
+    if [ "$3" = auto ] && make_plan "$1"; then take_way "$1"; fi
+  fi
+  case "$2" in speed|tune|boost|sharp|upscale) put "$1" pilot off ;; esac # chosen by hand from now on
+}
+
+cmd_remove() {
+  if [ "${2:-}" = --files ]; then
+    need_game "$1"; owns_bottle "$1" || die "this game's files are not Winepress's to remove. Delete them in Finder."
+    cmd_delete_bottle "$(get "$1" bottle)"; return
+  fi
+  [ $# -eq 1 ] || die "usage: winepress remove GAME [--files]"
+  need_game "$1"; rm -rf "${GAMES:?}/${1:?}"
+  say "Removed from the library. The game's own files were not touched."
+}
+
+# -------------------------------------------------------------------- launch
+overlay_ready() { # copied out of the app: macOS may refuse to load it from there
+  [ -f "$PARTS/overlay.dylib" ] || return 1
+  if ! cmp -s "$PARTS/overlay.dylib" "$OVERLAY"; then
+    mkdir -p "$ROOT/tools"
+    cat "$PARTS/overlay.dylib" > "$OVERLAY.new" && mv "$OVERLAY.new" "$OVERLAY" || return 1
+  fi
+}
+
+# Winepress's own build of DXMT, the open-source translator from DirectX 10 and 11
+# to Metal: tuned to need less processor time for every object a game draws. Only
+# its Windows half differs, so the rest is taken from the standard one.
+tuned_mark() { printf '%s %s' "$(cat "$PARTS"/metal/*.dll 2>/dev/null | cksum | tr ' ' -)" "$PARTS_SHA"; }
+tuned_ready() {
+  local f mark
+  [ -f "$PARTS/metal/d3d11.dll" ] && [ -d "$RENDERERS/dxmt/wine/x86_64-windows" ] || return 1
+  mark=$(tuned_mark)
+  [ "$(cat "$TUNED/.version" 2>/dev/null)" != "$mark" ] || return 0
+  rm -rf "${ROOT:?}/tools/metal"; mkdir -p "$TUNED"
+  cp -Rpc "$RENDERERS/dxmt/wine" "$TUNED/wine" 2>/dev/null || { rm -rf "${ROOT:?}/tools/metal/wine"; cp -Rp "$RENDERERS/dxmt/wine" "$TUNED/wine"; } || return 1
+  for f in "$PARTS"/metal/*.dll; do
+    rm -f "${ROOT:?}/tools/metal/wine/x86_64-windows/$(basename "$f")"
+    cat "$f" > "$TUNED/wine/x86_64-windows/$(basename "$f")" || return 1
+  done
+  printf '%s' "$mark" > "$TUNED/.version"
+}
+# It is used once the speed test saw it draw the same picture as the standard one
+# on this Mac, and not for a game that only runs with the standard one.
+engine_tested() { case "$(cat "$SPEED_DIR/engine" 2>/dev/null)" in "tuned $(tuned_mark)"|"standard $(tuned_mark)") ;; *) false ;; esac; }
+use_tuned() { [ "$(get "$1" engine)" != standard ] && [ "$(cat "$SPEED_DIR/engine" 2>/dev/null)" = "tuned $(tuned_mark)" ] && tuned_ready; }
+
+overlay_env() { # overlay_env FOLDER MODE: loads the menu, frame counter and Frame Boost
+  local modes="dxmt dxvk wined3d"
+  if can_d9vk; then modes="d9vk $modes"; fi
+  if can_d3dmetal; then modes="d3dmetal $modes"; fi
+  export DYLD_INSERT_LIBRARIES="$OVERLAY" WINEPRESS_GAME="$1" WINEPRESS_MODE="$2" WINEPRESS_MODES="$modes"
+  export WINEPRESS_CAN="${GAME_CAN:-}" WINEPRESS_SETUP="${GAME_SETUP:-}"
+}
+
+graphics_env() { # graphics_env MODE DXR METALFX
+  case "$1" in
+    d3dmetal)
+      export WINEDLLPATH_D3DMETAL="$RENDERERS/d3dmetal/wine" CX_ACTIVE_GRAPHICS_BACKEND=d3dmetal
+      export CX_APPLEGPTK_LIBD3DSHARED_PATH="$RENDERERS/d3dmetal/external/libd3dshared.dylib"
+      if [ "$2" = on ]; then export D3DM_SUPPORT_DXR=1; fi
+      if [ "$3" = on ]; then export D3DM_ENABLE_METALFX=1; fi
+      # Frame Boost and the upscaler can only copy pictures that arrive the older way.
+      if [ "${FRAME_BOOST:-off}" != off ]; then export D3DM_MTL4=0; fi ;;
+    dxmt) if [ -n "${USE_TUNED:-}" ]; then export WINEDLLPATH_DXMT="$TUNED/wine"; else export WINEDLLPATH_DXMT="$RENDERERS/dxmt/wine"; fi ;;
+    dxvk) export WINEDLLPATH_DXVK="$RENDERERS/dxvk/wine" DXVK_ASYNC=1 DXVK_LOG_PATH=none ;;
+  esac
+  # Stores and collections mix old and new games, so DirectX 8 and 9 get the
+  # faster translator as well. It does not overlap with the two Metal ones.
+  case "$1" in d3dmetal|dxmt|d9vk)
+    if can_d9vk; then
+      export WINEDLLPATH_D9VK="$RENDERERS/d9vk/wine" DXVK_LOG_PATH=none
+      export VK_DRIVER_FILES="$ENGINE/Contents/Resources/vulkan/icd.d/kosmickrisp_mesa_icd.json"
+    fi ;;
+  esac
+}
+
+dlss_files() { # Apple's MetalFX bridge must also be present in system32
+  local f sys="$BOTTLES/$1/drive_c/windows/system32"
+  for f in nvngx.dll nvapi64.dll; do
+    if [ "$2" = on ]; then cp -f "$RENDERERS/d3dmetal/wine/x86_64-windows/$f" "$sys/$f"
+    elif cmp -s "$RENDERERS/d3dmetal/wine/x86_64-windows/$f" "$sys/$f"; then rm -f "${sys:?}/$f"; fi
+  done
+}
+
+# launch FILE BOTTLE MODE LOG HUD DXR METALFX [ARGS...]
+# How busy the Mac is with the game in FOLDER, as three numbers: the graphics chip
+# in percent, the game's busiest thread in percent of a core, gigabytes swapped out.
+measure() {
+  local gpu cpu swap
+  gpu=$(ioreg -r -d 1 -w 0 -c IOAccelerator 2>/dev/null | LC_ALL=C sed -n 's/.*"Device Utilization %"=\([0-9]*\).*/\1/p' | sort -n | tail -1)
+  cpu=$(ps -M -p "$(cat "$1/pid")" 2>/dev/null | LC_ALL=C awk '
+    { for (i = 2; i <= NF; i++) if ($i ~ /^[RSUITZ][^0-9]*$/ && $(i-1) ~ /^[0-9]+\.[0-9]+$/) { if ($(i-1) > most) most = $(i-1); break } }
+    END { printf "%d", most }')
+  swap=$(sysctl -n vm.swapusage 2>/dev/null | LC_ALL=C sed -n 's/.*used = \([0-9]*\).*/\1/p')
+  [ -n "$gpu" ] || return 0
+  # A smooth value for now, and the average of the whole session.
+  printf '%s %s %s %s %s\n' "$gpu" "${cpu:-0}" "${swap:-0}" "$LOAD_SUM" "$(cat "$1/load" 2>/dev/null || echo - - -)" | LC_ALL=C awk -v f="$1" '
+    { n = $7 + 1; g = $4 + $1; c = $5 + $2; s = $6 + $3 / 1024
+      if ($8 == "-") { a = $1; b = $2 } else { a = $8 * 0.7 + $1 * 0.3; b = $9 * 0.7 + $2 * 0.3 }
+      printf "%.0f %.0f %.1f\n", a, b, $3 / 1024 > (f "/load.new")
+      printf "%.0f %.0f %.1f\n", g / n, c / n, s / n > (f "/load.mean")
+      print g, c, s, n }' > "$1/load.sum"
+  mv -f "$1/load.new" "$1/load"
+  read -r LOAD_SUM < "$1/load.sum"
+}
+
+launch() {
+  local file=$1 bottle=$2 mode=$3 log=$4 hud=$5 dxr=$6 metalfx=$7 rc win lower watcher
+  shift 7
+  need_engine
+  mkdir -p "$LOGS"
+  [ "$bottle" = "$TEMPLATE" ] || make_bottle "$bottle"
+  add_runtime "$bottle" # bottles from before Winepress 0.5.1 lack it
+  if [ "$mode" != d3dmetal ]; then metalfx=off; fi
+  if [ "${SPEED:-normal}" != normal ] || [ -n "${UPSCALE:-}" ]; then
+    set_screen
+    # Unreal remembers its own resolution, which would undo the smaller one.
+    if [ "$SPEED" != normal ] && [ "${GAME_ENGINE:-}" = unreal ] && [ -n "$SCREEN_W" ]; then
+      case " $* " in *[-/][Rr][Ee][Ss][Xx]=*) ;; *) set -- ${1+"$@"} "-ResX=$SCREEN_W" "-ResY=$SCREEN_H" ;; esac
+    fi
+  fi
+  dlss_files "$bottle" "$metalfx"
+  watcher=""
+  if [ -n "${GAME_ID:-}" ]; then
+    tune_game "$GAME_ID" "$bottle"
+    # The menu inside the game asks for a restart or an end through this file.
+    # Meanwhile this sees what the game is waiting for, for the menu and the app.
+    rm -f "${GAMES:?}/$GAME_ID/pid" "$GAMES/$GAME_ID/load" "$GAMES/$GAME_ID/load.mean" "$GAMES/$GAME_ID/drawn" "$GAMES/$GAME_ID/away"
+    ( round=0; LOAD_SUM="0 0 0 0"
+      while kill -0 $$ 2>/dev/null; do
+        sleep 0.5; round=$(((round + 1) % 6))
+        if [ $round -eq 0 ] && [ -s "$GAMES/$GAME_ID/pid" ]; then measure "$GAMES/$GAME_ID"; fi
+        if [ -e "$GAMES/$GAME_ID/away" ]; then wake_apps; elif [ -s "$GAMES/$GAME_ID/drawn" ]; then pause_apps; fi
+        if [ -s "$GAMES/$GAME_ID/request" ]; then server "$bottle" -k; exit; fi
+      done; wake_apps ) >/dev/null 2>&1 </dev/null &
+    watcher=$!
+  fi
+  win="Z:${file//\//\\}"
+  lower=$(printf '%s' "$file" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+  case "$lower" in
+    *.msi) set -- msiexec /i "$win" ${1+"$@"} ;;
+    *.bat|*.cmd) set -- cmd /c "$win" ${1+"$@"} ;;
+    *) set -- "$file" ${1+"$@"} ;;
+  esac
+  (
+    if [ -n "${LAUNCH_DIR:-}" ] && [ -d "$LAUNCH_DIR" ]; then cd "$LAUNCH_DIR" || exit 1; else cd "$(dirname "$file")" || exit 1; fi
+    wine_env "$bottle"
+    graphics_env "$mode" "$dxr" "$metalfx"
+    if [ -n "${UPSCALE:-}" ] && [ "$mode" = dxmt ]; then
+      case "$SCREEN_SCALE" in 1.[5-9]*|2*) ;; *) SCREEN_SCALE=1.5 ;; esac
+      export DXMT_METALFX_SPATIAL_SWAPCHAIN=1 DXMT_CONFIG="d3d11.metalSpatialUpscaleFactor=$SCREEN_SCALE"
+    fi
+    export WINEDLLOVERRIDES="winemenubuilder.exe=d" WINEDEBUG="${WINEDEBUG:-fixme-all}"
+    if [ -n "${GAME_FOLDER:-}" ]; then overlay_env "$GAME_FOLDER" "$mode"; fi
+    # The engine drops the first setting unless the second one is there too.
+    if [ "$hud" = on ]; then export MTL_HUD_ENABLED=1 SIKARUGIR_KEEP_METAL_HUD=1; fi
+    printf 'Winepress %s | %s | mode=%s bottle=%s\nfile=%s\n\n' "$VERSION" "$(date)" "$mode" "$bottle" "$file" > "$log"
+    exec "$WINE" "$@" >>"$log" 2>&1
+  )
+  rc=$?
+  server "$bottle" -w
+  if [ -n "$watcher" ]; then kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null; wake_apps; fi
+  release_screen
+  return $rc
+}
+
+set_screen() { # lower the screen's resolution for this game; sets SCREEN_*
+  local file n=0
+  SCREEN_W=""; SCREEN_H=""; SCREEN_SCALE=""; SCREEN_PID=""
+  if [ "${SPEED:-normal}" = normal ]; then
+    read -r SCREEN_W SCREEN_H SCREEN_SCALE <<EOT
+$(helper screen now 2>/dev/null)
+EOT
+    return 0
+  fi
+  file=$(mktemp "$LOGS/screen.XXXXXX") || return 0
+  # Lasts as long as this helper: macOS puts the resolution back when it ends.
+  "$HELPER" inspect screen hold "$SPEED" >"$file" 2>/dev/null &
+  SCREEN_PID=$!
+  while [ ! -s "$file" ] && [ $n -lt 25 ] && kill -0 "$SCREEN_PID" 2>/dev/null; do sleep 0.2; n=$((n + 1)); done
+  read -r SCREEN_W SCREEN_H SCREEN_SCALE < "$file"
+  rm -f "${file:?}"
+  if [ -n "$SCREEN_W" ]; then say "The screen runs at $SCREEN_W x $SCREEN_H until the game closes."; sleep 1
+  else say "Warning: the screen's resolution could not be changed."; fi
+  return 0
+}
+
+release_screen() {
+  if [ -n "${SCREEN_PID:-}" ]; then kill "$SCREEN_PID" 2>/dev/null; wait "$SCREEN_PID" 2>/dev/null; SCREEN_PID=""; fi
+}
+
+split_args() { # split saved launch options into SPLIT
+  local a
+  SPLIT=()
+  [ -n "$1" ] || return 0
+  while IFS= read -r a; do SPLIT[${#SPLIT[@]}]=$a; done <<EOT
+$("$HELPER" inspect args "$1")
+EOT
+}
+
+cmd_play() {
+  local id=${1:-} rc started took plain="" standard="" line
+  [ -n "$id" ] || die "usage: winepress play GAME"
+  need_game "$id"
+  if [ "$(helper power 2>/dev/null)" = low ]; then say "Low Power Mode is on, which makes games much slower."; fi
+  line=$(adapt "$id"); if [ -n "$line" ]; then say "$line"; event "$id" speed "${line#PLAN }"; fi
+  [ -f "$(get "$id" path)" ] || die "the game's file has moved: $(get "$id" path)"
+  trap 'release_screen; wake_apps; reopen_apps; exit 130' INT TERM
+  quit_apps
+  while :; do
+    rm -f "${GAMES:?}/$id/request"
+    started=$(date +%s)
+    play_once "$id" "$plain" "$standard"; rc=$?
+    took=$(($(date +%s) - started))
+    if [ -f "$GAMES/$id/load.mean" ]; then mv -f "${GAMES:?}/$id/load.mean" "$GAMES/$id/load"; put "$id" load.mean "$(cat "$GAMES/$id/load")"; else rm -f "${GAMES:?}/$id/load"; fi
+    if [ $took -lt 60 ] && { [ $rc -ne 0 ] || { [ -n "$GAME_FOLDER" ] && [ -s "$GAMES/$id/overlay.log" ] && [ ! -s "$GAMES/$id/drawn" ]; }; } && [ -z "$(get "$id" request)$(missing_components "$id")" ]; then
+      case "$(get "$id" way)" in # it did not get far this way
+        first|try) put "$id" way dx12; line="Does not run with DirectX 11, so it uses DirectX 12." ;;
+        try12) put "$id" way dx11; line="Does not run with DirectX 12, so it uses DirectX 11." ;;
+        *) line="" ;;
+      esac
+      if [ -n "$line" ]; then
+        event "$id" note "$line"
+        if [ $rc -ne 0 ]; then say "That way does not suit this game. Starting it the other way..."; continue; fi
+      fi
+    fi
+    remember_session "$id" "$started" $took
+    line=$(pilot "$id" "$GAMES/$id/played")
+    if [ -n "$line" ]; then say "$line"; event "$id" speed "${line#PILOT }"; fi
+    case "$(get "$id" request)" in
+      restart) say "Restarting..."; continue ;;
+      quit) rm -f "${GAMES:?}/$id/request" "${GAMES:?}/$id/problem"; rc=0; reopen_apps; keep_copy "$id" >/dev/null; return 0 ;;
+    esac
+    [ $rc -ne 0 ] && [ $took -lt 25 ] && [ -z "$(missing_components "$id")" ] || break
+    # Should a part that Winepress adds be the culprit, do without it.
+    if [ -n "$USE_TUNED" ]; then
+      say "It stopped right away. Trying once more with the standard engine..."; standard=1; continue
+    fi
+    if [ -z "$plain" ] && grep -q . "$GAMES/$id/overlay.log" 2>/dev/null; then
+      say "It stopped right away. Trying once more without the in-game menu..."; plain=1; continue
+    fi
+    break
+  done
+  reopen_apps
+  if [ $took -ge 60 ]; then
+    keep_copy "$id" >/dev/null
+    if [ -n "$standard" ]; then put "$id" engine standard; event "$id" note "Only runs with the standard engine, so it uses that."; fi
+    if [ -n "$plain" ]; then
+      put "$id" overlay off; event "$id" note "Does not go together with the in-game menu, so that is off."
+      say "This game does not go together with the in-game menu, so that is off for it now."
+    fi
+  fi
+  if [ $rc -eq 0 ]; then rm -f "${GAMES:?}/$id/problem"; event "$id" ok "Played for $(minutes $took)$(session_fps "$id" "$started")."
+  else
+    say "The game exited with code $rc. If that was a crash, see: winepress log $id"
+    diagnose "$id" $rc $took
+    advise "$id" "$(effective_mode "$id")" $took
+  fi
+  return $rc
+}
+remember_session() { # remember_session GAME START SECONDS: START SECONDS FPS LOW MODE, a line each
+  local f fps=0 low=0 secs all
+  [ "$3" -ge 60 ] || return 0
+  f=$(ls -t "$GAMES/$1/results" 2>/dev/null | head -1)
+  if [ -n "$f" ] && [ -n "$(find "$GAMES/$1/results/$f" -newer "$GAMES/$1/played" 2>/dev/null)" ]; then read -r fps low secs < "$GAMES/$1/results/$f"; fi
+  printf '%s %s %s %s %s\n' "$2" "$3" "$fps" "$low" "$(effective_mode "$1")" >> "$GAMES/$1/sessions"
+  if [ "$(wc -l < "$GAMES/$1/sessions")" -gt 60 ]; then tail -n 40 "$GAMES/$1/sessions" > "$GAMES/$1/sessions.new" && mv -f "$GAMES/$1/sessions.new" "$GAMES/$1/sessions"; fi
+  all=$(get "$1" time 0); put "$1" time $((all + $3))
+}
+session_fps() { # " at 58 FPS", if the session that began at $2 was measured
+  tail -n 1 "$GAMES/$1/sessions" 2>/dev/null | { read -r at secs fps rest; if [ "${at:-}" = "$2" ] && [ "${fps:-0}" -gt 0 ]; then printf ' at %s FPS' "$fps"; fi; }
+}
+
+minutes() { if [ "$1" -lt 120 ]; then printf '%s seconds' "$1"; elif [ "$1" -ge 7200 ]; then printf '%s hours and %s minutes' $(($1 / 3600)) $(($1 % 3600 / 60)); else printf '%s minutes' $(($1 / 60)); fi; }
+
+event() { # event GAME KIND TEXT: a short history for the Health page and the report
+  printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$1" "$2" "$3" >> "$HISTORY"
+  if [ "$(wc -l < "$HISTORY")" -gt 200 ]; then tail -n 120 "$HISTORY" > "$HISTORY.new" && mv -f "$HISTORY.new" "$HISTORY"; fi
+}
+
+# Reads what a failed launch left behind and says in plain words what went wrong.
+diagnose() { # diagnose GAME CODE SECONDS
+  local log="$LOGS/$1.log" why="" lib report part="" text
+  has() { LC_ALL=C grep -aqiE "$1" "$log" 2>/dev/null; }
+  lib=$(LC_ALL=C grep -aoE 'Library [^ ]+ \(which is needed by' "$log" 2>/dev/null | cut -d' ' -f2 | tail -1)
+  # macOS writes a report of its own when the engine itself crashes.
+  report=$(find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -name '*.ips' -newer "$GAMES/$1/played" 2>/dev/null | grep -i wine | tail -1)
+  rm -f "${GAMES:?}/$1/crash"
+  if [ -n "$report" ]; then part=$(helper crash "$report" 2>/dev/null); put "$1" crash "$part"; fi
+  if [ -n "$(missing_components "$1")" ]; then why="A part from Microsoft is missing ($lib). Winepress can install it."
+  elif [ -n "$lib" ]; then why="The game’s own file $lib is missing. The download is probably incomplete, so download it again."
+  elif has 'no space left on device|ENOSPC'; then why="Your Mac ran out of disk space."
+  elif has 'EasyAntiCheat|BattlEye|vgk\.sys'; then why="The game’s anti-cheat does not allow anything but real Windows."
+  elif has 'E_OUTOFMEMORY|8007000e|out of (video |device )?memory|Insufficient Memory'; then why="The game ran out of memory. Close other apps, and choose a smaller picture or stronger tuning."
+  elif has 'c000001d|illegal instruction'; then why="The game uses processor instructions that Apple’s Rosetta cannot translate."
+  elif has 'c000007b'; then why="The game’s files are a mix of 32-bit and 64-bit. Download it again."
+  elif has 'IOGPUCommandQueueErrorDomain|command buffer.*(abort|error)|device (removed|hung|lost)|DXGI_ERROR_DEVICE'; then why="The graphics chip gave up on a picture. Another graphics option may avoid that."
+  else
+    case "$part" in
+      *D3DMetal*|*d3dshared*) why="Apple’s D3DMetal crashed. Another graphics option may avoid that." ;;
+      *winemetal*|*libMoltenVK*|*overlay*) why="The graphics translator crashed (${part#* }). Another graphics option may avoid that." ;;
+    esac
+    if [ -n "$why" ]; then :
+    elif has 'unimplemented function'; then
+      text=$(LC_ALL=C grep -aoiE 'unimplemented function [^ ,]+' "$log" | tail -1 | cut -d' ' -f3)
+      why="The game asked for a part of Windows that the engine does not have ($text)."
+    elif has 'failed to create.*(d3d|device|swapchain)|CreateDevice.*fail|feature level'; then why="The game could not start its graphics. Another graphics option may help."
+    elif has 'unhandled exception|page fault'; then why="The game itself crashed after $(minutes "$3")."
+    else why="It ended with code $2 after $(minutes "$3") and left no reason behind."; fi
+  fi
+  put "$1" problem "$why"; event "$1" crash "$why"
+  say "WHY $why"
+}
+
+play_once() { # play_once GAME PLAIN STANDARD
+  local id=$1 mode bottle file
+  file=$(get "$id" path); [ -f "$file" ] || die "the game's file has moved: $file"
+  mode=$(effective_mode "$id"); bottle=$(get "$id" bottle)
+  split_args "$(get "$id" args)"
+  put "$id" played "$(date +%s)"
+  say "Starting $(get "$id" name) ($mode)..."
+  LAUNCH_DIR=$(get "$id" workdir)
+  SPEED=$(get "$id" speed normal); GAME_ENGINE=$(engine_of "$file"); UPSCALE=""; FRAME_BOOST=off
+  if upscales "$id"; then UPSCALE=1; fi
+  USE_TUNED=""; if [ "$mode" = dxmt ] && [ -z "${3:-}" ] && use_tuned "$id"; then USE_TUNED=1; fi
+  # These two translators know nothing newer than DirectX 11, so ask for that.
+  case "$mode:$(get "$id" api)${UPSCALE:+:up}:$GAME_ENGINE" in
+    dxmt:dx12*:unreal|dxvk:dx12*:unreal|dxmt:unknown:up:unreal) SPLIT=(${SPLIT[@]+"${SPLIT[@]}"} -dx11) ;;
+    dxmt:dx12*:unity|dxvk:dx12*:unity|dxmt:unknown:up:unity) SPLIT=(${SPLIT[@]+"${SPLIT[@]}"} -force-d3d11) ;;
+  esac
+  GAME_ID=$id; GAME_FOLDER=""; GAME_CAN=""; GAME_SETUP="$mode.$SPEED.$(get "$id" tune off)"
+  if [ -n "$UPSCALE" ]; then GAME_SETUP="$GAME_SETUP.metalfx"; else GAME_SETUP="$GAME_SETUP.plain"; fi
+  rm -f "${GAMES:?}/$id/overlay.log"
+  if [ -z "$2" ] && [ "$(get "$id" overlay on)" = on ] && overlay_ready; then
+    GAME_FOLDER=$(abspath "$GAMES/$id"); FRAME_BOOST=$(get "$id" boost off)
+    if [ "$(get "$id" sharp off)" = on ]; then FRAME_BOOST=on; fi
+    if can_upscale "$id"; then GAME_CAN="upscale"; fi
+    if [ -n "$(unreal_project "$file")" ]; then GAME_CAN="$GAME_CAN tune"; fi
+    if [ "$(get "$id" button on)" = off ]; then say "Press Option-Esc in the game for the Winepress menu."
+    else say "Click the round button in the game, or press Option-Esc, for the Winepress menu."; fi
+  fi
+  launch "$file" "${bottle:-default}" "$mode" "$LOGS/$id.log" "$(get "$id" hud off)" "$(get "$id" dxr off)" "$(get "$id" metalfx off)" ${SPLIT[@]+"${SPLIT[@]}"}
+}
+
+component_for() { # the Microsoft package that contains a missing DLL
+  case "$(printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in
+    msvcp140*|vcruntime140*|concrt140*|vcomp140*|mfc140*) echo vcrun2022 ;;
+    msvcr120*|msvcp120*|vcomp120*|mfc120*) echo vcrun2013 ;;
+    msvcr110*|msvcp110*|vcomp110*|mfc110*) echo vcrun2012 ;;
+    msvcr100*|msvcp100*|vcomp100*|mfc100*) echo vcrun2010 ;;
+    msvcr90*|msvcp90*|vcomp90*|mfc90*) echo vcrun2008 ;;
+    msvcr80*|msvcp80*|vcomp*|mfc80*) echo vcrun2005 ;;
+    d3dx9_*) echo d3dx9 ;; d3dx10_*) echo d3dx10 ;; d3dx11_42*) echo d3dx11_42 ;; d3dx11_43*) echo d3dx11_43 ;;
+    d3dcompiler_4[2367]*) printf 'd3dcompiler_%s\n' "$(printf '%s' "$1" | sed 's/^[^_]*_\([0-9]*\).*/\1/')" ;;
+    xinput1_*) echo xinput ;; xaudio2_*|x3daudio1_*|xactengine*|xapofx*) echo xact ;;
+    physxloader*|physx*) echo physx ;; openal32*) echo openal ;; mfc42*|msvcp60*) echo mfc42 ;;
+  esac
+}
+
+missing_components() { # package names that the last launch of game $1 was missing
+  LC_ALL=C grep -aoE 'Library [^ ]+ \(which is needed by' "$LOGS/$1.log" 2>/dev/null | cut -d' ' -f2 | sort -u |
+    while IFS= read -r dll; do component_for "$dll"; done | sort -u |
+    if [ "$(get "$1" arch)" = x64 ]; then sed 's/^xact$/xact_x64/'; else cat; fi
+}
+
+advise() { # advise GAME MODE SECONDS: lines that let the app offer the next step
+  local parts next="" api m
+  parts=$(missing_components "$1" | tr '\n' ' ')
+  if [ -n "$parts" ]; then # once installed, asking again would lead nowhere
+    [ "$parts" = "$(get "$1" fixed)" ] || say "NEEDS ${parts% }"
+    return 0
+  fi
+  [ "$3" -lt 60 ] || return 0 # it ran for a while, so the graphics worked
+  if upscales "$1"; then say "PLAIN"; return 0; fi # the forced DirectX 11 is the first suspect
+  api=$(get "$1" api)
+  case "$api:$2" in
+    dx12:d3dmetal) [ -n "$(engine_of "$(get "$1" path)")" ] && next=dxmt ;;
+    dx12:*) can_d3dmetal && next=d3dmetal ;;
+    dx1[01]:dxmt) if can_d3dmetal && [ "$(get "$1" arch)" = x64 ]; then next=d3dmetal; else next=dxvk; fi ;;
+    dx1[01]:d3dmetal) next=dxvk ;; dx1[01]:dxvk) next=wined3d ;;
+    dx[89]:d9vk) next=wined3d ;; unknown:wined3d) next=dxmt ;; unknown:dxmt) can_d3dmetal && next=d3dmetal ;;
+  esac
+  if [ -n "$next" ]; then say "TRY $next"; fi
+  return 0
+}
+
+cmd_fix() { # install what the last launch was missing
+  local parts bottle
+  [ $# -eq 1 ] || die "usage: winepress fix GAME"
+  need_game "$1"; parts=$(missing_components "$1" | tr '\n' ' ')
+  [ -n "$parts" ] || { say "Nothing seems to be missing."; return 0; }
+  bottle=$(get "$1" bottle); bottle=${bottle:-default}
+  say "Installing $parts(from Microsoft and other publishers)..."
+  case " $parts" in *" vcrun2022 "*) # comes from Winepress itself
+    rm -f "${BOTTLES:?}/${bottle:?}/.vcredist"; add_runtime "$bottle" ;;
+  esac
+  # shellcheck disable=SC2086 # several package names, each a plain word
+  set -- "$1" $(printf '%s' "$parts" | sed 's/vcrun2022//')
+  [ $# -eq 1 ] || ( shift; cmd_tool winetricks "$bottle" -q "$@" ) >"$LOGS/fix-$1.log" 2>&1 || die "that could not be installed. Click Copy report and send it for a fix."
+  server "$bottle" -w
+  put "$1" fixed "$parts"
+  say "Installed."
+}
+
+cmd_run() {
+  local bottle=default mode=auto hud=off file
+  while [ $# -gt 0 ]; do case "$1" in
+    --bottle) bottle=${2:-}; shift 2 || die "--bottle needs a value" ;;
+    --mode) mode=${2:-}; shift 2 || die "--mode needs a value" ;;
+    --hud) hud=on; shift ;;
+    --) shift; break ;;
+    -*) die "unknown option $1" ;;
+    *) break ;;
+  esac; done
+  [ $# -ge 1 ] || die "usage: winepress run [--bottle B] [--mode M] [--hud] FILE [ARGS...]"
+  [ -f "$1" ] || die "no such file: $1"
+  file=$(abspath "$1"); shift
+  if [ "$mode" = auto ]; then detect "$file"; mode=$(choose_mode); fi
+  valid_mode "$mode" || die "unknown graphics mode '$mode'"
+  launch "$file" "$bottle" "$mode" "$LOGS/last-run.log" "$hud" off off ${1+"$@"}
+}
+
+# Run a Windows installer, then put whatever it installed into the library.
+cmd_install() {
+  local bottle="" file
+  if [ "${1:-}" = --bottle ]; then bottle=${2:-}; shift 2 || die "--bottle needs a value"; fi
+  [ $# -ge 1 ] || die "usage: winepress install [--bottle B] SETUP.exe"
+  [ -f "$1" ] || die "no such file: $1"
+  file=$(abspath "$1"); shift
+  [ -n "$bottle" ] || bottle=$(slug "$(pretty_name "$file")")
+  need_engine
+  run_installer "$file" "${bottle:-default}" ${1+"$@"}
+}
+
+installed_root() { # remember the whole program folder of game ADDED_ID, such as "Program Files/Game"
+  local c="$BOTTLES/$2/drive_c" top
+  top=${1#"$c"/}; [ "$top" != "$1" ] || return 0
+  top="$c/$(printf '%s' "$top" | cut -d/ -f1-2)"
+  if [ -d "$top" ]; then put "$ADDED_ID" root "$top"; fi
+}
+
+run_installer() { # run_installer FILE BOTTLE [ARGS...]; fails if nothing was installed
+  local file=$1 bottle=$2 marker exe dir seen="|" found=0 started kind name args workdir
+  shift 2
+  make_bottle "$bottle"
+  marker="$BOTTLES/$bottle/.before-install"; : > "$marker"; started=$(date +%s); sleep 1
+  say "The installer is opening. Click through it, then close it..."
+  launch "$file" "$bottle" wined3d "$LOGS/install-$bottle.log" off off off ${1+"$@"} ||
+    warn "the installer reported a problem. Details: $LOGS/install-$bottle.log"
+  # The shortcuts it made name the right program; otherwise judge each new folder.
+  while IFS=$TAB read -r kind exe name args workdir; do
+    [ "$kind" = program ] || continue
+    dir=$(dirname "$exe")
+    case "$seen" in *"|$dir|"*) continue ;; esac # one entry per program folder
+    seen="$seen$dir|"
+    import_game "$exe" "$name" "$bottle" "$args" "$workdir"; installed_root "$exe" "$bottle"; found=1
+  done <<EOT
+$(helper shortcuts "$BOTTLES/$bottle/drive_c" $((($(date +%s) - started) / 60 + 1)) | squeeze)
+EOT
+  if [ $found -eq 0 ]; then
+    while IFS= read -r exe; do
+      [ -n "$exe" ] || continue
+      dir=${exe#"$BOTTLES/$bottle/drive_c/"}; dir=$(printf '%s' "$dir" | cut -d/ -f1-2)
+      case "$seen" in *"|$dir|"*) continue ;; esac
+      seen="$seen$dir|"; name=""; args=""; workdir=""
+      if [ -d "$BOTTLES/$bottle/drive_c/$dir" ]; then
+        IFS=$TAB read -r kind file name args workdir <<EOF
+$(helper folder "$BOTTLES/$bottle/drive_c/$dir" "$(basename "$dir")" | squeeze)
+EOF
+        if [ "$kind" = game ]; then exe=$file; fi
+      fi
+      import_game "$exe" "$name" "$bottle" "$args" "$workdir"; installed_root "$exe" "$bottle"; found=1
+    done <<EOT
+$(new_programs "$BOTTLES/$bottle" "$marker")
+EOT
+  fi
+  rm -f "${marker:?}"
+  [ $found -eq 1 ] || say "The installer closed without installing a game. To try again, add the same file."
+  [ $found -eq 1 ]
+}
+
+new_programs() { # new .exe files in bottle $1 since marker $2, biggest first
+  # Installers preserve old modification times, so compare inode change time.
+  find "$1/drive_c" -path "$1/drive_c/windows" -prune -o -type f -iname '*.exe' -newercm "$2" \
+      ! -iname 'unins*' ! -iname '*uninstall*' ! -iname '*crash*' ! -iname '*redist*' ! -iname '*setup*' \
+      ! -iname '*helper*' ! -path '*/Internet Explorer/*' ! -path '*/Windows Media Player/*' \
+      ! -path '*/Windows NT/*' -exec wc -c {} \; 2>/dev/null |
+    sort -rn | sed -e 's/^ *[0-9]* //'
+}
+
+cmd_steam() {
+  local exe="$BOTTLES/steam/drive_c/Program Files (x86)/Steam/steam.exe" mode=dxmt old
+  need_engine
+  if [ ! -f "$exe" ]; then
+    mkdir -p "$CACHE"
+    say "Downloading Steam from Valve..."
+    curl -fsSL --retry 3 -o "$CACHE/SteamSetup.exe" "$STEAM_URL" || die "could not download Steam."
+    [ "$(pe_arch "$CACHE/SteamSetup.exe")" = x86 ] || die "the Steam download was not a Windows program."
+    launch "$CACHE/SteamSetup.exe" steam wined3d "$LOGS/steam-setup.log" off off off /S
+    [ -f "$exe" ] || die "Steam did not install. Details: $LOGS/steam-setup.log"
+    for old in steamapps userdata; do # kept by an earlier uninstall
+      [ -d "$KEPT/Steam/$old" ] || continue
+      if [ -d "$(dirname "$exe")/$old" ]; then mv "$(dirname "$exe")/$old" "$(free_name "$(dirname "$exe")/$old.new")"; fi
+      mv "$KEPT/Steam/$old" "$(dirname "$exe")/$old"
+    done
+  fi
+  if [ ! -f "$GAMES/steam/path" ]; then
+    add_game "$exe" Steam steam
+    # Games started by Steam inherit its graphics mode, so choose the broadest.
+    if can_d3dmetal; then mode=d3dmetal; fi
+    put "$ADDED_ID" auto "$mode"; put "$ADDED_ID" args "-cef-disable-gpu -cef-disable-gpu-compositing"
+    say "The first launch updates Steam and can take several minutes."
+  else ADDED_ID=steam; fi
+  cmd_play "$ADDED_ID"
+}
+
+# ---------------------------------------------------------------------- open
+# Takes whatever was downloaded, works out what it is, and makes it playable.
+# The original files are never changed.
+
+helper() { "$HELPER" inspect ${1+"$@"}; }
+
+# "read" treats neighbouring tabs as one, which would shift the fields after an
+# empty one, so empty fields travel as a lone "-".
+squeeze() { sed -e "s/$TAB$TAB/$TAB-$TAB/g" -e "s/$TAB$TAB/$TAB-$TAB/g" -e "s/$TAB\$/$TAB-/"; }
+unsqueeze() { [ "$1" = - ] || printf '%s' "$1"; }
+
+import_game() { # import_game FILE NAME BOTTLE ARGS WORKDIR
+  local fresh=1 g
+  for g in "$GAMES"/*/; do
+    if [ "$(cat "$g/path" 2>/dev/null)" = "$(abspath "$1")" ]; then fresh=0; fi
+  done
+  add_game "$1" "$(unsqueeze "${2:-}")" "${3:-}"
+  if [ $fresh -eq 0 ]; then say "'$(get "$ADDED_ID" name)' is already in your library."; say "ADDED $ADDED_ID"; return 0; fi
+  put "$ADDED_ID" args "$(unsqueeze "${4:-}")"; put "$ADDED_ID" workdir "$(unsqueeze "${5:-}")"
+  say "Added '$(get "$ADDED_ID" name)' to your library."
+  say "ADDED $ADDED_ID"
+  print_warnings "$(get "$ADDED_ID" api)" "$(get "$ADDED_ID" anticheat)"
+}
+
+explain() { # explain KIND NAME: why this cannot be played, and what to do
+  case "$1" in
+    missing) die "'$2' could not be found or read. If macOS asked for permission, choose Allow and try again." ;;
+    empty) die "'$2' is an empty file. Download it again." ;;
+    partial) die "'$2' has not finished downloading. Wait for the download to end, then add the finished file." ;;
+    torrent) die "'$2' is a torrent, which only tells a download app where to find the files. It does not contain a game." ;;
+    shortcut) die "'$2' is only a shortcut to a game on another computer. Add the game's own folder or file." ;;
+    no-first-part) die "'$2' is one piece of a larger download, and the first piece is missing. Put all the pieces in one folder and add it again." ;;
+    no-image) die "'$2' describes a disc, but the disc image that belongs beside it is missing. Keep both files in one folder." ;;
+    mac) die "'$2' is made for Mac, so it does not need Winepress. Open it with a double-click in Finder." ;;
+    linux) die "'$2' is the Linux version. Download the Windows version, which Winepress can run." ;;
+    phone) die "'$2' is a phone app, not a PC game." ;;
+    console) die "'$2' is for a game console, not a PC. It needs an emulator for that console." ;;
+    java) die "'$2' is a Java program. It runs on a Mac without Winepress, once Java is installed." ;;
+    dos) die "'$2' is from the DOS era. Winepress runs Windows games; DOSBox runs this one." ;;
+    arm) die "'$2' is for Windows on ARM. Download the normal 64-bit (x64) version." ;;
+    dll) die "'$2' is only one part of a game. Add the whole game folder." ;;
+    nothing) die "no Windows game was found in '$2'." ;;
+    *) die "'$2' is not a Windows game, or it is damaged." ;;
+  esac
+}
+
+cmd_open() {
+  local path kind file extra seen="|" todo=0 failed=0 last=0
+  PASSWORD=""; DISC=""
+  if [ "${1:-}" = --password ]; then PASSWORD=${2:-}; shift 2 || die "--password needs a value"; fi
+  [ $# -ge 1 ] || die "usage: winepress open [--password P] FILE-OR-FOLDER..."
+  need_engine
+  [ -x "$HELPER" ] || die "Winepress is incomplete. Download it again."
+  prepare_template
+  for path in "$@"; do
+    IFS=$TAB read -r kind file extra <<EOT
+$(helper file "$(abspath "$path")" | squeeze)
+EOT
+    [ -n "$kind" ] || die "'$(basename "$path")' has a name that Winepress cannot read. Rename it and try again."
+    case "$seen" in *"|$file|"*) continue ;; esac # pieces of one download count once
+    seen="$seen$file|"; todo=$((todo + 1))
+    ( open_one "$kind" "$file" "$(unsqueeze "$extra")" ); last=$?
+    [ $last -eq 0 ] || failed=$last
+  done
+  return $failed
+}
+
+open_one() { # open_one KIND FILE LAYOUT; runs in its own subshell
+  local kind=$1 file=$2 title bottle g
+  title=$(basename "$file")
+  for g in "$GAMES"/*/; do
+    if [ "$(cat "$g/source" 2>/dev/null)" = "$file" ] && [ -f "$(cat "$g/path" 2>/dev/null)" ]; then
+      say "'$(cat "$g/name")' is already in your library."; say "ADDED $(basename "$g")"; return 0
+    fi
+  done
+  case "$kind" in
+    program) # its folder may hold a manifest with the proper name and options
+      import_game "$file" "$(title_of "$file")" "" "" "" ;;
+    script) import_game "$file" "" "" "" "" ;;
+    installer)
+      bottle=$(slug "$(pretty_name "$file")")
+      try_installer "$file" "${bottle:-default}" ;;
+    folder) settle "$file" "$title" "" ;;
+    archive|disc|raw)
+      make_stage "$title"
+      unpack "$kind" "$file" "$3" "$STAGE"
+      settle "$STAGE" "$title" "$file" ;;
+    *) explain "$kind" "$title" ;;
+  esac
+}
+
+title_of() { # the name a program gives itself, if it has a sensible one
+  local kind path name rest
+  while IFS=$TAB read -r kind path name rest; do
+    if [ "$path" = "$1" ]; then unsqueeze "$name"; return 0; fi
+  done <<EOT
+$(helper programs "$(dirname "$1")" | squeeze)
+EOT
+}
+
+make_stage() { # a scratch folder on the same disk as the library; sets STAGE
+  local old
+  need_unpacker
+  mkdir -p "$ROOT/incoming"
+  for old in "$ROOT/incoming"/*/; do # left behind by a crash or a restart
+    if [ -d "$old" ] && ! kill -0 "$(cat "${old%/}.pid" 2>/dev/null || echo 0)" 2>/dev/null; then rm -rf "${old:?}" "${old%/}.pid"; fi
+  done
+  STAGE=$(mktemp -d "$ROOT/incoming/XXXXXXXX") || die "could not create a working folder (is the disk full?)"
+  # $$ is the whole script, which outlives this subshell.
+  echo $$ > "$STAGE.pid"
+  trap 'rm -rf "${STAGE:?}" "${STAGE:?}.pid"' EXIT
+  trap 'exit 130' INT TERM
+}
+
+unpack() { # unpack KIND FILE LAYOUT DEST
+  local kind=$1 file=$2 layout=$3 dest=$4 name list need have pid log="$STAGE.log" pct last=-1 rc plain=""
+  name=$(basename "$file")
+  have=$(($(df -Pk "$ROOT" | awk 'NR==2 {print $4}') / 1024))
+  if [ "$kind" = raw ]; then
+    need=$(($(wc -c < "$file") / 1048576))
+    [ "$have" -gt $((need * 2 + 500)) ] || die "'$name' needs about $((need * 2 / 1024 + 1)) GB of free space to unpack. $((have / 1024)) GB is free."
+    say "Reading the disc image..."
+    plain="$STAGE.iso"; helper iso "$file" "$plain" "$layout" || { rm -f "${plain:?}"; exit 1; }
+    file=$plain
+  fi
+  if [ "$kind" != archive ]; then DISC=${dest#"$STAGE"}/; fi # where the disc begins
+
+  # "-p" with nothing after it makes a locked archive fail instead of asking.
+  list=$("$UNPACKER" l -slt -p"$PASSWORD" -- "$file" 2>&1 </dev/null)
+  case "$list" in *"Wrong password"*|*"Cannot open encrypted archive"*) wrong_password "$name" ;; esac
+  case "$list" in *"Encrypted = +"*) [ -n "$PASSWORD" ] || wrong_password "$name" ;; esac
+  need=$(printf '%s\n' "$list" | awk '/^----------/ {on=1} on && /^Size = [0-9]/ {n += $3} END {printf "%d", n / 1048576}')
+  [ "$have" -gt $((need + 500)) ] || die "'$name' needs about $((need / 1024 + 1)) GB of free space to unpack. $((have / 1024)) GB is free."
+
+  say "Unpacking $name..."
+  "$UNPACKER" x -y -bb0 -bsp1 -p"$PASSWORD" -o"$dest" -- "$file" >"$log" 2>&1 </dev/null &
+  pid=$!
+  trap 'kill "$pid" 2>/dev/null; exit 130' INT TERM
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 1
+    pct=$(tail -c 600 "$log" 2>/dev/null | LC_ALL=C tr '\b\r' '\n\n' | LC_ALL=C sed -n 's/^ *\([0-9][0-9]*\)%.*/\1/p' | tail -1)
+    if [ -n "$pct" ] && [ "$pct" != "$last" ]; then say "PROGRESS $pct Unpacking $name"; last=$pct; fi
+  done
+  wait "$pid"; rc=$?
+  trap 'exit 130' INT TERM
+  if [ -n "$plain" ]; then rm -f "${plain:?}"; fi
+  list=$(tail -c 20000 "$log" | LC_ALL=C tr '\b\r' '\n\n'); rm -f "${log:?}"
+  # Exit code 1 only means warnings, such as extra bytes after the archive.
+  if [ $rc -gt 1 ]; then
+    case "$list" in
+      *"Wrong password"*) wrong_password "$name" ;;
+      *"No space left"*|*"space on the disk"*) die "your Mac ran out of free space while unpacking '$name'." ;;
+      *"Missing volume"*) die "'$name' is missing one of its pieces. Put every piece in the same folder and try again." ;;
+      *"Cannot open the file as"*|*"Can not open the file as"*|*"Is not archive"*) explain damaged "$name" ;;
+      *) die "'$name' is damaged or did not finish downloading. Download it again." ;;
+    esac
+  fi
+  # Windows games contain no links, and one could point outside this folder.
+  find "$dest" -type l -exec rm -f {} + 2>/dev/null
+  chmod -R u+rwX "$dest" 2>/dev/null
+}
+
+wrong_password() { # exit code 4 tells the app to ask for one
+  if [ -n "$PASSWORD" ]; then say "Error: that password did not open '$1'."; else say "Error: '$1' is locked with a password."; fi
+  exit 4
+}
+
+settle() { # settle FOLDER TITLE SOURCE; SOURCE is empty for the user's own folder
+  local dir=$1 title=$2 source=$3 round=0 answer kind file name args workdir stem bottle base n=2 home found=""
+  case "$source" in "") stem=$title ;; *) stem=$(printf '%s' "$title" | sed -e 's/\.[0-9][0-9][0-9]$//' -e 's/\.[A-Za-z0-9]\{1,4\}$//' -e 's/\.part[0-9]*$//' -e 's/\.tar$//') ;; esac
+  say "Looking for the game..."
+  while :; do
+    answer=$(helper folder "$dir" "$stem" | squeeze)
+    [ "$(printf '%s\n' "$answer" | head -1)" = archives ] || break
+    round=$((round + 1)); [ $round -le 6 ] || die "'$title' has too many archives inside each other."
+    [ -n "$source" ] || make_stage "$title"
+    # Unpack every archive found, then drop our own copies of them.
+    while IFS=$TAB read -r kind file workdir; do
+      case "$kind" in archive|disc|raw)
+        if [ -n "$source" ]; then unpack "$kind" "$file" "$(unsqueeze "${workdir:--}")" "$(dirname "$file")"
+        else unpack "$kind" "$file" "$(unsqueeze "${workdir:--}")" "$STAGE"; fi ;;
+      esac
+    done <<EOT
+$answer
+EOT
+    if [ -n "$source" ]; then
+      while IFS=$TAB read -r kind file workdir; do
+        if [ "$kind" = part ]; then case "$file" in "$STAGE"/*) rm -f "${file:?}" ;; esac; fi
+      done <<EOT
+$answer
+EOT
+    fi
+    if [ -z "$source" ]; then source=$dir; dir=$STAGE; fi
+  done
+
+  IFS=$TAB read -r kind file name args workdir <<EOT
+$answer
+EOT
+  case "$kind" in game|installer) ;; *) explain "$kind" "$title" ;; esac
+  if [ -z "$source" ]; then # the user's own folder is used where it is
+    if [ "$kind" = game ]; then import_game "$file" "$name" "" "$args" "$workdir"; put "$ADDED_ID" root "$dir"; restore_saves "$ADDED_ID" "$dir"
+    else bottle=$(slug "$(unsqueeze "$name")"); try_installer "$file" "${bottle:-default}"; fi
+    return
+  fi
+
+  # Unpacked games live inside a bottle of their own.
+  base=$(slug "$(unsqueeze "$name")"); base=${base:-game}; bottle=$base
+  while [ -e "$BOTTLES/$bottle" ]; do bottle="$base-$n"; n=$((n + 1)); done
+  make_bottle "$bottle"
+  if [ "$kind" = game ]; then
+    mkdir -p "$BOTTLES/$bottle/drive_c/Games"
+    home="$BOTTLES/$bottle/drive_c/Games/$base"
+    mv "$STAGE" "$home" || die "could not move the game into place"
+    file="$home${file#"$STAGE"}"; case "$workdir" in "$STAGE"*) workdir="$home${workdir#"$STAGE"}" ;; esac
+    import_game "$file" "$name" "$bottle" "$args" "$workdir"
+    put "$ADDED_ID" source "$source"; put "$ADDED_ID" root "$home"
+  else
+    if [ -n "$DISC" ]; then # stays available as the D: drive, like a real disc
+      home="$BOTTLES/$bottle/disc"
+      mv "$STAGE" "$home" || die "could not move the disc into place"
+      ln -sfn "../disc${DISC%/}" "$BOTTLES/$bottle/dosdevices/d:"
+      ( wine_env "$bottle"; WINEDEBUG=-all WINEDLLOVERRIDES="winemenubuilder.exe=d" "$WINE" reg add 'HKLM\Software\Wine\Drives' /v d: /d cdrom /f ) >/dev/null 2>&1
+      file="$home${file#"$STAGE"}"
+    fi
+    try_installer "$file" "$bottle" || return 1
+    for found in "$GAMES"/*/; do
+      found=$(basename "$found")
+      if [ "$(get "$found" bottle)" = "$bottle" ]; then put "$found" source "$source"; fi
+    done
+  fi
+}
+
+try_installer() { # like run_installer, but leaves no empty bottle behind
+  local new=1
+  if [ -e "$BOTTLES/$2" ]; then new=0; fi
+  if [ -f "$BOTTLES/$2/.winepress" ] && [ -z "$(new_programs "$BOTTLES/$2" "$BOTTLES/$2/.winepress")" ]; then new=1; fi
+  run_installer "$1" "$2" && return 0
+  if [ $new -eq 1 ] && [ -z "$(new_programs "$BOTTLES/$2" "$BOTTLES/$2/.winepress")" ]; then
+    server "$2" -k; rm -rf "${BOTTLES:?}/${2:?}"
+  fi
+  return 1
+}
+
+game_root() { # the folder to search for a game's other programs
+  local root; root=$(get "$1" root)
+  [ -d "$root" ] || root=$(dirname "$(get "$1" path)")
+  printf '%s' "$root"
+}
+
+cmd_programs() { # every program a game could start, for when the guess was wrong
+  local root kind path rest sep="" now
+  [ $# -eq 1 ] || die "usage: winepress programs GAME"
+  need_game "$1"; root=$(game_root "$1"); now=$(get "$1" path)
+  printf '{"now":%s,"all":[' "$(json_str "${now#"$root"/}")"
+  while IFS=$TAB read -r kind path rest; do
+    [ "$kind" = program ] || continue
+    printf '%s%s' "$sep" "$(json_str "${path#"$root"/}")"; sep=,
+  done <<EOT
+$(helper programs "$root" | head -40)
+EOT
+  printf ']}\n'
+}
+
+set_program() { # set_program GAME RELATIVE-PATH
+  local file; file="$(game_root "$1")/$2"
+  case "/$2/" in */../*) die "invalid program" ;; esac
+  [ -f "$file" ] || die "no such program: $2"
+  detect "$file"
+  put "$1" root "$(game_root "$1")"
+  put "$1" arch "$D_ARCH"; put "$1" api "$D_API"; put "$1" auto "$(choose_mode)"; put "$1" workdir ""
+  put "$1" path "$file"
+  if [ "$(get "$1" mode auto)" = auto ] && make_plan "$1"; then take_way "$1"; fi
+}
+
+owns_bottle() { # whether game $1 lives inside a bottle that no other game uses
+  local bottle g users=0
+  bottle=$(get "$1" bottle)
+  [ -n "$bottle" ] && valid_name "$bottle" || return 1
+  case "$(get "$1" path)" in "$(abspath "$BOTTLES")/$bottle/"*) ;; *) return 1 ;; esac
+  for g in "$GAMES"/*/; do if [ "$(cat "$g/bottle" 2>/dev/null)" = "$bottle" ]; then users=$((users + 1)); fi; done
+  [ $users -eq 1 ]
+}
+
+# --------------------------------------------------------------- other apps
+# While a game is in front, chosen apps are paused: they use no processor time, and
+# macOS can move their memory out of the way. They wake up the moment the player
+# switches to another app, and when the game ends, however it ends. Others are asked
+# to quit, as their own Quit command does, and opened again afterwards.
+running_apps() { # MEGABYTES, tab, NAME: the user's own apps, with all of their helpers
+  ps -ww -xo rss=,comm= 2>/dev/null | LC_ALL=C awk '
+    match($0, /\/[^\/]+\.app\//) {
+      if ($0 !~ /^ *[0-9]+ (\/Applications\/|\/System\/Applications\/|\/Users\/[^\/]+\/Applications\/|\/Volumes\/)/) next
+      name = substr($0, RSTART + 1, RLENGTH - 6); if (name != "Winepress") use[name] += $1 }
+    END { for (n in use) printf "%d\t%s\n", use[n] / 1024, n }' | sort -rn
+}
+app_pids() { # every process of app NAME, itself before its helpers
+  ps -ww -xo pid=,comm= 2>/dev/null | LC_ALL=C awk -v want="/$1.app/" '
+    match($0, /\/[^\/]+\.app\//) && substr($0, RSTART, RLENGTH) == want { print $1 }' | sort -n
+}
+app_choice() { # pause, quit, leave, or new if nobody decided yet
+  local c
+  c=$(awk -F"$TAB" -v n="$1" '$2 == n { c = $1 } END { print c }' "$APPS" 2>/dev/null)
+  if [ -n "$c" ]; then printf '%s' "$c"; return; fi
+  case "$1" in # talking, listening, recording and connecting must go on
+    Discord*|Slack|zoom.us|"Microsoft Teams"*|FaceTime|Skype*|Telegram*|WhatsApp*|Messages|Signal|TeamSpeak*|Mumble|OBS*|Loom|"QuickTime Player"|"Screen Sharing"|Spotify|Music|Podcasts|TIDAL|Steam|*VPN*|Tailscale|WireGuard|Transmission|qBittorrent|"Time Machine"|"System Settings"|Terminal|iTerm|"Activity Monitor") printf leave ;;
+    *) printf new ;;
+  esac
+}
+cmd_apps() { # apps | apps set NAME pause|quit|leave
+  local mb name
+  case "${1:-}" in
+    '') running_apps | head -40 | while IFS=$TAB read -r mb name; do
+        if [ "$mb" -ge 250 ]; then printf '%s\t%s\t%s\n' "$mb" "$(app_choice "$name")" "$name"; fi
+      done ;;
+    set) [ $# -eq 3 ] || die "usage: winepress apps set NAME pause|quit|leave"
+      case "$3" in pause|quit|leave) ;; *) die "choose pause, quit or leave" ;; esac
+      case "$2" in ''|*"$TAB"*|*/*|*"
+"*) die "no such app" ;; esac
+      mkdir -p "$ROOT"
+      { awk -F"$TAB" -v n="$2" '$2 != n' "$APPS" 2>/dev/null; printf '%s\t%s\n' "$3" "$2"; } > "$APPS.new" && mv -f "$APPS.new" "$APPS" ;;
+    *) die "usage: winepress apps [set NAME pause|quit|leave]" ;;
+  esac
+}
+chosen_apps() { # the running apps with choice $1
+  local mb name
+  [ -f "$APPS" ] || return 0
+  running_apps | while IFS=$TAB read -r mb name; do if [ "$(app_choice "$name")" = "$1" ]; then printf '%s\n' "$name"; fi; done
+}
+pause_apps() {
+  local name pid
+  [ ! -e "$PAUSED" ] || return 0
+  # Written down first: whatever happens next, the list is there to wake them.
+  { printf 'by %s\n' $$; chosen_apps pause | while IFS= read -r name; do app_pids "$name"; done; } > "$PAUSED.new" && mv -f "$PAUSED.new" "$PAUSED"
+  while read -r pid name; do case "$pid" in *[!0-9]*|'') ;; *) kill -STOP "$pid" 2>/dev/null ;; esac; done < "$PAUSED"
+}
+wake_apps() {
+  local pid rest
+  [ -e "$PAUSED" ] || return 0
+  # Helpers first, so that an app finds them awake.
+  sort -rn "$PAUSED" | while read -r pid rest; do case "$pid" in *[!0-9]*|'') ;; *) kill -CONT "$pid" 2>/dev/null ;; esac; done
+  rm -f "${PAUSED:?}"
+}
+wake_orphans() { # in case Winepress itself was ended by force during a game
+  local word by
+  [ -e "$PAUSED" ] || return 0
+  read -r word by < "$PAUSED"
+  if [ "$word" = by ] && kill -0 "$by" 2>/dev/null; then return 0; fi
+  wake_apps
+}
+quit_apps() { # asks, never forces; what stays open had something to ask the user
+  local name n all
+  CLOSED_APPS=""
+  all=$(chosen_apps quit); [ -n "$all" ] || return 0
+  say "Closing $(printf '%s' "$all" | tr '\n' ',' | sed 's/,/, /g')..."
+  while IFS= read -r name; do helper quit "$name" >/dev/null 2>&1; done <<EOT
+$all
+EOT
+  n=0; while [ $n -lt 16 ] && [ -n "$(chosen_apps quit)" ]; do sleep 0.5; n=$((n + 1)); done
+  while IFS= read -r name; do
+    if [ -z "$(app_pids "$name")" ]; then CLOSED_APPS="$CLOSED_APPS$name
+"; else say "$name is still open. It may want to save something first."; fi
+  done <<EOT
+$all
+EOT
+}
+reopen_apps() {
+  local name
+  [ -n "${CLOSED_APPS:-}" ] || return 0
+  printf '%s' "$CLOSED_APPS" | while IFS= read -r name; do [ -z "$name" ] || open -g -j -a "$name" 2>/dev/null; done
+  CLOSED_APPS=""
+}
+
+# ------------------------------------------------------------ copies of saves
+# After a session, the player's files of that Windows folder are packed into one
+# file next to it, whenever something changed. The last ten stay.
+player_folder() { # player_folder BOTTLE
+  local user
+  for user in "$BOTTLES/$1/drive_c/users"/*/; do case "$user" in */Public/|*'*/') ;; *) printf '%s' "${user%/}"; return 0 ;; esac; done
+  return 1
+}
+own_registry() { # whether a game keeps anything in this user.reg
+  LC_ALL=C grep -a '^\[Software' "$1" 2>/dev/null | LC_ALL=C grep -aqviE '^\[Software(\]|\\\\(Microsoft|Wine|Classes|Policies|Khronos|Wow6432Node|Borland|Netscape))'
+}
+save_files() { # save_files FOLDER [FIND-ARGS...]: what could be a save, each ended by a NUL
+  local dir=$1; shift
+  ( cd "$dir" 2>/dev/null && find . \( -type d \( -iname '*cache*' -o -iname temp -o -iname microsoft -o -iname 'crash*' -o -iname logs \) -prune \) -o \
+    \( -type f -size -200000k ! -iname '*.log' ! -iname '*.dmp' ! -iname '*.tmp' ${1+"$@"} -print0 \) 2>/dev/null )
+}
+keep_copy() { # keep_copy GAME [COPY]: says what it did; COPY is not cleared away
+  local b user dir last="" sum now games_dir name
+  export COPYFILE_DISABLE=1 # no Mac-only extras in the archives
+  b=$(get "$1" bottle); b=${b:-default}
+  [ "$b" != steam ] && [ -d "$BOTTLES/$b" ] && user=$(player_folder "$b") || { say "There is nothing to copy yet."; return 0; }
+  dir="$BOTTLES/$b/saves"; last=$(ls "$dir" 2>/dev/null | grep -x '[0-9]*' | sort -n | tail -1)
+  # Many games write to "My Games" in the Mac's own Documents. Only what this one touched.
+  games_dir="$user/Documents/My Games"
+  if [ -f "$GAMES/$1/played" ] && [ -d "$games_dir" ]; then
+    ( cd "$games_dir" && for name in */; do
+        if [ -n "$(find "$name" -type f -newer "$GAMES/$1/played" 2>/dev/null | head -1)" ]; then printf '%s\n' "${name%/}"; fi
+      done ) >> "$BOTTLES/$b/mygames"
+    sort -u "$BOTTLES/$b/mygames" -o "$BOTTLES/$b/mygames"
+  fi
+  sum=$(LC_ALL=C sed -e '/^#/d' -e 's/^\(\[.*\]\) [0-9]*$/\1/' "$user/../../../user.reg" 2>/dev/null | cksum)
+  if [ -n "$last" ] && [ "$(cat "$dir/$last/registry" 2>/dev/null)" = "$sum" ] && [ -z "$(save_files "$user" -newer "$dir/$last/registry" | head -c 1 | tr '\0' x)" ] &&
+     [ -z "$(while IFS= read -r name; do save_files "$games_dir/$name" -newer "$dir/$last/registry" | head -c 1 | tr '\0' x; done < "$BOTTLES/$b/mygames" 2>/dev/null)" ]; then
+    say "Nothing changed since the last copy."; return 0
+  fi
+  if [ -z "$(save_files "$user" | head -c 1 | tr '\0' x)" ] && [ ! -s "$BOTTLES/$b/mygames" ] && ! own_registry "$BOTTLES/$b/user.reg"; then say "There is nothing to copy yet."; return 0; fi
+  now=$(date +%s); while [ -e "$dir/$now" ]; do now=$((now + 1)); done
+  rm -rf "${dir:?}/new"; mkdir -p "$dir/new" || return 1
+  printf '%s\n' "$sum" > "$dir/new/registry"
+  cp "$BOTTLES/$b/user.reg" "$dir/new/user.reg" 2>/dev/null
+  save_files "$user" | ( cd "$user" && tar -czf "$dir/new/files.tar.gz" --null -T - ) 2>/dev/null || { rm -rf "${dir:?}/new"; say "The saves could not be copied."; return 1; }
+  if [ -s "$BOTTLES/$b/mygames" ]; then
+    while IFS= read -r name; do save_files "$games_dir/$name" | while IFS= read -r -d '' last; do printf '%s\0' "./$name/${last#./}"; done; done < "$BOTTLES/$b/mygames" |
+      ( cd "$games_dir" && tar -czf "$dir/new/mygames.tar.gz" --null -T - ) 2>/dev/null || { rm -rf "${dir:?}/new"; say "The saves could not be copied."; return 1; }
+  fi
+  mv "$dir/new" "$dir/$now" || return 1
+  ls "$dir" | grep -x '[0-9]*' | grep -vx "${2:-none}" | sort -rn | tail -n +11 | while IFS= read -r last; do rm -rf "${dir:?}/${last:?}"; done
+  say "Copied your saves."
+}
+cmd_saves() { # saves GAME [backup | restore COPY]
+  local b dir at user g
+  need_game "${1:-}"; b=$(get "$1" bottle); b=${b:-default}; dir="$BOTTLES/$b/saves"
+  case "${2:-list}" in
+    list)
+      ls "$dir" 2>/dev/null | grep -x '[0-9]*' | sort -rn | while IFS= read -r at; do printf 'SAVE %s %s\n' "$at" "$(size_of "$dir/$at")"; done
+      for g in "$GAMES"/*/; do
+        if [ -f "$g/path" ] && [ "$(basename "$g")" != "$1" ] && [ "$(at=$(cat "$g/bottle" 2>/dev/null); printf '%s' "${at:-default}")" = "$b" ]; then printf 'SHARED %s\n' "$(cat "$g/name")"; fi
+      done ;;
+    backup) keep_copy "$1" ;;
+    restore)
+      at=${3:-}; case "$at" in ''|*[!0-9]*) die "no such copy" ;; esac
+      [ -f "$dir/$at/files.tar.gz" ] || die "no such copy"
+      user=$(player_folder "$b") || die "the game's Windows folder is gone."
+      server "$b" -k; run_limited 20 server "$b" -w
+      keep_copy "$1" "$at" >/dev/null # so that this can be undone
+      tar -xzf "$dir/$at/files.tar.gz" -C "$user" 2>/dev/null || die "the copy could not be unpacked."
+      if [ -f "$dir/$at/mygames.tar.gz" ]; then mkdir -p "$user/Documents/My Games"; tar -xzf "$dir/$at/mygames.tar.gz" -C "$user/Documents/My Games" 2>/dev/null || die "the copy could not be unpacked."; fi
+      if [ -f "$dir/$at/user.reg" ]; then cp "$dir/$at/user.reg" "$BOTTLES/$b/user.reg"; fi
+      event "$1" note "Went back to an earlier copy of the saves."
+      say "Your saves are back to that moment." ;;
+    *) die "usage: winepress saves GAME [backup | restore COPY]" ;;
+  esac
+}
+
+# --------------------------------------------------------------------- covers
+cmd_cover() { # cover GAME [PICTURE|none]: the picture in the library, as text for the app
+  local file to kind root
+  need_game "${1:-}"; to="$GAMES/$1/cover"
+  if [ $# -ge 2 ]; then
+    if [ "$2" = none ]; then : > "$to"; return 0; fi
+    [ -f "$2" ] || die "no such file: $2"
+    small_picture "$2" "$to" || die "that is not a picture Winepress can use."
+    return 0
+  fi
+  if [ ! -e "$to" ]; then # Unreal games bring the picture that they show while starting
+    root=$(game_root "$1")
+    file=$(find "$root" -maxdepth 6 -type f \( -ipath '*/Content/Splash/Splash.*' -o -iname 'header.jpg' -o -iname 'library_600x900.jpg' \) ! -ipath '*/Engine/*' 2>/dev/null | head -1)
+    [ -n "$file" ] && small_picture "$file" "$to" || : > "$to"
+  fi
+  [ -s "$to" ] || return 0
+  kind=$(LC_ALL=C od -An -tx1 -N4 "$to" | tr -d ' \n')
+  case "$kind" in ffd8*) kind=jpeg ;; 8950*) kind=png ;; 424d*) kind=bmp ;; 4749*) kind=gif ;; 5249*) kind=webp ;; *) return 0 ;; esac
+  printf 'data:image/%s;base64,' $kind; base64 < "$to" | tr -d '\n'
+}
+small_picture() { # small_picture FROM TO
+  local kind
+  if command -v sips >/dev/null 2>&1 && sips -s format jpeg -Z 1000 "$1" --out "$2.new" >/dev/null 2>&1 && [ -s "$2.new" ]; then mv -f "$2.new" "$2"; return; fi
+  rm -f "${2:?}.new"
+  kind=$(LC_ALL=C od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' \n')
+  case "$kind" in ffd8*|89504e47|424d*|4749*|52494646) ;; *) return 1 ;; esac
+  [ "$(wc -c < "$1")" -lt 12000000 ] && cp "$1" "$2"
+}
+
+# --------------------------------------------------------------------- tools
+cmd_kill() {
+  local b
+  if [ $# -ge 1 ]; then need_bottle "$1"; server "$1" -k
+  else for b in $(cmd_bottles); do server "$b" -k; done; fi
+  say "Stopped."
+}
+
+cmd_log() {
+  local name=${1:-last-run}
+  valid_name "$name" || die "invalid name"
+  [ -f "$LOGS/$name.log" ] || die "no log for '$name' yet"
+  tail -n 200 "$LOGS/$name.log"
+}
+
+cmd_tool() { # winepress winecfg|regedit|winetricks BOTTLE [ARGS]
+  local tool=$1 bottle=${2:-}
+  [ -n "$bottle" ] || die "usage: winepress $tool BOTTLE"
+  need_engine; need_bottle "$bottle"; shift 2
+  wine_env "$bottle"
+  if [ "$tool" = winetricks ]; then
+    # winetricks is a shell script, so macOS would strip DYLD_* before Wine starts.
+    cat > "$ENGINE/bin/wine" <<EOT
+#!/bin/bash
+export DYLD_FALLBACK_LIBRARY_PATH="$DYLD_FALLBACK_LIBRARY_PATH"
+exec "$WINE" "\$@"
+EOT
+    { sed '$d' "$ENGINE/bin/wine"; printf 'exec "%s" "$@"\n' "$WINESERVER"; } > "$ENGINE/bin/wineserver"
+    chmod +x "$ENGINE/bin/wine" "$ENGINE/bin/wineserver"
+    mkdir -p "$CACHE"; W_CACHE="$CACHE/winetricks" PATH="$ENGINE/bin:$PATH" WINE="$ENGINE/bin/wine" WINE64="$ENGINE/bin/wine" WINESERVER="$ENGINE/bin/wineserver" "$ENGINE/bin/winetricks" ${1+"$@"}
+  else
+    WINEDEBUG=-all "$WINE" "$tool" ${1+"$@"}
+  fi
+}
+
+cmd_report() { # report [--copy] [TEXT]: everything needed to understand a failure
+  local copy=0 text f k at name kind what short='~'
+  if [ "${1:-}" = --copy ]; then copy=1; shift; fi
+  text=$(
+    say "Winepress $VERSION report, $(date '+%Y-%m-%d %H:%M')"
+    printf '\n--- What is wrong\n'
+    k=$(cmd_health); f=$(printf '%s\n' "$k" | grep -v '^ok' | cut -f2-3 | sed "s/$TAB/: /g")
+    printf '%s\n' "${f:-Nothing that Winepress could find.}"
+    f=$(ls -t "$GAMES"/*/crash 2>/dev/null | head -1); if [ -n "$f" ]; then say "macOS crash report: $(cat "$f")"; fi
+    printf '\n--- What works\n'; printf '%s\n' "$k" | grep '^ok' | cut -f2-3 | sed "s/$TAB/: /g"
+    say "Engine: $(engine_starts | tail -n 5)"
+    if [ -s "$HISTORY" ]; then
+      printf '\n--- Lately\n'
+      cmd_history 12 | while IFS=$TAB read -r at name kind what; do say "$(date -r "$at" '+%m-%d %H:%M' 2>/dev/null || date -d "@$at" '+%m-%d %H:%M') $name: $what"; done
+    fi
+    if [ -n "${1:-}" ]; then printf '\n--- What the app showed\n%s\n' "$1"; fi
+    if [ -d "$SPEED_DIR" ]; then
+      printf '\n--- Speed test\nengine: %s\n' "$(cut -d' ' -f1 "$SPEED_DIR/engine" 2>/dev/null)"
+      for f in "$SPEED_DIR"/*.log; do
+        [ -f "$f" ] || continue
+        if grep -aq '^SCENE [0-9]' "$f"; then printf '%s: ' "$(basename "$f" .log)"; grep -a '^SCENE' "$f" | tail -1
+        else printf '%s failed:\n' "$(basename "$f" .log)"; tail -n 12 "$f"; fi
+      done
+    fi
+    f=$(ls -t "$GAMES"/*/overlay.log 2>/dev/null | head -1)
+    if [ -n "$f" ]; then
+      printf '\n--- In-game menu, last game\n'; cat "$f"
+      cd "$(dirname "$f")" && {
+        for k in api mode auto way engine plan.level speed tune boost sharp upscale limit quick pilot load; do [ ! -f $k ] || printf '%s=%s ' $k "$(cat $k)"; done
+        printf '\n'; tail -n 1 facts 2>/dev/null; grep -H . results/* 2>/dev/null
+      }
+    fi
+    # The newest logs. These names hold only letters, digits, dots and dashes.
+    cd "$LOGS" 2>/dev/null && {
+      if [ -f windows-setup.log ] && ! template_ready; then printf '\n--- Setting up Windows\n'; tail -n 220 windows-setup.log; fi
+      for f in $(ls -t ./*.log 2>/dev/null | grep -vE 'windows-setup|window-check' | head -4); do printf '\n--- %s\n' "$f"; tail -n 60 "$f"; done
+    }
+  )
+  text=${text//"$HOME"/$short} # leaves out the account name
+  if [ $copy -eq 1 ] && command -v pbcopy >/dev/null 2>&1; then printf '%s\n' "$text" | pbcopy; fi
+  printf '%s\n' "$text"
+}
+
+# Takes everything away but the games: those move, with their saves, to a folder in
+# the user's home, from where they can be added again.
+cmd_uninstall() { # uninstall [--list|--everything]
+  local all=0 app id=local.winepress n exe names="" left="" c t what mover=""
+  case "${1:-}" in --list) uninstall_list; return ;; ''|--keep-games) ;; --everything) all=1 ;; *) die "usage: winepress uninstall [--list|--everything]" ;; esac
+  say "Closing games..."
+  wake_apps
+  for n in $(cmd_bottles) "$TEMPLATE"; do server "$n" -k; done
+  for n in "$GAMES"/*/; do names="$names$(basename "$(cat "$n/path" 2>/dev/null)" 2>/dev/null)
+"; done
+  if [ $all -eq 0 ]; then keep_games || die "your games could not be moved to '$KEPT', so nothing was removed."
+  elif [ -n "$(cmd_bottles)" ]; then
+    # Saves live in here, so this part stays recoverable until the Trash is emptied.
+    say "Moving games and saves to the Trash..."
+    to_trash "$BOTTLES" "Winepress games $(date +%Y%m%d-%H%M%S)" || die "could not move your games to the Trash, so nothing was removed."
+  fi
+
+  say "Removing the engine, settings and caches..."
+  for n in bottles games engine engine.new tools cache logs incoming speedtest; do rm -rf "${ROOT:?}/${n:?}"; done
+  rm -f "${ROOT:?}/history" "${ROOT:?}/history.new" "${ROOT:?}/apps" "${ROOT:?}/apps.new" "${ROOT:?}/paused" "${ROOT:?}/paused.new" "${ROOT:?}/.migrated" "${ROOT:?}/.DS_Store"
+  rmdir "${ROOT:?}" 2>/dev/null
+  # The translators keep compiled shaders in macOS's own cache folder, by program.
+  c=$(getconf DARWIN_USER_CACHE_DIR 2>/dev/null); t=$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)
+  if [ -d "$c" ]; then
+    while IFS= read -r exe; do
+      case "$exe" in *.[Ee][Xx][Ee]) rm -rf "${c:?}/dxmt/${exe:?}" "${c:?}/d3dm/${exe:?}" ;; esac
+    done <<EOT
+$names
+speedtest.exe
+EOT
+    rmdir "${c:?}/dxmt" "${c:?}/d3dm" 2>/dev/null
+  fi
+  rm -f "${HOME:?}/Library/Logs/DiagnosticReports"/Winepress-*.ips "${HOME:?}/Library/Application Support/CrashReporter"/Winepress_*.plist 2>/dev/null
+
+  app=$(cd "$(dirname "$HELPER")/../.." 2>/dev/null && pwd -P)
+  case "$app" in
+    */AppTranslocation/*) app="" ;; # macOS runs a hidden copy; the real place is unknown
+    *.app) grep -q "$id" "$app/Contents/Info.plist" 2>/dev/null || app="" ;;
+    *) app="" ;;
+  esac
+  # What macOS itself keeps for the app. The app still uses it, so wait for its end.
+  (
+    trap '' HUP; n=0
+    while kill -0 "$PPID" 2>/dev/null && [ $n -lt 90 ]; do sleep 1; n=$((n + 1)); done
+    for n in 2 6; do # twice: WebKit's helpers may write once more on their way out
+      sleep $n
+      for what in Caches WebKit HTTPStorages "Saved Application State" "Application Support"; do
+        rm -rf "${HOME:?}/Library/$what/local.winepress" "${HOME:?}/Library/$what/local.winepress.savedState" "${HOME:?}/Library/$what/local.winepress.binarycookies"
+      done
+      if [ -d "$c" ]; then rm -rf "${c:?}/local.winepress"; fi
+      if [ -d "$t" ]; then rm -rf "${t:?}/local.winepress"; fi
+      if command -v defaults >/dev/null 2>&1; then defaults delete "$id"; fi
+      rm -f "${HOME:?}/Library/Preferences/local.winepress.plist"
+    done
+  ) >/dev/null 2>&1 </dev/null &
+
+  # Forget which files the app can open, then look whether anything stayed behind.
+  what=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+  if [ -n "$app" ] && [ -x "$what" ]; then "$what" -u "$app" >/dev/null 2>&1; fi
+  if [ -n "$app" ] && "$HELPER" inspect trash "$app" 2>/dev/null; then mover=1; fi
+  for what in bottles games engine tools cache logs incoming speedtest; do if [ -e "$ROOT/$what" ]; then left="$left $what"; fi; done
+  if [ -n "$left" ]; then say "LEFT$left"; say "Some files could not be removed. They are in: $ROOT"; fi
+  if [ $all -eq 0 ] && [ -d "$KEPT" ]; then say "KEPT $KEPT"; fi
+  if [ -n "$mover" ]; then say "Winepress was uninstalled."; else say "Almost done: drag Winepress itself to the Trash."; fi
+}
+
+size_of() { # in kilobytes, of everything named
+  du -sk ${1+"$@"} 2>/dev/null | awk '{ n += $1 } END { print n + 0 }'
+}
+held_folder() { # the folder of game $1 if Winepress holds it, else nothing
+  local b root; b=$(get "$1" bottle)
+  [ -n "$b" ] || return 0
+  root=$(game_root "$1")
+  # A game right in "Program Files" has no folder of its own; take the program's.
+  case "$root" in */drive_c|*/"Program Files"|*/"Program Files (x86)") root=$(dirname "$(get "$1" path)") ;; esac
+  case "$root" in "$(abspath "$BOTTLES")/$b/drive_c/"*|"$BOTTLES/$b/drive_c/"*) printf '%s' "$root" ;; esac
+}
+uninstall_list() { # KEEP and REMOVE lines: what, kilobytes and where, with tabs in between
+  local g id root kb total=0
+  for g in "$GAMES"/*/; do
+    [ -f "$g/path" ] || continue
+    id=$(basename "$g"); root=$(held_folder "$id")
+    if [ -d "$root" ]; then kb=$(size_of "$root"); total=$((total + kb)); printf 'KEEP\t%s\t%s\tMoves to “Winepress Games” in your home folder\n' "$(get "$id" name)" "$kb"
+    else printf 'KEEP\t%s\t0\tStays where it is\n' "$(get "$id" name)"; fi
+  done
+  kb=$(($(size_of "$BOTTLES") - total)); [ $kb -ge 0 ] || kb=0
+  printf 'REMOVE\tWindows folders\t%s\n' $kb
+  printf 'REMOVE\tGame engine\t%s\n' "$(size_of "$ENGINE" "$ROOT/tools")"
+  printf 'REMOVE\tSettings, logs and caches\t%s\n' "$(size_of "$CACHE" "$LOGS" "$SPEED_DIR" "$GAMES" "$ROOT/incoming" "$HOME/Library/Caches/local.winepress" "$HOME/Library/WebKit/local.winepress")"
+  printf 'REMOVE\tThe Winepress app\t%s\n' "$(size_of "$(dirname "$HELPER")/../..")"
+}
+
+free_name() { # the first name like $1 that nothing has yet
+  local n=2 to=$1
+  while [ -e "$to" ]; do to="$1 $n"; n=$((n + 1)); done
+  printf '%s' "$to"
+}
+folder_name() { printf '%s' "$(get "$1" name "$1")" | tr '/:' '--' | sed 's/^\.*//' | cut -c1-120; }
+
+SAVES="Winepress Saves"
+keep_saves() { # keep_saves BOTTLE FOLDER: the player's own files, without what Windows made
+  local user kind to="$2/$SAVES"
+  for user in "$BOTTLES/$1/drive_c/users"/*/; do
+    case "$user" in */Public/|*'*/') continue ;; esac
+    mkdir -p "$2"
+    if [ -e "$to" ]; then mv "$to" "$(free_name "$2/Older saves")" || return 1; fi
+    mv "$user" "$to" || return 1
+    cp "$BOTTLES/$1/user.reg" "$to/user.reg" 2>/dev/null
+    rm -rf "${2:?}/${SAVES:?}/AppData/Local/Temp" "${2:?}/${SAVES:?}/Temp"
+    for kind in Local LocalLow Roaming; do rm -rf "${2:?}/${SAVES:?}/AppData/$kind/Microsoft"; done
+    find "${to:?}" -type l -exec rm -f {} + 2>/dev/null
+    find "${to:?}" -mindepth 1 -depth -type d -empty -exec rmdir {} \; 2>/dev/null
+    # Some games keep their progress in the registry. If neither that nor any file
+    # is a game's, nobody has played in this one.
+    if [ -z "$(find "$to" -type f ! -name user.reg 2>/dev/null | head -1)" ] &&
+       [ -z "$(LC_ALL=C grep -a '^\[Software' "$to/user.reg" 2>/dev/null | LC_ALL=C grep -aviE '^\[Software(\]|\\\\(Microsoft|Wine|Classes|Policies|Khronos|Wow6432Node|Borland|Netscape))' | head -1)" ]; then
+      rm -rf "${2:?}/${SAVES:?}"; rmdir "${2:?}/" 2>/dev/null
+    fi
+    return 0
+  done
+}
+
+keep_games() {
+  local g other id root to b n steam="$BOTTLES/steam/drive_c/Program Files (x86)/Steam"
+  [ -d "$BOTTLES" ] || return 0
+  say "Moving your games to '$KEPT'..."
+  mkdir -p "$KEPT" || return 1
+  if [ -d "$steam/steamapps/common" ]; then
+    to=$(free_name "$KEPT/Steam"); mkdir -p "$to" || return 1
+    for n in steamapps userdata; do [ ! -d "$steam/$n" ] || mv "$steam/$n" "$to/" || return 1; done
+  fi
+  for g in "$GAMES"/*/; do
+    id=$(basename "$g")
+    if [ ! -f "$g/path" ] || [ "$id" = steam ]; then continue; fi
+    root=$(held_folder "$id"); to="$KEPT/$(folder_name "$id")"
+    if [ -d "$root" ]; then to=$(free_name "$to"); mv "$root" "$to" || return 1; fi
+    b=$(get "$id" bottle default); b=${b:-default}; n=0
+    for other in "$GAMES"/*/; do
+      [ -f "$other/path" ] || continue
+      root=$(cat "$other/bottle" 2>/dev/null); if [ "${root:-default}" = "$b" ]; then n=$((n + 1)); fi
+    done
+    if [ $n -eq 1 ] && [ -d "$BOTTLES/$b" ]; then keep_saves "$b" "$to" || return 1; fi
+  done
+  for b in $(cmd_bottles); do # what several games shared
+    if [ "$b" != steam ]; then keep_saves "$b" "$KEPT/Shared by several games" || return 1; fi
+  done
+  if [ -n "$(ls -A "$KEPT")" ]; then
+    printf '%s\n' "These are the games that you had in Winepress, with their saves." "To play one again, drag its folder into Winepress." > "$KEPT/Read me.txt"
+  else rmdir "${KEPT:?}"; fi
+  return 0
+}
+
+restore_saves() { # restore_saves GAME FOLDER: saves that an earlier uninstall kept
+  local from b user
+  for from in "$2/$SAVES" "$KEPT/$(folder_name "$1")/$SAVES" "$KEPT/Shared by several games/$SAVES"; do
+    [ -d "$from" ] || continue
+    b=$(get "$1" bottle)
+    case "$from" in
+      */"Shared by several games/$SAVES") [ -z "$b" ] && [ ! -e "$BOTTLES/default" ] || continue; b=default ;;
+      *) if [ -z "$b" ]; then b=$1; while [ -e "$BOTTLES/$b" ]; do b="$b-2"; done; put "$1" bottle "$b"; fi ;;
+    esac
+    make_bottle "$b"
+    for user in "$BOTTLES/$b/drive_c/users"/*/; do
+      case "$user" in */Public/|*'*/') continue ;; esac
+      cp -R "$from/." "$user" || return 1
+      if [ -f "$user/user.reg" ]; then mv -f "$user/user.reg" "$BOTTLES/$b/user.reg"; fi
+      say "Your saves from last time are back."
+      return 0
+    done
+  done
+  return 0
+}
+
+cmd_status() { # machine-readable, for the app
+  local modes="dxmt dxvk wined3d" ready=false rosetta=false tested=false
+  has_rosetta && rosetta=true
+  engine_ready && template_ready && ready=true
+  engine_tested && tested=true
+  can_d9vk && modes="d9vk $modes"
+  can_d3dmetal && modes="d3dmetal $modes"
+  printf '{"version":"%s","ready":%s,"rosetta":%s,"modes":"%s","tested":%s,"engine":"%s"}\n' "$VERSION" "$ready" "$rosetta" "$modes" "$tested" "$(cut -d' ' -f1 "$SPEED_DIR/engine" 2>/dev/null)"
+}
+
+cmd_icon() { # the game's own icon, as text for the app
+  local file="$GAMES/${1:-}/icon" exe
+  need_game "${1:-}"
+  if [ ! -f "$file" ]; then # some programs leave it to the one that starts them
+    { get "$1" path; printf '\n'; helper programs "$(game_root "$1")" | head -8 | cut -f2; } |
+      while IFS= read -r exe; do if helper icon "$exe" "$file" 2>/dev/null; then break; fi; done
+    [ -f "$file" ] || : > "$file"
+  fi
+  if [ -s "$file" ]; then base64 < "$file" | tr -d '\n'; fi
+}
+
+# Winepress 0.8 turned Frame Boost and its upscaler on by itself, which made games
+# slower. Both are off from now on, for the games that are there already as well.
+migrate() {
+  local g id
+  wake_orphans
+  [ -d "$GAMES" ] && [ ! -f "$ROOT/.migrated" ] || return 0
+  for g in "$GAMES"/*/; do
+    [ -f "$g/path" ] || continue
+    id=$(basename "$g"); put "$id" boost off; put "$id" sharp off
+    case "$(get "$id" pilot off)" in [1-4]) rm -f "${GAMES:?}/$id/slow"; put "$id" pilot 2; choices "$id" "$(level "$id" 2)" ;; esac
+  done
+  printf 9 > "$ROOT/.migrated"
+}
+
+cmd_power() { # is macOS slowing the Mac down to save the battery?
+  if [ "${1:-}" = open ]; then open "x-apple.systempreferences:com.apple.Battery-Settings.extension"; else helper power; fi
+}
+
+cmd_close_app() { # ask an app to quit, the way its own menu does
+  [ $# -eq 1 ] || die "usage: winepress close-app NAME"
+  helper quit "$1" || die "$1 could not be closed. Close it yourself."
+}
+cmd_checkup() { # what else on this Mac would slow a game down
+  local free
+  if [ "$(helper power 2>/dev/null)" = low ]; then say "POWER"; fi
+  case "$(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null)" in 2|4) say "MEMORY" ;; esac
+  free=$(($(df -Pk "$HOME" | awk 'NR==2 {print $4}') / 1048576))
+  if [ "$free" -lt 8 ]; then say "DISK $free"; fi
+}
+
+cmd_speedtest() { # play the test scene with every translator and compare
+  local modes="dxmt dxvk" mode line fps pixels objects best=0 name="" standard=0 tuned=0 want="" got="" why n=0
+  if [ "${1:-}" = --last ]; then cat "$SPEED_DIR/shown" 2>/dev/null; return 0; fi
+  shown() { say "$1"; printf '%s\n' "$1" >> "$SPEED_DIR/shown"; }
+  need_engine; template_ready || die "Windows is not set up yet. Run: winepress setup"
+  [ -f "$PARTS/speedtest.exe" ] || die "Winepress is incomplete. Download it again."
+  if tuned_ready; then modes="dxmt tuned dxvk"; fi
+  if can_d3dmetal; then modes="$modes d3dmetal"; fi
+  mkdir -p "$SPEED_DIR"; rm -f "${ROOT:?}/speedtest"/*
+  cat "$PARTS/speedtest.exe" > "$SPEED_DIR/speedtest.exe"
+  # shellcheck disable=SC2086 # a list of plain words
+  set -- $modes
+  for mode in "$@"; do
+    say "PROGRESS $((n * 100 / $#)) Measuring $(mode_name "$mode")"; n=$((n + 1))
+    # It draws into memory, without a window. A translator that hangs must not
+    # stop the rest, so there is a time limit.
+    run_limited "${WINEPRESS_LIMIT:-25}" scene "$mode" || server "$TEMPLATE" -k
+    line=$(grep -a '^SCENE' "$SPEED_DIR/$mode.log" | tail -1 | tr -d '\r')
+    fps=0; pixels=0; objects=0
+    case "$line" in "SCENE "[0-9]*) read -r fps pixels objects <<EOT
+$(printf '%s' "$line" | sed -n 's/^SCENE \([0-9]*\) fps, pixels \([0-9]*\), objects \([0-9]*\).*/\1 \2 \3/p')
+EOT
+    esac
+    if [ "$fps" -gt 0 ]; then shown "RESULT $mode $fps $pixels $objects"
+    else
+      why=${line#SCENE failed }
+      [ -n "$why" ] || why=$(grep -av '^PICTURE' "$SPEED_DIR/$mode.log" | tail -1 | tr -d '\r' | cut -c1-160)
+      shown "RESULT $mode 0 0 0 ${why:-no answer}"
+    fi
+    got=$(grep -a '^PICTURE' "$SPEED_DIR/$mode.log" | tail -1 | tr -d '\r'); got=${got:-none 0}
+    case "$mode" in
+      dxmt) standard=$fps; want=$got ;;
+      tuned) # the same picture to the last pixel, more than an empty one, and not clearly slower
+        if [ "$fps" -gt 0 ] && [ "${got##* }" -gt 500 ] && { [ "$got" = "$want" ] || [ "$standard" -eq 0 ]; } && [ $((fps * 100)) -ge $((standard * 92)) ]; then tuned=$fps; fi ;;
+      *) printf '%s %s\n' "$mode" "$fps" >> "$SPEED_DIR/result" ;;
+    esac
+    printf '%s %s\n' "$mode" "$fps" >> "$SPEED_DIR/measured"
+    if [ "$fps" -gt "$best" ]; then best=$fps; name=$mode; fi
+  done
+  server "$TEMPLATE" -k
+  if [ "$tuned" -gt 0 ]; then printf 'tuned %s' "$(tuned_mark)" > "$SPEED_DIR/engine"; standard=$tuned; shown "ENGINE tuned"
+  else printf 'standard %s' "$(tuned_mark)" > "$SPEED_DIR/engine"; shown "ENGINE standard"; fi
+  printf 'dxmt %s\n' "$standard" >> "$SPEED_DIR/result"
+  [ "$best" -gt 0 ] || die "none of the graphics translators could run the test scene. Open Health for the details."
+  printf '%s %s\n' "$name" "$best" > "$SPEED_DIR/fastest"
+  say "Done."
+}
+scene() { # run by cmd_speedtest in a process of its own
+  local mode=$1
+  USE_TUNED=""; if [ "$mode" = tuned ]; then USE_TUNED=1; mode=dxmt; fi
+  cd "$SPEED_DIR" || exit 1
+  wine_env "$TEMPLATE"; FRAME_BOOST=off; graphics_env "$mode" off off
+  export WINEDLLOVERRIDES="winemenubuilder.exe=d" WINEDEBUG=fixme-all
+  exec "$WINE" "$SPEED_DIR/speedtest.exe" "${WINEPRESS_SCENE:-900 300 6000}" >"$SPEED_DIR/$1.log" 2>&1
+}
+mode_name() {
+  case "$1" in d3dmetal) printf D3DMetal ;; tuned) printf 'Winepress engine' ;; dxmt) printf 'standard DXMT' ;; dxvk) printf DXVK ;; d9vk) printf D9VK ;; *) printf WineD3D ;; esac
+}
+
+# Everything that could keep games from running well, one line each:
+# STATE, TITLE, DETAIL and ACTION, with tabs in between.
+cmd_health() {
+  local free id n found="" mode fps
+  row() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}"; }
+  if [ "$(mac_major)" -ge 14 ] 2>/dev/null && is_silicon; then row ok "This Mac" "$(sysctl -n machdep.cpu.brand_string 2>/dev/null), macOS $(sw_vers -productVersion 2>/dev/null)"
+  else row bad "This Mac" "Winepress needs Apple silicon and macOS 14 or newer."; fi
+  if has_rosetta; then row ok "Rosetta 2" "Installed"; else row bad "Rosetta 2" "Not installed. Windows games cannot run without it." setup; fi
+  for n in overlay.dylib speedtest.exe metal/d3d11.dll; do [ -f "$PARTS/$n" ] || found=1; done
+  [ -z "$found" ] || row bad "Winepress app" "Parts of the app are missing. Download Winepress again."
+  if ! engine_ready; then row bad "Game engine" "Not installed" setup
+  elif ! template_ready; then row bad "Game engine" "Windows is not set up" setup
+  else
+    NO_DISPLAY=1
+    if ! engine_works "$TEMPLATE" system32; then row bad "Game engine" "Cannot run Windows programs right now" repair
+    elif ! engine_works "$TEMPLATE" syswow64; then row warn "Game engine" "Runs 64-bit games, but not 32-bit ones" repair
+    elif ! has_runtime "$TEMPLATE"; then row warn "Game engine" "The Microsoft Visual C++ Runtime is missing" repair
+    else row ok "Game engine" "Runs 64-bit and 32-bit Windows programs"; fi
+    NO_DISPLAY=""; server "$TEMPLATE" -k
+    if ! engine_tested; then row warn "Graphics" "Not measured yet" speedtest
+    else
+      found=""
+      while read -r mode fps; do [ "$fps" -gt 0 ] || found="$found${found:+, }$(mode_name "$mode")"; done < "$SPEED_DIR/measured"
+      if ! grep -q ' [1-9]' "$SPEED_DIR/measured"; then row bad "Graphics" "No graphics engine could draw the test scene. Restart your Mac, then test again." speedtest
+      else
+        if [ -z "$found" ]; then row ok "Graphics" "Every graphics engine works"
+        else row note "Graphics" "Did not run the DirectX 11 test: $found. The others take its place." speedtest; fi
+        if grep -q '^tuned' "$SPEED_DIR/engine"; then row ok "Winepress engine" "In use for DirectX 10 and 11"
+        elif grep -q '^tuned [1-9]' "$SPEED_DIR/measured"; then row note "Winepress engine" "Not used, because the standard one did better in the test on this Mac" speedtest
+        else row note "Winepress engine" "Not used, because it did not pass the test on this Mac" speedtest; fi
+      fi
+    fi
+  fi
+  free=$(($(df -Pk "$HOME" | awk 'NR==2 {print $4}') / 1048576))
+  if [ "$free" -lt 3 ]; then row bad "Disk space" "Only $free GB free. Games crash when the disk is full."
+  elif [ "$free" -lt 8 ]; then row warn "Disk space" "Only $free GB free"
+  else row ok "Disk space" "$free GB free"; fi
+  case "$(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null)" in 2|4) row warn "Memory" "Nearly full. Close other apps before you play." ;; *) row ok "Memory" "Enough free" ;; esac
+  if [ "$(helper power 2>/dev/null)" = low ]; then row warn "Low Power Mode" "On, so games run much slower" battery; fi
+  for id in "$GAMES"/*/; do
+    [ -f "$id/path" ] || continue
+    id=$(basename "$id")
+    if [ ! -f "$(get "$id" path)" ]; then row bad "$(get "$id" name)" "The game’s file has moved or was deleted" "game $id"
+    elif [ -n "$(get "$id" problem)" ]; then row warn "$(get "$id" name)" "$(get "$id" problem)" "game $id"; fi
+  done
+}
+
+cmd_history() { # the newest first: TIME, NAME, KIND and TEXT with tabs in between
+  local at id kind text
+  [ -f "$HISTORY" ] || return 0
+  tail -n "${1:-30}" "$HISTORY" | awk '{ l[NR] = $0 } END { for (i = NR; i; i--) print l[i] }' |
+    while IFS=$TAB read -r at id kind text; do printf '%s\t%s\t%s\t%s\n' "$at" "$(get "$id" name "$id")" "$kind" "$text"; done
+}
+
+cmd_repair() { # start over with everything that can be made again; games are not touched
+  local b
+  say "Closing games..."
+  for b in $(cmd_bottles) "$TEMPLATE"; do server "$b" -k; done
+  case "$(engine_starts 2>/dev/null)" in *wine-*) ;; *) rm -f "${ENGINE:?}/.version" ;; esac
+  rm -rf "${BOTTLES:?}/${TEMPLATE:?}" "${ROOT:?}/speedtest" "${ROOT:?}/tools/metal" "${ROOT:?}/tools/vcredist"
+  rm -f "${ROOT:?}/tools/overlay.dylib" "${ENGINE:?}/.no-msync"
+  cmd_setup
+}
+
+cmd_doctor() {
+  local bad=0
+  check() { if [ "$2" = 0 ]; then printf '  ok    %s\n' "$1"; else printf '  FAIL  %s\n' "$1"; bad=1; if [ -s "${3:-}" ]; then tail -n 15 "$3" | sed 's/^/        /'; fi; fi; }
+  say "Winepress $VERSION, macOS $(sw_vers -productVersion 2>/dev/null), $(uname -m)"
+  is_silicon; check "Apple silicon" $?
+  [ "$(mac_major)" -ge 14 ] 2>/dev/null; check "macOS 14 or newer" $?
+  has_rosetta; check "Rosetta 2" $?
+  engine_ready; check "Engine installed" $?
+  engine_starts >/dev/null; check "Engine starts" $?
+  if template_ready; then
+    NO_DISPLAY=1
+    engine_works "$TEMPLATE" system32; check "Runs 64-bit Windows programs" $?
+    engine_works "$TEMPLATE" syswow64; check "Runs 32-bit Windows programs" $?
+    NO_DISPLAY=""; server "$TEMPLATE" -k
+    window_works; check "Opens windows" $? "$LOGS/window-check.log"
+    has_runtime "$TEMPLATE"; check "Microsoft Visual C++ Runtime" $? "$LOGS/runtime-$TEMPLATE.log"
+    server "$TEMPLATE" -k
+  else false; check "Windows is set up" $?; fi
+  if can_d3dmetal; then say "  ok    DirectX 12 supported"; else say "  note  DirectX 12 needs macOS 15 or newer"; fi
+  [ $bad -eq 0 ] || say "Something is missing. Run: winepress setup"
+  return $bad
+}
+
+usage() {
+  cat <<EOF
+Winepress $VERSION - run Windows games on a Mac
+
+  winepress setup                     download the engine (once)
+  winepress steam                     install or start Steam for Windows
+  winepress open FILE-OR-FOLDER...    add any download: archive, disc image,
+                                      installer, game folder or .exe
+  winepress install SETUP.exe         run an installer, add the game
+  winepress add GAME.exe              add an already-installed game
+  winepress list                      show your library
+  winepress play GAME                 play something from the library
+  winepress fix GAME                  install what the last launch was missing
+  winepress run FILE.exe [ARGS]       run a program once
+  winepress detect FILE.exe           show what a game needs
+  winepress set GAME SETTING VALUE    name, mode, program, bottle, hud,
+                                      dxr, metalfx, upscale (force MetalFX),
+                                      speed (normal, faster, fastest), args,
+                                      tune (Unreal games: off, light, strong, max),
+                                      boost (Frame Boost: off, on, early),
+                                      sharp (the upscaler), limit, quick, fps,
+                                      overlay (the menu inside games),
+                                      button (its button: on, auto, off), favorite
+  winepress preset GAME PRESET        auto, quality, balanced or fast
+  winepress use GAME RESULT           return to settings measured earlier
+  winepress speedtest                 compare the translators on this Mac
+  winepress checkup                   see what else slows games down
+  winepress apps [set NAME CHOICE]    other apps during games: pause, quit or leave
+  winepress saves GAME [backup]       copies of your saves; restore COPY goes back
+  winepress cover GAME PICTURE        the picture in the library
+  winepress programs GAME             list the programs in a game's folder
+  winepress remove GAME [--files]     take a game out of the library
+  winepress log GAME                  show the last launch log
+  winepress kill [BOTTLE]             force everything to quit
+  winepress bottles                   list bottles
+  winepress delete-bottle NAME        move a bottle to the Trash
+  winepress winecfg|regedit|winetricks BOTTLE
+  winepress doctor                    check the installation
+  winepress report                    collect details about a problem
+  winepress health                    look for anything that is wrong
+  winepress repair                    set the engine up again; games stay
+  winepress history                   what happened lately
+  winepress uninstall [--everything]  remove Winepress; your games move to a
+                                      folder of their own unless you add
+                                      --everything (--list shows it first)
+
+Graphics modes: auto, d3dmetal (DirectX 11/12), dxmt or dxvk (DirectX 10/11),
+                d9vk (DirectX 8/9), wined3d (older)
+EOF
+}
+
+main() {
+  local c=${1:-help}; [ $# -gt 0 ] && shift
+  migrate
+  case "$c" in
+    setup|open|programs|steam|install|add|list|play|fix|run|detect|set|remove|log|kill|bottles|status|power|checkup|preset|use|speedtest|health|history|repair|icon|cover|saves|apps|doctor|report|uninstall) "cmd_$c" ${1+"$@"} ;;
+    delete-bottle) cmd_delete_bottle ${1+"$@"} ;;
+    close-app) cmd_close_app ${1+"$@"} ;;
+    winecfg|regedit|winetricks) cmd_tool "$c" ${1+"$@"} ;;
+    version|--version) say "$VERSION" ;;
+    help|-h|--help) usage ;;
+    *) usage >&2; exit 2 ;;
+  esac
+}
+main ${1+"$@"}; exit $?

@@ -1,0 +1,236 @@
+//! The part that touches macOS. Everything is looked up while running, so this
+//! library loads into any program and does nothing where it has no business.
+mod boost;
+mod sys;
+mod ui;
+
+use crate::pace::{Fill, Limiter, Meter};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+use objc2::{class, msg_send, sel};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicU8, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use sys::{now, Obj};
+
+pub struct Setup { folder: PathBuf, mode: String, setup: String, modes: String, can: String }
+static SETUP: OnceLock<Setup> = OnceLock::new();
+fn setup() -> &'static Setup { SETUP.get().expect("set at the start") }
+
+/// The layer that the game draws to, and what is known about it.
+static LAYER: Mutex<Option<Obj>> = Mutex::new(None);
+static LAYER_AT: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
+static GAME: Mutex<Option<Meter>> = Mutex::new(None);
+static LIMITER: Mutex<Limiter> = Mutex::new(Limiter { next: 0.0 });
+/// Frame Boost: 0 off, 1 pictures between, 2 pictures ahead.
+static FILL: AtomicU8 = AtomicU8::new(0);
+/// The upscaler.
+static SHARP: AtomicBool = AtomicBool::new(false);
+/// Pixels per point of the screen, as an f64's bits. Retina until known better.
+static SCALE: AtomicU64 = AtomicU64::new(0x4000_0000_0000_0000);
+static QUICK: AtomicBool = AtomicBool::new(false);
+static LIMIT: AtomicU64 = AtomicU64::new(0);
+static HZ: AtomicU64 = AtomicU64::new(60);
+
+fn boost_on() -> bool { FILL.load(Relaxed) != 0 }
+/// Whether the game's pictures are needed.
+fn wanted() -> bool { SHARP.load(Relaxed) || (boost_on() && !boost::resting()) }
+
+/// A panic elsewhere must not take the game along.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
+fn guarded(f: impl FnOnce()) { let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)); }
+
+/// Notes a step that worked, or did not, for the report. Each one once.
+fn note(what: &str) {
+    static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let mut said = lock(&SAID);
+    if said.iter().any(|s| s == what) { return; }
+    said.push(what.into());
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(setup().folder.join("overlay.log")) {
+        let _ = writeln!(f, "{what}");
+    }
+}
+
+#[used]
+#[cfg_attr(target_os = "macos", link_section = "__DATA,__mod_init_func")]
+#[cfg_attr(target_os = "linux", link_section = ".init_array")] // for tests
+static START: extern "C" fn() = start;
+
+extern "C" fn start() {
+    let env = |k: &str| std::env::var(k).unwrap_or_default();
+    let folder = PathBuf::from(env("WINEPRESS_GAME"));
+    let program = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
+    if !program.starts_with("wine") || program.starts_with("wineserver") || !folder.is_absolute() || !folder.is_dir() { return; }
+    let _ = SETUP.set(Setup { folder, mode: env("WINEPRESS_MODE"), setup: env("WINEPRESS_SETUP"), modes: env("WINEPRESS_MODES"), can: env("WINEPRESS_CAN") });
+    let _ = std::thread::Builder::new().name("winepress".into()).spawn(|| {
+        // Wine loads its Mac part only once a program opens a window.
+        let app = loop {
+            if let Some(c) = AnyClass::get(c"WineApplication") { break c; }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        };
+        guarded(|| {
+            note("loaded");
+            if ui::install(app) && install_layer() { note("menu ready"); } else { note("menu failed: this version of macOS or Wine is different"); }
+        });
+        loop {
+            guarded(|| objc2::rc::autoreleasepool(|_| ui::tick()));
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    });
+}
+
+type Next = unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> *mut AnyObject;
+static NEXT: OnceLock<Next> = OnceLock::new();
+
+fn install_layer() -> bool {
+    let Some(class) = AnyClass::get(c"CAMetalLayer") else { return false };
+    let Some(method) = class.instance_method(sel!(nextDrawable)) else { return false };
+    unsafe {
+        // Stored first: the game may call it from another thread right away.
+        let _ = NEXT.set(std::mem::transmute::<Imp, Next>(method.implementation()));
+        method.set_implementation(std::mem::transmute::<Next, Imp>(next_drawable));
+    }
+    true
+}
+
+/// The game asks for its next picture to draw on.
+unsafe extern "C-unwind" fn next_drawable(this: *mut AnyObject, sel: Sel) -> *mut AnyObject {
+    let original = NEXT.get().expect("set before use");
+    if boost::is_ours(this) { return original(this, sel); }
+    guarded(|| before_frame(this));
+    let got = original(this, sel);
+    if !got.is_null() {
+        guarded(|| {
+            lock(&GAME).get_or_insert_default().tick(now());
+            // Tells Winepress that the game really runs: past any error window.
+            static DRAWN: AtomicUsize = AtomicUsize::new(0);
+            if DRAWN.load(Relaxed) < 90 && DRAWN.fetch_add(1, Relaxed) == 89 { let _ = std::fs::write(setup().folder.join("drawn"), "1"); }
+        });
+    }
+    got
+}
+
+unsafe fn before_frame(layer: *mut AnyObject) {
+    hurry();
+    if LAYER_AT.load(Relaxed) != layer {
+        let Some(kept) = Retained::retain(layer) else { return };
+        *lock(&LAYER) = Some(Obj(kept));
+        LAYER_AT.store(layer, Relaxed);
+        note("draws with Metal");
+        // Winepress looks at this process to tell what holds it up.
+        let _ = std::fs::write(setup().folder.join("pid"), std::process::id().to_string());
+        stay_awake();
+    }
+    let mut limit = f64::from_bits(LIMIT.load(Relaxed));
+    // Our layer covers the game's, so waiting for the screen only costs time. More
+    // than the screen can show would be a waste, though.
+    let covered = boost::covers();
+    if covered { let hz = HZ.load(Relaxed) as f64; limit = if limit > 0.0 { limit.min(hz) } else { hz }; }
+    static FREED: AtomicBool = AtomicBool::new(false);
+    if covered != FREED.load(Relaxed) {
+        let waits: bool = msg_send![layer, displaySyncEnabled];
+        if covered && waits { let _: () = msg_send![layer, setDisplaySyncEnabled: false]; FREED.store(true, Relaxed); }
+        if !covered { let _: () = msg_send![layer, setDisplaySyncEnabled: true]; FREED.store(false, Relaxed); }
+    }
+    if limit > 0.0 {
+        let at = lock(&LIMITER).wait_until(now(), limit);
+        sys::sleep_until(at);
+    }
+    // Two pictures in the works instead of three: the game reacts sooner.
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let quick = QUICK.load(Relaxed);
+    if quick || COUNT.load(Relaxed) == 2 {
+        let want = if quick { 2usize } else { 3 };
+        let has: usize = msg_send![layer, maximumDrawableCount];
+        if has != want { let _: () = msg_send![layer, setMaximumDrawableCount: want]; }
+        COUNT.store(want, Relaxed);
+    }
+    if wanted() { boost::prepare(layer); }
+}
+
+/// Asks macOS to keep its hands off: no napping, no lumping together of timers.
+unsafe fn stay_awake() {
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if ASKED.swap(true, Relaxed) { return; }
+    let info: Option<Retained<AnyObject>> = msg_send![class!(NSProcessInfo), processInfo];
+    let reason: Option<Retained<AnyObject>> = msg_send![class!(NSString), stringWithUTF8String: c"A game is running".as_ptr()];
+    let (Some(info), Some(reason)) = (info, reason) else { return };
+    const USER_STARTED: u64 = 0x00ff_ffff; const NO_DELAY: u64 = 0xff_0000_0000;
+    let kept: Option<Retained<AnyObject>> = msg_send![&*info, beginActivityWithOptions: USER_STARTED | NO_DELAY, reason: &*reason];
+    std::mem::forget(kept); // for as long as the game runs
+}
+
+/// Puts the thread that hands over the pictures among those that macOS serves first.
+fn hurry() {
+    thread_local!(static DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    extern "C" { fn pthread_set_qos_class_self_np(class: u32, relative: i32) -> i32; }
+    const USER_INTERACTIVE: u32 = 0x21;
+    if !DONE.replace(true) { unsafe { pthread_set_qos_class_self_np(USER_INTERACTIVE, 0); } }
+}
+
+fn apply_settings() -> crate::menu::Live {
+    let live = crate::menu::live(&setup().folder);
+    let fill = match live.boost { Fill::Off => 0, Fill::Between => 1, Fill::Ahead => 2 };
+    let changed = (FILL.swap(fill, Relaxed) != fill)
+        | (SHARP.swap(live.sharp, Relaxed) != live.sharp)
+        | (QUICK.swap(live.quick, Relaxed) != live.quick)
+        | (LIMIT.swap(live.limit.to_bits(), Relaxed) != live.limit.to_bits());
+    if changed { if let Some(m) = lock(&GAME).as_mut() { m.restart(); } }
+    if live.boost != Fill::Off || live.sharp { boost::start(); }
+    live
+}
+
+/// Keeps the speed that this combination of settings reached, to compare later.
+fn save_results(live: &crate::menu::Live) {
+    if live.limit > 0.0 || setup().setup.is_empty() { return; }
+    let Some((typical, low, seconds)) = lock(&GAME).as_ref().and_then(Meter::summary) else { return };
+    let folder = setup().folder.join("results");
+    let _ = std::fs::create_dir_all(&folder);
+    let boost = match live.boost { Fill::Off => "", Fill::Between => ".boost", Fill::Ahead => ".early" };
+    let name = format!("{}{boost}{}", setup().setup, if live.sharp { ".sharp" } else { "" });
+    let part = folder.join(format!(".{name}.{}", std::process::id()));
+    if std::fs::write(&part, format!("{typical:.0} {low:.0} {seconds}\n")).is_ok() { let _ = std::fs::rename(&part, folder.join(name)); }
+}
+
+/// Leaves a file while the player is in another app, so that Winepress wakes the
+/// apps that it paused. Only the program that draws the game speaks up.
+fn tell_away() {
+    static ROUNDS: AtomicUsize = AtomicUsize::new(0);
+    static SAID: AtomicU8 = AtomicU8::new(2);
+    let Some(class) = AnyClass::get(c"NSApplication") else { return };
+    let active: bool = unsafe {
+        let app: *mut AnyObject = msg_send![class, sharedApplication];
+        let Some(app) = app.as_ref() else { return };
+        msg_send![app, isActive]
+    };
+    let file = setup().folder.join("away");
+    if active {
+        ROUNDS.store(0, Relaxed);
+        if SAID.swap(0, Relaxed) != 0 { let _ = std::fs::remove_file(file); }
+    } else if ROUNDS.fetch_add(1, Relaxed) >= 1 && SAID.load(Relaxed) != 1 {
+        let mine = std::fs::read_to_string(setup().folder.join("pid")).is_ok_and(|p| p.trim() == std::process::id().to_string());
+        if mine { SAID.store(1, Relaxed); let _ = std::fs::write(file, "1"); }
+    }
+}
+
+/// Notes the frame rates once Frame Boost ran for a few seconds.
+fn note_boost(game: f64) {
+    static ROUNDS: AtomicUsize = AtomicUsize::new(0);
+    let shown = boost::shown();
+    if shown < game + 2.0 { ROUNDS.store(0, Relaxed); }
+    else if ROUNDS.fetch_add(1, Relaxed) == 8 { note(&format!("Frame Boost reached {shown:.0} from {game:.0} FPS")); }
+}
+
+/// How fast the screen refreshes. Only the main thread may ask.
+fn update_screen() {
+    unsafe {
+        let screen: Option<Retained<AnyObject>> = msg_send![class!(NSScreen), mainScreen];
+        if let Some(s) = screen {
+            let hz: isize = msg_send![&*s, maximumFramesPerSecond];
+            if (24..=500).contains(&hz) { HZ.store(hz as u64, Relaxed); }
+            let scale: f64 = msg_send![&*s, backingScaleFactor];
+            if (1.0..=4.0).contains(&scale) { SCALE.store(scale.to_bits(), Relaxed); }
+        }
+    }
+}

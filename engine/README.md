@@ -1,0 +1,26 @@
+# The Winepress engine
+
+This is a modified build of [DXMT](https://github.com/3Shain/dxmt) 0.81, which
+translates DirectX 10 and 11 to Metal. DXMT is by Feifan He and contributors, for
+CodeWeavers, under the GNU LGPL 2.1 or newer (LICENSE, COPYING.LIB). The changes are
+under the same license.
+
+What is different (winepress.patch):
+
+- Binding a buffer, a texture or a sampler no longer counts references. The context
+  keeps one reference for a while, and an object that was in use is freed once the
+  encoding thread is past it (`dxmt_graveyard.hpp`), so two threads no longer fight
+  over the same counters thousands of times a frame.
+- A recorded command is a function pointer and its data. Only the few that own
+  something are visited again for cleaning up.
+- What a draw reads of a buffer sits together in memory, and the slices of a dynamic
+  buffer share one access tracker.
+- Looking up a texture for a draw takes no lock.
+- When a game rewrites a buffer, only the bindings that use that buffer are sent to
+  Metal again, instead of all of them. Vertex offsets that did not change are not
+  sent again.
+- It is built for x86-64-v2 with link-time and profile-guided optimization.
+
+`source.tar.xz` is the complete modified source of these three DLLs. `build.py` builds
+them, using `profile.profdata`. To use your own build, replace the files in
+`Winepress.app/Contents/Resources/metal`, then run the speed test in Winepress.
