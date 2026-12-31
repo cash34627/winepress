@@ -2219,7 +2219,7 @@ keep_saves() { # keep_saves BOTTLE FOLDER: the player's own files, without what 
     mv "$user" "$to" || return 1
     cp "$BOTTLES/$1/user.reg" "$to/user.reg" 2>/dev/null
     rm -rf "${2:?}/${SAVES:?}/AppData/Local/Temp" "${2:?}/${SAVES:?}/Temp"
-    for kind in Local LocalLow Roaming; do rm -rf "${2:?}/${SAVES:?}/AppData/$kind/Microsoft" "${2:?}/${SAVES:?}/AppData/$kind/Steam"; done
+    for kind in Local LocalLow Roaming; do rm -rf "${2:?}/${SAVES:?}/AppData/$kind/Microsoft"; done
     find "${to:?}" -type l -exec rm -f {} + 2>/dev/null
     find "${to:?}" -mindepth 1 -depth -type d -empty -exec rmdir {} \; 2>/dev/null
     # Some games keep their progress in the registry. If neither that nor any file
@@ -2241,7 +2241,9 @@ keep_games() {
     [ -n "$dir" ] || continue
     b=${dir#"$BOTTLES"/}; b=${b%%/*}; steamy="$steamy$b "; KEPT_NOW=""
     keep_steam_games "$dir" || return 1
-    if [ -n "$KEPT_NOW" ]; then keep_saves "$b" "$KEPT_NOW" || return 1; fi
+    [ -n "$KEPT_NOW" ] || continue
+    keep_saves "$b" "$KEPT_NOW" || return 1
+    rm -rf "${KEPT_NOW:?}/${SAVES:?}/AppData/Local/Steam" # its own web pages and sign-in
   done <<EOT
 $(steam_folders)
 EOT
