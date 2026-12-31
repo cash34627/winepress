@@ -294,7 +294,7 @@ pub struct Guard {
     stage: Stage, alone: f64, game: f64, seen: f64, n: u32, skip: u32, short: u32,
     /// What failed, until it is certain that the scene did not just get heavier.
     failed: Option<(Run, f64, f64)>,
-    pauses: u32, steady: u32,
+    pauses: u32, steady: u32, lost: u32,
     /// The game keeps up with the screen, or nearly.
     pub idle: bool,
     /// The game gets held to this many frames, which leaves the chip some room.
@@ -328,8 +328,11 @@ fn room(alone: f64, hz: f64) -> f64 {
     alone * 0.92
 }
 
+/// So many half seconds with far too few pictures are enough.
+const LOST: u32 = 3;
+
 impl Guard {
-    fn go(&mut self, stage: Stage) { self.stage = stage; (self.game, self.seen, self.n, self.skip, self.short, self.steady) = (0.0, 0.0, 0, 0, 0, 0); }
+    fn go(&mut self, stage: Stage) { self.stage = stage; (self.game, self.seen, self.n, self.skip, self.short, self.steady, self.lost) = (0.0, 0.0, 0, 0, 0, 0, 0); }
     /// What the game may draw at most, or 0.
     pub fn cap(&self) -> f64 { if matches!(self.stage, Stage::On(_)) && self.steady % PROBE < PROBE - 4 { self.cap } else { 0.0 } }
 
@@ -367,8 +370,11 @@ impl Guard {
             self.go(Stage::On(next));
             return next;
         }
-        // Fewer pictures than the game made: that is plain to see, so stop at once.
+        // Fewer pictures than the game made: that is plain to see.
         self.short = if seen < game * 0.95 { self.short + 1 } else { 0 };
+        // Far fewer than it had alone: more room would not make up for that.
+        self.lost = if seen < self.alone * 0.6 { self.lost + 1 } else { 0 };
+        let hopeless = self.lost >= LOST;
         self.steady += 1;
         // Now and then without the limit, in case the game could do more by now.
         if self.cap > 0.0 && self.steady % PROBE == PROBE - 1 && game > self.cap * 1.12 {
@@ -377,16 +383,16 @@ impl Guard {
         // What happens in those moments says nothing about the rest.
         if self.cap > 0.0 && self.steady % PROBE >= PROBE - 4 { self.skip = SETTLE - 1; self.short = 0; return now; }
         self.game += game; self.seen += seen; self.n += 1;
-        if self.n < TRIAL && self.short < 4 { return now; }
+        if self.n < TRIAL && self.short < 4 && !hopeless { return now; }
         let (game, seen) = (self.game / self.n as f64, self.seen / self.n as f64);
         (self.game, self.seen, self.n) = (0.0, 0.0, 0);
         // Many still come too late: a little more room, as long as the game can spare it.
-        if self.cap > 0.0 && game > self.cap * 0.88 && seen < hz * 0.9 && self.cap * 0.93 >= self.alone * 0.78 {
+        if !hopeless && self.cap > 0.0 && game > self.cap * 0.88 && seen < hz * 0.9 && self.cap * 0.93 >= self.alone * 0.78 {
             self.cap *= 0.93;
             (self.skip, self.short) = (0, 0);
             return now;
         }
-        if self.short < 4 && self.worth(game, seen) { return now; }
+        if self.short < 4 && !hopeless && self.worth(game, seen) { return now; }
         self.failed = Some((now, game, seen));
         self.go(Stage::Alone);
         Run::Rest
@@ -586,6 +592,14 @@ mod tests {
         let (g, log) = session(|_| 40.0, [15.0, 14.0], 300);
         let on = log.iter().filter(|l| l.0 != Run::Rest).count();
         assert!(g.off && on < 100, "{} {on}", g.off);
+        // On a chip that is far too slow, as measured on a virtual Mac, each try is over soon.
+        let (mut g, mut run, mut tries) = (Guard::default(), Run::Rest, vec![0]);
+        for _ in 0..600 {
+            let was = run;
+            run = if run == Run::Rest { g.update(16.0, 16.0, false, 30.0) } else { g.update(13.0, 7.0, true, 30.0) };
+            if run != Run::Rest { *tries.last_mut().unwrap() += 1; } else if was != Run::Rest { tries.push(0); }
+        }
+        assert!(g.off && tries.iter().all(|t| *t <= SETTLE + LOST), "{tries:?}");
         // A heavier scene does not get blamed on it.
         let (g, log) = session(|t| if t < 40.0 { 50.0 } else { 31.0 }, [2.0, 0.8], 120);
         assert!(!g.off && log.last().unwrap().0 == Run::Full);
