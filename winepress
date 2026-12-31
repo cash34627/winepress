@@ -555,7 +555,7 @@ cmd_list() {
     for g in "$GAMES"/*/; do
       [ -f "$g/path" ] || continue
       id=$(basename "$g"); printf '%s{"id":%s' "$sep" "$(json_str "$id")"; sep=,
-      for k in name path bottle arch api auto mode anticheat hud dxr metalfx speed tune native boost sharp upscaler pilot limit quick sync fps overlay button favorite args played load waits cause way engine problem plan plan.level sessions time; do
+      for k in name path bottle arch api auto mode anticheat hud dxr metalfx speed tune native smooth boost sharp upscaler pilot limit quick sync fps overlay button favorite args played load waits cause way engine problem plan plan.level sessions time; do
         if [ $k = auto ]; then printf ',"auto":%s' "$(json_str "$(auto_mode "$id")")"
         else printf ',"%s":%s' "$k" "$(json_str "$(get "$id" "$k")")"; fi
       done
@@ -641,7 +641,7 @@ tune_game() { # write or remove the settings that make an Unreal game lighter
   project=$(unreal_project "$(get "$1" path)"); level=$(get "$1" tune off)
   [ -n "$project" ] || return 0
   if [ "$(get "$1" plan.small)" = on ]; then small=+small; fi
-  if [ "$(get "$1" sync on)" = off ]; then small=$small+free; fi
+  if [ "$(get "$1" sync on)" != on ]; then small=$small+free; fi
   if [ -n "${SHARE:-}" ]; then small=$small+share$SHARE; fi
   for local_dir in "$BOTTLES/$2/drive_c/users"/*/AppData/Local; do
     case "$local_dir" in */Public/*|*'*'*) continue ;; esac
@@ -773,7 +773,9 @@ pixel_share() { # how much work GAME's picture is at LEVEL, in percent of the fu
 lighter() { # lighter GAME: the next step for a slow game; shares the variables of pilot
   case "$cause" in screen|cap)
     if [ "$(get "$1" sync on)" = on ]; then
-      put "$1" sync off
+      # The game itself stops waiting. Its pictures still change only when the screen does:
+      # "off", which also gives that up and lets them look torn, is only ever the player's choice.
+      put "$1" sync lifted
       if [ "$cause" = screen ]; then say "PILOT $name ran at $fps FPS because it waited for the screen, not because this Mac was too slow. It no longer waits."
       else say "PILOT $name held itself to $fps FPS although this Mac could do more. Winepress lifts that limit where it can. If it stays, look for a frame rate limit in the game's own settings."; fi
     fi
@@ -878,7 +880,7 @@ EOT
 }
 
 cmd_set() {
-  [ $# -eq 3 ] || die "usage: winepress set GAME name|mode|program|bottle|hud|dxr|metalfx|native|speed|tune|boost|sharp|limit|quick|sync|fps|overlay|button|favorite|args VALUE"
+  [ $# -eq 3 ] || die "usage: winepress set GAME name|mode|program|bottle|hud|dxr|metalfx|native|speed|tune|boost|sharp|limit|quick|smooth|sync|fps|overlay|button|favorite|args VALUE"
   need_game "$1"
   case "$2" in
     name) [ -n "$3" ] || die "the name cannot be empty" ;;
@@ -892,7 +894,7 @@ cmd_set() {
     boost) case "$3" in off|on|early) ;; *) die "boost must be off, on or early" ;; esac ;;
     button) case "$3" in on|auto|off) ;; *) die "button must be on, auto or off" ;; esac ;;
     quick) case "$3" in on|max|off) ;; *) die "quick must be on, max or off" ;; esac ;;
-    hud|dxr|metalfx|native|sharp|sync|fps|overlay|favorite) case "$3" in on|off) ;; *) die "$2 must be on or off" ;; esac ;;
+    hud|dxr|metalfx|native|sharp|smooth|sync|fps|overlay|favorite) case "$3" in on|off) ;; *) die "$2 must be on or off" ;; esac ;;
     *) die "unknown setting '$2'" ;;
   esac
   put "$1" "$2" "$3"
@@ -971,8 +973,12 @@ graphics_env() { # graphics_env MODE DXR METALFX
       if [ "$3" = on ]; then export D3DM_ENABLE_METALFX=1; fi
       # Frame Boost and the upscaler can only copy pictures that arrive the older way.
       if [ "${FRAME_BOOST:-off}" != off ]; then export D3DM_MTL4=0; fi ;;
-    dxmt) if [ -n "${USE_TUNED:-}" ]; then export WINEDLLPATH_DXMT="$TUNED/wine"; else export WINEDLLPATH_DXMT="$RENDERERS/dxmt/wine"; fi ;;
-    dxvk) export WINEDLLPATH_DXVK="$RENDERERS/dxvk/wine" DXVK_ASYNC=1 DXVK_LOG_PATH=none ;;
+    dxmt)
+      # What is new in the world comes a few frames late, instead of the picture standing still for it.
+      if [ "${SMOOTH:-on}" = off ]; then export DXMT_WAIT_FOR_PIPELINES=1; fi
+      if [ -n "${USE_TUNED:-}" ]; then export WINEDLLPATH_DXMT="$TUNED/wine"; else export WINEDLLPATH_DXMT="$RENDERERS/dxmt/wine"; fi ;;
+    dxvk) export WINEDLLPATH_DXVK="$RENDERERS/dxvk/wine" DXVK_LOG_PATH=none
+      if [ "${SMOOTH:-on}" = on ]; then export DXVK_ASYNC=1; fi ;;
   esac
   # Stores and collections mix old and new games, so DirectX 8 and 9 get the
   # faster translator as well. It does not overlap with the two Metal ones.
@@ -1050,7 +1056,7 @@ launch() {
     tune_game "$GAME_ID" "$bottle"
     # The menu inside the game asks for a restart or an end through this file.
     # Meanwhile this sees what the game is waiting for, for the menu and the app.
-    rm -f "${GAMES:?}/$GAME_ID/pid" "$GAMES/$GAME_ID/load" "$GAMES/$GAME_ID/load.mean" "$GAMES/$GAME_ID/waits" "$GAMES/$GAME_ID/drawn" "$GAMES/$GAME_ID/away" "$GAMES/$GAME_ID/upscaler"
+    rm -f "${GAMES:?}/$GAME_ID/pid" "$GAMES/$GAME_ID/load" "$GAMES/$GAME_ID/load.mean" "$GAMES/$GAME_ID/waits" "$GAMES/$GAME_ID/drawn" "$GAMES/$GAME_ID/away" "$GAMES/$GAME_ID/upscaler" "$GAMES/$GAME_ID/stalls"
     ( round=0; LOAD_SUM="0 0 0 0"
       while kill -0 $$ 2>/dev/null; do
         sleep 0.5; round=$(((round + 1) % 6))
@@ -1249,7 +1255,7 @@ play_once() { # play_once GAME PLAIN STANDARD
   put "$id" played "$(date +%s)"
   say "Starting $(get "$id" name) ($mode)..."
   LAUNCH_DIR=$(get "$id" workdir)
-  SPEED=$(get "$id" speed normal); GAME_ENGINE=$(engine_of "$file"); FRAME_BOOST=off; NATIVE=$(get "$id" native off)
+  SPEED=$(get "$id" speed normal); GAME_ENGINE=$(engine_of "$file"); FRAME_BOOST=off; NATIVE=$(get "$id" native off); SMOOTH=$(get "$id" smooth on)
   # An upscaler is only worth something if the game draws less than the screen shows.
   if [ "$SPEED" = normal ] && [ -z "$2" ] && [ "$(get "$id" sharp off)" = on ] && [ "$(get "$id" overlay on)" = on ] && overlay_ready; then SPEED=faster; fi
   # With every pixel of the screen on offer, the game's own menu decides on the size.
@@ -1993,8 +1999,8 @@ cmd_report() { # report [--copy] [TEXT]: everything needed to understand a failu
     if [ -n "$f" ]; then
       printf '\n--- In-game menu, last game\n'; cat "$f"
       cd "$(dirname "$f")" && {
-        for k in api mode auto way engine plan.level speed tune native boost sharp upscaler limit quick sync pilot cause load waits; do [ ! -f $k ] || printf '%s=%s ' $k "$(cat $k)"; done
-        printf '\n'; tail -n 1 facts 2>/dev/null; grep -H . results/* 2>/dev/null
+        for k in api mode auto way engine plan.level speed tune native smooth boost sharp upscaler limit quick sync pilot cause load waits; do [ ! -f $k ] || printf '%s=%s ' $k "$(cat $k)"; done
+        printf '\n'; if [ -s stalls ]; then cat stalls; fi; tail -n 1 facts 2>/dev/null; grep -H . results/* 2>/dev/null
       }
     fi
     # The newest logs. These names hold only letters, digits, dots and dashes.
@@ -2363,6 +2369,8 @@ migrate() {
     up=$(get "$id" upscale off)
     if [ "$up" = on ]; then put "$id" sharp on; fi
     rm -f "${GAMES:?}/$id/upscale"
+    # Older versions turned this off by themselves, which could tear the picture.
+    if [ "$(get "$id" sync on)" = off ]; then put "$id" sync lifted; fi
     [ "$from" != 11 ] || continue
     # Since 1.1, what an automatic game gets is worked out anew at its next start.
     rm -f "${GAMES:?}/$id/plan.level" "${GAMES:?}/$id/slow"
@@ -2557,6 +2565,8 @@ Winepress $VERSION - run Windows games on a Mac
                                       boost (Frame Boost: off, on, early),
                                       sharp (the upscaler), limit, fps,
                                       quick (less delay: off, on, max),
+                                      smooth (new things a little late rather
+                                      than a standstill), sync,
                                       overlay (the menu inside games),
                                       button (its button: on, auto, off), favorite
   winepress preset GAME PRESET        auto, quality, balanced or fast

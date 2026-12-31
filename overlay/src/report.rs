@@ -21,6 +21,43 @@ pub fn frames(times: &[f64]) -> String {
     format!("{:.1} FPS over {} frames. Frame time: typical {:.1} ms, slow tenth {:.1} ms, slowest hundredth {:.1} ms, hitches {hitches}", 1.0 / mean, times.len(), at(0.5), at(0.9), at(0.99))
 }
 
+/// A moment in which the picture stood still.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stall {
+    /// Seconds since the game's first picture, and how long it lasted.
+    pub at: f64, pub took: f64,
+    /// New pipelines, and the seconds that compiling them took, all of them together.
+    pub shaders: u64, pub compiling: f64,
+    /// Megabytes that macOS had to bring back into memory, and that the game read.
+    pub fetched: f64, pub read: f64,
+}
+impl Stall {
+    pub fn cause(&self) -> &'static str {
+        if self.compiling >= self.took * 0.4 { "new shaders" }
+        else if self.fetched >= 150.0 * self.took.max(0.5) { "memory ran short" }
+        else if self.read >= 8.0 { "loading" }
+        else { "the game itself" }
+    }
+}
+/// What made the picture stand still, most often first, and the longest cases.
+pub fn stalls(all: &[Stall]) -> Vec<String> {
+    if all.is_empty() { return vec!["The picture never stood still.".into()]; }
+    let mut causes: Vec<(&str, usize, f64)> = vec![];
+    for s in all {
+        match causes.iter_mut().find(|c| c.0 == s.cause()) { Some(c) => { c.1 += 1; c.2 += s.took; } None => causes.push((s.cause(), 1, s.took)) }
+    }
+    causes.sort_by(|a, b| b.2.total_cmp(&a.2));
+    let mut out = vec![format!("The picture stood still {} times: {}", all.len(), causes.iter().map(|c| format!("{} × {} ({:.1} s)", c.1, c.0, c.2)).collect::<Vec<_>>().join(", "))];
+    let mut longest = all.to_vec();
+    longest.sort_by(|a, b| b.took.total_cmp(&a.took));
+    longest.truncate(12);
+    longest.sort_by(|a, b| a.at.total_cmp(&b.at));
+    for s in longest {
+        out.push(format!("  after {:4.0} s: {:4.0} ms, {}  ({} shaders in {:.0} ms, {:.0} MB fetched back, {:.0} MB read)", s.at, s.took * 1e3, s.cause(), s.shaders, s.compiling * 1e3, s.fetched, s.read));
+    }
+    out
+}
+
 /// The passes of one typical frame, equal ones together, in the order they came.
 pub fn passes(all: &[Pass]) -> Vec<String> {
     // The first and the last frame may be there only in part.
@@ -71,6 +108,15 @@ pub fn threads(before: &[(u64, String, f64)], after: &[(u64, String, f64)], seco
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn says_why_the_picture_stood_still() {
+        assert_eq!(stalls(&[]), ["The picture never stood still."]);
+        let s = |took, compiling, fetched, read| Stall { at: 1.0, took, shaders: 3, compiling, fetched, read };
+        assert_eq!([s(1.0, 2.0, 900.0, 0.0), s(1.0, 0.1, 400.0, 50.0), s(0.3, 0.0, 20.0, 50.0), s(0.2, 0.0, 0.0, 0.0)].map(|s| s.cause()), ["new shaders", "memory ran short", "loading", "the game itself"]);
+        let text = stalls(&vec![s(1.0, 2.0, 0.0, 0.0); 30]);
+        assert_eq!(text.len(), 13);
+        assert!(text[0].contains("30 times: 30 × new shaders (30.0 s)"), "{}", text[0]);
+    }
     #[test]
     fn sums_up_whole_frames_only() {
         let mut all = vec![];

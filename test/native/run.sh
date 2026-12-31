@@ -16,6 +16,9 @@ unpack() { mkdir -p "$work/$1"; tar -xJf "$2" -C "$work/$1" --strip-components 1
   perl -pi -e 's/aligned_alloc\(size, alignment\)/aligned_alloc(alignment, (size + alignment - 1) & ~(alignment - 1))/' "$work/$1/src/util/wsi_platform_darwin.cpp"
   # the virtual Mac's driver wants a target even where nothing is drawn; Apple's own chips do not
   perl -pi -e 's/^(\s*)(\w+)\.rasterization_enabled = false;/$1$2.rasterization_enabled = false; $2.colors[0].pixel_format = WMTPixelFormatRGBA8Unorm;/' "$work/$1/src/dxmt/dxmt_command.cpp"
+  # an Intel Mac wants every binding table to begin at a multiple of 256
+  perl -pi -e 's/^(  uint64_t PreAllocateArgumentBuffer\(size_t size, size_t alignment\) \{)/$1 alignment = 256;/' "$work/$1/src/d3d11/d3d11_context_impl.cpp"
+  perl -pi -e 's/(argbuf_allocator\.allocate\(.*size, )64\)/${1}256)/' "$work/$1/src/dxmt/dxmt_command_queue.hpp"
   # and it belongs to no family of chips that the engine knows
   perl -pi -e 's/device\.supportsFamily\(WMTGPUFamilyMac2\)/true/' "$work/$1/src/dxmt/dxmt_format.cpp"; }
 git -C "$root" cat-file -e "$old" 2>/dev/null || git -C "$root" fetch -q --depth 1 origin "$old"
@@ -57,25 +60,20 @@ CC
 build old; build new
 {
 echo "## The engine without Windows, on $(sysctl -n machdep.cpu.brand_string)"
-for round in 1 2 3; do for v in old new; do
-  echo "### $v, round $round"; echo '```'
-  ( cd "$work/$v/o" && DXMT_LOG_LEVEL=error MTL_SHADER_VALIDATION=0 perl -e 'alarm 120; exec @ARGV' ./scene "${FRAMES:-240}" "${DRAWS:-1500}" 1440 900 "$out/$v.ppm" 2>&1 | grep -v 'not implemented' | tail -20 ) || echo "ended with an error"
+for round in 1 2 3; do for v in old new; do for loads in 1 0; do [ $v$loads != old0 ] || continue
+  echo "### $v, round $round$([ $loads = 1 ] || echo ", without needless loads")"; echo '```'
+  ( cd "$work/$v/o" && DXMT_KEEP_LOADS=$loads DXMT_LOG_LEVEL=error MTL_SHADER_VALIDATION=0 perl -e 'alarm 120; exec @ARGV' ./scene "${FRAMES:-240}" "${DRAWS:-1500}" 1440 900 "$out/$v$loads.ppm" 2>&1 | grep -v 'not implemented' | tail -20 ) || echo "ended with an error"
   echo '```'
-done; done
-for v in old new; do ( cd "$work/$v/o" && echo "$v" && TRAP=1 DXMT_LOG_LEVEL=error perl -e 'alarm 60; exec @ARGV' ./scene 2>&1 | grep -v 'not implemented' | tail -3 ) || true; done
-n=0; for v in old new old new; do n=$((n+1)); ( cd "$work/$v/o" && echo "$v" && NEWS=16 SALT=$((n + RANDOM % 1000 * 8)) DXMT_SHADER_CACHE=0 DXMT_LOG_LEVEL=error perl -e 'alarm 60; exec @ARGV' ./scene 130 600 1440 900 "$out/news-$v.ppm" 2>&1 | grep 'new effects\|fail' ) || true; done
+done; done; done
+for v in old new; do ( cd "$work/$v/o" && echo "$v" && TRAP=1 DXMT_KEEP_LOADS=0 DXMT_LOG_LEVEL=error perl -e 'alarm 60; exec @ARGV' ./scene 2>&1 | grep -v 'not implemented' | tail -3 ) || true; done
+n=0; for v in old new old new; do n=$((n+1)); ( cd "$work/$v/o" && echo "$v" && DXMT_KEEP_LOADS=0 NEWS=16 SALT=$((n + RANDOM % 1000 * 8)) DXMT_SHADER_CACHE=0 DXMT_LOG_LEVEL=error perl -e 'alarm 60; exec @ARGV' ./scene 130 600 1440 900 "$out/news-$v.ppm" 2>&1 | grep 'new effects\|fail' ) || true; done
 cmp "$out/news-old.ppm" "$out/news-new.ppm" && echo "and the picture is the same afterwards" || true
-for v in old new; do ( cd "$work/$v/o" && echo "$v, checked by Metal:" && MTL_DEBUG_LAYER=1 DXMT_LOG_LEVEL=error perl -e 'alarm 120; exec @ARGV' ./scene 12 300 1440 900 2>&1 | grep -v 'not implemented' | sort | uniq -c | sort -rn | head -12 ) || true; done
+for v in old new; do ( cd "$work/$v/o" && echo "$v, checked by Metal:" && MTL_DEBUG_LAYER=1 DXMT_KEEP_LOADS=0 DXMT_LOG_LEVEL=error perl -e 'alarm 120; exec @ARGV' ./scene 12 300 1440 900 2>&1 | grep -v 'not implemented' | sort | uniq -c | sort -rn | head -12 ) || true; done
 } | tee "$out/native.md"
-for v in old new; do sips -s format png "$out/$v.ppm" --out "$out/$v.png" >/dev/null 2>&1 || true; done
-python3 - "$out/old.ppm" "$out/new.ppm" <<'P' | tee -a "$out/native.md" || true
-import sys
-a,b=(open(p,"rb").read() for p in sys.argv[1:])
-d=[abs(x-y) for x,y in zip(a[-1440*900*3:],b[-1440*900*3:])]
-print("largest difference between the pictures:",max(d),"of 255; bytes that differ:",sum(1 for x in d if x))
-P
+python3 "$here/pictures.py" "$out/old1.ppm" "$out/new1.ppm" "$out/new0.ppm" "$out/shown.png" | tee -a "$out/native.md" || true
+sips -s format jpeg -s formatOptions 60 "$out/shown.png" --out "$out/shown.jpg" >/dev/null 2>&1 && echo "PICTURE $(base64 -i "$out/shown.jpg" | tr -d '\n')"
 ( cd "$root/overlay" && cargo build --release --locked --lib 2>&1 | tail -4
-  python3 - "$(ls -t target/release/build/*/out/flow.rs | head -1)" "$work" <<'P'
+  python3 - "$(find "$root" "${CARGO_TARGET_DIR:-$root}" -name flow.rs | head -1)" "$work" <<'P'
 import ast,re,sys
 s=open(sys.argv[1]).read(); m=re.search(r'METAL: &str = ("(?:[^"\\]|\\.)*")',s)
 open(sys.argv[2]+"/flow.metal","w").write(ast.literal_eval(m.group(1)))
@@ -84,5 +82,5 @@ P
   clang++ -std=c++20 -O2 -w -fobjc-arc "$here/upscale.mm" -o "$work/upscale" -framework Metal -framework MetalFX -framework QuartzCore -framework Foundation
   cd "$work/new/o"; DXMT_LOG_LEVEL=error ./scene 12 1500 1440 900 "$out/small.ppm" >/dev/null 2>&1; DXMT_LOG_LEVEL=error ./scene 12 1500 2880 1800 "$out/large.ppm" >/dev/null 2>&1
   echo "## The upscaler, 1440x900 to 2880x1800"; echo '```'; "$work/upscale" "$work/flow.metal" "$work/names.txt" "$out/small.ppm" "$out/large.ppm" "$out" 2>&1; echo '```' ) | tee -a "$out/native.md"
-for f in "$out"/up*.ppm "$out/large.ppm"; do sips -s format png "$f" --out "${f%.ppm}.png" >/dev/null 2>&1 || true; done
+for f in "$out"/up*.ppm "$out"/new*.ppm "$out/old1.ppm" "$out/large.ppm"; do sips -s format png "$f" --out "${f%.ppm}.png" >/dev/null 2>&1 || true; done
 find "${out:?}" -maxdepth 1 -name '*.ppm' -delete

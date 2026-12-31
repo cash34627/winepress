@@ -377,6 +377,9 @@ unsafe fn write_down(mut r: Record) -> String {
     if let Some(w) = super::waited() { say(format!("The game waits {:.2} ms a frame for the screen, in step {:.0} %", w.wait * 1e3, w.in_step)); }
     say(format!("Quick response: {} in the works", lock(&HOLD.0).as_ref().map_or("the engine's own".into(), |h| match h.settled() { 0 => "undecided, 3".into(), n => n.to_string() })));
 
+    say("\n-- Standstills since the game started".into());
+    super::stalls::lines().into_iter().for_each(&mut say);
+
     say("\n-- Picture".into());
     say(format!("Way to the screen: {}", super::way()));
     say(boost::upscaler().text());
@@ -413,7 +416,7 @@ unsafe fn write_down(mut r: Record) -> String {
     }
 
     say("\n-- Settings".into());
-    const KEYS: [&str; 26] = ["api", "arch", "mode", "auto", "way", "engine", "plan.level", "pilot", "speed", "tune", "pixels", "boost", "sharp", "quick", "sync", "limit", "fps", "button", "hud", "dxr", "metalfx", "cause", "load.mean", "waits", "drawn", "args"];
+    const KEYS: [&str; 27] = ["api", "arch", "mode", "auto", "way", "engine", "plan.level", "pilot", "speed", "tune", "pixels", "boost", "sharp", "quick", "smooth", "sync", "limit", "fps", "button", "hud", "dxr", "metalfx", "cause", "load.mean", "waits", "drawn", "args"];
     say(KEYS.iter().filter_map(|k| { let v = read(k); (!v.is_empty()).then(|| format!("{k}={v}")) }).collect::<Vec<_>>().join("  "));
     if let Some((typical, low, seconds)) = lock(&GAME).as_ref().and_then(crate::pace::Meter::summary) { say(format!("This session so far: typically {typical:.0} FPS, slower moments {low:.0}, over {seconds} seconds")); }
     if let Ok(dir) = std::fs::read_dir(s.folder.join("results")) {

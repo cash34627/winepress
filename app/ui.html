@@ -327,7 +327,8 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
         <label id="tuneRow"><span>Unreal tuning<span class="dim">Turns down shadows, fog and plants that cost the most</span></span><select id="sTune"><option value="off">Off</option><option value="light">Light</option><option value="strong">Strong</option><option value="max">Maximum</option></select></label>
         <label><span>Frame rate limit</span><select id="sLimit"><option value="0">Off</option><option>30</option><option>40</option><option>60</option><option>90</option><option>120</option></select></label>
         <label><span>Quick response<span class="dim">Less delay between your hands and the screen. Most can cost a few FPS. Applies at the next start.</span></span><select id="sQuick"><option value="off">Off</option><option value="on">Automatic</option><option value="max">Most</option></select></label>
-        <label><span>Wait for the screen<span class="dim">Off lets a game run at 45 FPS that would drop to 30</span></span><input id="sSync" type="checkbox"></label>
+        <label><span>Wait for the screen<span class="dim">Every picture is shown whole. Off is a trace quicker, but the picture looks torn when you turn the camera.</span></span><input id="sSync" type="checkbox"></label>
+        <label><span>Smooth loading<span class="dim">Something new in the world may show up a few frames late, so that the picture need not stand still while its shaders are made. For the Winepress engine and DXVK.</span></span><input id="sSmooth" type="checkbox"></label>
       </div></div>
 
       <div class="group"><h2>In the Game</h2><div class="list">
@@ -647,7 +648,7 @@ function draw() {
   const overlay = g.overlay !== 'off';
   $('menuHint').hidden = !overlay; $('sOverlay').checked = overlay;
   $('sBoost').value = overlay && g.boost || 'off'; $('sSharp').checked = overlay && g.sharp === 'on';
-  $('sLimit').value = g.limit || '0'; $('sQuick').value = g.quick || 'on'; $('sSync').checked = g.sync !== 'off'; $('sFps').checked = g.fps === 'on';
+  $('sLimit').value = g.limit || '0'; $('sQuick').value = g.quick || 'on'; $('sSync').checked = g.sync !== 'off'; $('sSmooth').checked = g.smooth !== 'off'; $('sFps').checked = g.fps === 'on';
   for (const id of ['sBoost', 'sSharp', 'sLimit', 'sQuick', 'sSync', 'sFps']) $(id).disabled = !overlay;
   $('tuneRow').hidden = !g.tunable; $('sTune').value = g.tune || 'off';
   const now = preset(g);
@@ -674,7 +675,7 @@ function limitedBy(g) { // what the last session was waiting for
   const [frame, wait, step, size] = (g.waits || '').split(' ').map((n, i) => i < 3 ? +n : n), steady = step >= 70 && frame > 1900 && cpu < 90;
   const why = swap > 4 ? 'Memory was full, which slows everything down. Close other apps before you play.'
     : gpu >= 88 ? 'The graphics chip was the limit. A smaller picture helps most.'
-    : steady && wait * 5 >= frame ? 'The game waited for the screen, so it ran slower than your Mac can. Turn off “Wait for the screen”.'
+    : steady && wait * 5 >= frame ? 'The game waited for the screen, so it ran slower than your Mac can. Turn V-Sync off in its own settings: Winepress keeps the picture whole by itself.'
     : steady ? 'The game held itself to ' + Math.round(1e5 / frame) + ' FPS. Look for a frame rate limit in its own settings.'
     : cpu >= 85 && gpu < 75 ? 'The processor was the limit.' + (g.tunable ? ' Unreal tuning helps most.' : ' The Winepress engine helps most, where the game can use it.')
     : 'Nothing was at its limit for long.';
@@ -950,7 +951,7 @@ $('sArgs').onchange = e => save('args', e.target.value);
 $('sProgram').onchange = e => { icons.delete(selected); save('program', e.target.value); };
 $('sMode').onchange = e => save('mode', e.target.value);
 for (const [id, key] of [['sSpeed', 'speed'], ['sTune', 'tune'], ['sLimit', 'limit'], ['sBoost', 'boost'], ['sQuick', 'quick'], ['sButton', 'button']]) $(id).onchange = e => save(key, e.target.value);
-for (const [id, key] of [['sHud', 'hud'], ['sSharp', 'sharp'], ['sSync', 'sync'], ['sFps', 'fps'], ['sOverlay', 'overlay'], ['sDxr', 'dxr'], ['sMetalfx', 'metalfx'], ['sNative', 'native']]) $(id).onchange = e => save(key, e.target.checked ? 'on' : 'off');
+for (const [id, key] of [['sHud', 'hud'], ['sSharp', 'sharp'], ['sSync', 'sync'], ['sSmooth', 'smooth'], ['sFps', 'fps'], ['sOverlay', 'overlay'], ['sDxr', 'dxr'], ['sMetalfx', 'metalfx'], ['sNative', 'native']]) $(id).onchange = e => save(key, e.target.checked ? 'on' : 'off');
 for (const b of $('presets').children) b.onclick = () => change(['preset', selected, b.dataset.preset]);
 async function checkUp() { // what else slows games down right now
   const r = await run(['checkup']), found = [];

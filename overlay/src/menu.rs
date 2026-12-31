@@ -57,13 +57,14 @@ impl Menu {
             Row::Button { label: "Resume", act: Act::Close },
             Row::Heading("Right now"),
             Row::Setting { key: "limit", label: "Frame rate limit", choices: choices(&[("0", "Off"), ("30", "30"), ("40", "40"), ("60", "60"), ("90", "90"), ("120", "120")]), live: true },
-            Row::Setting { key: "sync", label: "Wait for the screen", choices: choices(&[("on", "On"), ("off", "Off")]), live: true },
+            Row::Setting { key: "sync", label: "Wait for the screen", choices: choices(&[("on", "On"), ("off", "Off, may tear")]), live: true },
             Row::Setting { key: "fps", label: "Show frame rate", choices: on_off(), live: true },
             Row::Setting { key: "button", label: "Menu button", choices: choices(&[("on", "Always"), ("auto", "With the pointer"), ("off", "Hidden")]), live: true },
             Row::Heading("After a restart"),
             Row::Setting { key: "speed", label: "Picture size", choices: choices(&[("normal", "Full"), ("faster", "Smaller"), ("fastest", "Smallest")]), live: false },
             Row::Setting { key: "native", label: "Full native resolution", choices: on_off(), live: false },
             Row::Setting { key: "quick", label: "Quick response", choices: choices(&[("on", "Automatic"), ("max", "Most"), ("off", "Off")]), live: false },
+            Row::Setting { key: "smooth", label: "Smooth loading", choices: choices(&[("on", "On"), ("off", "Off")]), live: false },
         ];
         if can("tune") {
             rows.push(Row::Setting { key: "tune", label: "Unreal tuning", choices: choices(&[("off", "Off"), ("light", "Light"), ("strong", "Strong"), ("max", "Maximum")]), live: false });

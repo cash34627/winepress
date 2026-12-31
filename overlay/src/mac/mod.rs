@@ -2,6 +2,7 @@
 //! library loads into any program and does nothing where it has no business.
 mod boost;
 mod report;
+mod stalls;
 mod sys;
 mod ui;
 
@@ -86,6 +87,7 @@ extern "C" fn start() {
         });
         loop {
             guarded(|| objc2::rc::autoreleasepool(|_| ui::tick()));
+            guarded(stalls::tick);
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
     });
@@ -110,7 +112,7 @@ unsafe extern "C-unwind" fn next_drawable(this: *mut AnyObject, sel: Sel) -> *mu
     let original = NEXT.get().expect("set before use");
     if boost::is_ours(this) { return original(this, sel); }
     guarded(|| before_frame(this));
-    if this == LAYER_AT.load(Relaxed) { report::frame(); }
+    if this == LAYER_AT.load(Relaxed) { report::frame(); stalls::frame(now()); }
     let asked = now();
     let got = original(this, sel);
     if !got.is_null() {
@@ -135,6 +137,7 @@ unsafe fn before_frame(layer: *mut AnyObject) {
         // Winepress looks at this process to tell what holds it up.
         let _ = std::fs::write(setup().folder.join("pid"), std::process::id().to_string());
         stay_awake();
+        stalls::watch(layer);
     }
     let mut limit = f64::from_bits(LIMIT.load(Relaxed));
     // Our layer covers the game's, so waiting for the screen only costs time. More
@@ -143,12 +146,10 @@ unsafe fn before_frame(layer: *mut AnyObject) {
     if covered { let hz = HZ.load(Relaxed) as f64; limit = if limit > 0.0 { limit.min(hz) } else { hz }; }
     let room = boost::cap();
     if room > 0.0 { limit = if limit > 0.0 { limit.min(room) } else { room }; }
-    static FREED: AtomicBool = AtomicBool::new(false);
-    if covered != FREED.load(Relaxed) {
-        let waits: bool = msg_send![layer, displaySyncEnabled];
-        if covered && waits { let _: () = msg_send![layer, setDisplaySyncEnabled: false]; FREED.store(true, Relaxed); }
-        if !covered { let _: () = msg_send![layer, setDisplaySyncEnabled: true]; FREED.store(false, Relaxed); }
-    }
+    // Looked at for every frame: Winepress's engine asks not to wait whenever the size
+    // changes, and a picture that is swapped halfway down the screen looks torn.
+    let waits: bool = msg_send![layer, displaySyncEnabled];
+    if waits == covered { let _: () = msg_send![layer, setDisplaySyncEnabled: !covered]; }
     if limit > 0.0 {
         let at = lock(&LIMITER).wait_until(now(), limit);
         sys::sleep_until(at);
