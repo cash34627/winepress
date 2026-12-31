@@ -416,7 +416,7 @@ unsafe fn write_down(mut r: Record) -> String {
     }
 
     say("\n-- Settings".into());
-    const KEYS: [&str; 27] = ["api", "arch", "mode", "auto", "way", "engine", "plan.level", "pilot", "speed", "tune", "pixels", "boost", "sharp", "quick", "smooth", "sync", "limit", "fps", "button", "hud", "dxr", "metalfx", "cause", "load.mean", "waits", "drawn", "args"];
+    const KEYS: [&str; 28] = ["api", "arch", "mode", "auto", "way", "engine", "plan.level", "pilot", "speed", "tune", "pixels", "boost", "sharp", "quick", "smooth", "lean", "sync", "limit", "fps", "button", "hud", "dxr", "metalfx", "cause", "load.mean", "waits", "drawn", "args"];
     say(KEYS.iter().filter_map(|k| { let v = read(k); (!v.is_empty()).then(|| format!("{k}={v}")) }).collect::<Vec<_>>().join("  "));
     if let Some((typical, low, seconds)) = lock(&GAME).as_ref().and_then(crate::pace::Meter::summary) { say(format!("This session so far: typically {typical:.0} FPS, slower moments {low:.0}, over {seconds} seconds")); }
     if let Ok(dir) = std::fs::read_dir(s.folder.join("results")) {

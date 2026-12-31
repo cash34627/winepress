@@ -805,7 +805,8 @@ impl Levels {
             }
             let t = if s.shader == REFINE { CLEAN.load(Relaxed) as u8 as f32 } else { t };
             // MetalFX sharpens a little by itself.
-            let sharpness = if self.fx.is_some() { 0.8f32 } else { 1.0 };
+            // Measured in test/native: more than this looks sharper at first sight, but less like the real thing.
+            let sharpness = if self.fx.is_some() { 0.5f32 } else { 0.6 };
             tools.pass(buffer, s.shader, from.each_ref().map(|f| f.as_ref()), &into, params(s, t, sharpness))?;
         }
         Ok(())

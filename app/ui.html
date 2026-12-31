@@ -329,6 +329,7 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
         <label><span>Quick response<span class="dim">Less delay between your hands and the screen. Most can cost a few FPS. Applies at the next start.</span></span><select id="sQuick"><option value="off">Off</option><option value="on">Automatic</option><option value="max">Most</option></select></label>
         <label><span>Wait for the screen<span class="dim">Every picture is shown whole. Off is a trace quicker, but the picture looks torn when you turn the camera.</span></span><input id="sSync" type="checkbox"></label>
         <label><span>Smooth loading<span class="dim">Something new in the world may show up a few frames late, so that the picture need not stand still while its shaders are made. For the Winepress engine and DXVK.</span></span><input id="sSmooth" type="checkbox"></label>
+        <label><span>Lean drawing (trial)<span class="dim">Spares the graphics chip from fetching pictures that are painted over right away. Not yet seen on a real Apple chip: turn it off if parts of the picture flash black. For the Winepress engine.</span></span><input id="sLean" type="checkbox"></label>
       </div></div>
 
       <div class="group"><h2>In the Game</h2><div class="list">
@@ -648,7 +649,7 @@ function draw() {
   const overlay = g.overlay !== 'off';
   $('menuHint').hidden = !overlay; $('sOverlay').checked = overlay;
   $('sBoost').value = overlay && g.boost || 'off'; $('sSharp').checked = overlay && g.sharp === 'on';
-  $('sLimit').value = g.limit || '0'; $('sQuick').value = g.quick || 'on'; $('sSync').checked = g.sync !== 'off'; $('sSmooth').checked = g.smooth !== 'off'; $('sFps').checked = g.fps === 'on';
+  $('sLimit').value = g.limit || '0'; $('sQuick').value = g.quick || 'on'; $('sSync').checked = g.sync !== 'off'; $('sSmooth').checked = g.smooth !== 'off'; $('sLean').checked = g.lean === 'on'; $('sFps').checked = g.fps === 'on';
   for (const id of ['sBoost', 'sSharp', 'sLimit', 'sQuick', 'sSync', 'sFps']) $(id).disabled = !overlay;
   $('tuneRow').hidden = !g.tunable; $('sTune').value = g.tune || 'off';
   const now = preset(g);
@@ -951,7 +952,7 @@ $('sArgs').onchange = e => save('args', e.target.value);
 $('sProgram').onchange = e => { icons.delete(selected); save('program', e.target.value); };
 $('sMode').onchange = e => save('mode', e.target.value);
 for (const [id, key] of [['sSpeed', 'speed'], ['sTune', 'tune'], ['sLimit', 'limit'], ['sBoost', 'boost'], ['sQuick', 'quick'], ['sButton', 'button']]) $(id).onchange = e => save(key, e.target.value);
-for (const [id, key] of [['sHud', 'hud'], ['sSharp', 'sharp'], ['sSync', 'sync'], ['sSmooth', 'smooth'], ['sFps', 'fps'], ['sOverlay', 'overlay'], ['sDxr', 'dxr'], ['sMetalfx', 'metalfx'], ['sNative', 'native']]) $(id).onchange = e => save(key, e.target.checked ? 'on' : 'off');
+for (const [id, key] of [['sHud', 'hud'], ['sSharp', 'sharp'], ['sSync', 'sync'], ['sSmooth', 'smooth'], ['sLean', 'lean'], ['sFps', 'fps'], ['sOverlay', 'overlay'], ['sDxr', 'dxr'], ['sMetalfx', 'metalfx'], ['sNative', 'native']]) $(id).onchange = e => save(key, e.target.checked ? 'on' : 'off');
 for (const b of $('presets').children) b.onclick = () => change(['preset', selected, b.dataset.preset]);
 async function checkUp() { // what else slows games down right now
   const r = await run(['checkup']), found = [];

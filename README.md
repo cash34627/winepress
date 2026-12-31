@@ -71,6 +71,7 @@ Also useful:
 - **Quick response** shortens the delay between your hands and the screen. Finished frames otherwise wait in line for the graphics chip, up to three of them, and at 40 FPS each adds 25 ms. *Automatic*, the default, tries for a few seconds at the start whether a shorter line costs frames, and uses the shortest one that does not. *Most* always lets just one wait. Some graphics chips work on several frames at once, and then that costs a few FPS.
 - **Wait for the screen** shows every picture whole. Off is a trace quicker, but the picture can look torn while you turn the camera. If a game's own waiting holds it back, Automatic takes only that away.
 - **Smooth loading** keeps the picture moving when something new turns up in the world and its shaders have to be made: that thing appears a few frames later. Off waits for it, as Windows does.
+- **Lean drawing** is a trial, and off. The Winepress engine then spares the graphics chip from fetching pictures that a game paints over completely right away. It has not been seen on an Apple chip yet, so turn it off again if parts of the picture flash black.
 - Winepress warns about Low Power Mode, full memory and a full disk.
 - The first minutes of a new game are the least smooth, because most of its shaders are made then. Judge the speed after that.
 

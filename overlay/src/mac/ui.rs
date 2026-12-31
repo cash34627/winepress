@@ -48,7 +48,9 @@ const MOVED: usize = 5; const DRAGGED: usize = 6; const KEY_DOWN: usize = 10; co
 unsafe fn take(event: &AnyObject) -> bool {
     let kind: usize = msg_send![event, type];
     static CHECKED: Mutex<f64> = Mutex::new(0.0);
-    if kind == KEY_DOWN || kind == LEFT_DOWN {
+    // The first event of any kind too: someone who plays with a gamepad may never press a key.
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if kind == KEY_DOWN || kind == LEFT_DOWN || !ASKED.swap(true, Relaxed) {
         let mut at = lock(&CHECKED);
         if now() - *at > 2.0 { *at = now(); super::update_screen(); }
     }

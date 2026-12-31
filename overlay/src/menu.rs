@@ -65,6 +65,7 @@ impl Menu {
             Row::Setting { key: "native", label: "Full native resolution", choices: on_off(), live: false },
             Row::Setting { key: "quick", label: "Quick response", choices: choices(&[("on", "Automatic"), ("max", "Most"), ("off", "Off")]), live: false },
             Row::Setting { key: "smooth", label: "Smooth loading", choices: choices(&[("on", "On"), ("off", "Off")]), live: false },
+            Row::Setting { key: "lean", label: "Lean drawing (trial)", choices: on_off(), live: false },
         ];
         if can("tune") {
             rows.push(Row::Setting { key: "tune", label: "Unreal tuning", choices: choices(&[("off", "Off"), ("light", "Light"), ("strong", "Strong"), ("max", "Maximum")]), live: false });
