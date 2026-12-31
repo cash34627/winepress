@@ -9,7 +9,7 @@ fn main() {
     let save = |n: &str, c: paint::Canvas| { let mut v = format!("P7\nWIDTH {}\nHEIGHT {}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n", c.w, c.h).into_bytes(); v.extend(c.data); std::fs::write(format!("{out}/{n}.pam"), v).unwrap(); };
     m.step(1); m.step(1);
     let rates: Vec<f32> = (0..40).map(|i| 52.0 + 8.0 * (i as f32 * 0.7).sin() - if i == 25 { 25.0 } else { 0.0 }).collect();
-    save("menu", paint::menu(&f, &m, "58 FPS  ·  Winepress engine", "", &rates, 2.0));
+    save("menu", paint::menu(&f, &m, "120 › 144 FPS  ·  Winepress  ·  1209×756 › 1728×1117 › 2864×1851", "", &rates, 2.0));
     m.press(1, false); for _ in 0..3 { m.step(1); } m.press(1, false); m.at = m.rows.len() - 1; m.press(1, false);
     save("sure", paint::menu(&f, &m, "31 FPS  ·  DXMT", "Frame Boost is waiting: the game keeps up by itself.", &[], 2.0));
     for (n, over, hint, left) in [("button", false, false, false), ("over", true, false, false), ("hint", false, true, false), ("left", false, true, true)] { save(n, paint::button(&f, over, hint, left, 2.0)); }

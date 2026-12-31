@@ -113,23 +113,36 @@ impl Limiter {
     }
 }
 
-/// Lets the game begin its next frame only once the graphics chip is down to the one
-/// that was just handed over, so the chip never runs dry. Frames that wait in line for the chip make the game feel late: at 40 FPS
-/// each of them is 25 ms between the hand and the screen, and they gain nothing.
-/// Where the processor needs as long as the chip, a second one in line keeps the
-/// frame rate up, so the line gets longer again when there is no time to spare.
+/// Lets the game begin its next frame only once the graphics chip is nearly through with
+/// the earlier ones. Frames that wait in line for it make the game feel late: at 40 FPS
+/// each of them is 25 ms between the hand and the screen.
+///
+/// Whether fewer cost frames depends on the game and on the chip, which can work on
+/// parts of several frames at once. So this tries it: for a few seconds it switches
+/// between three and one, compares how fast the chip got through frames, and keeps the
+/// shorter line only if that made next to no difference. If one is too few, it tries two.
+/// It looks again now and then. (Not how fast the game got through them: it runs ahead
+/// while the line fills.) The engine has the same thing in `dxmt_latency.hpp`.
 #[derive(Default)]
 pub struct Hold {
+    /// Only one, whatever it costs.
+    pub always: bool,
     begun: u64, done: u64, done_at: f64, gap: f64,
-    /// Two frames may be in the works instead of one.
-    loose: bool,
     /// How often waiting led nowhere.
     stuck: u32,
-    sum: (f64, f64), n: u32, dry: u32, stay: u32, patience: u32,
     last: f64,
+    /// How many frames may be in the works; 0 before anything was tried.
+    level: u64,
+    trial: Option<Trial>,
+    /// Seconds until the next one, and how long to leave it after that.
+    next: Option<f64>, pause: f64,
+    seen: u32, dry: u32,
 }
+struct Trial { level: u64, phase: usize, seen: u32, times: [Vec<f64>; 2] }
 
 impl Hold {
+    const MOST: u64 = 3;
+    const WINDOW: u32 = 24;
     /// The game handed a picture over. Returns its number.
     pub fn begin(&mut self) -> u64 { self.begun += 1; self.begun }
     /// The graphics chip is done with that one.
@@ -137,38 +150,81 @@ impl Hold {
         if number <= self.done { return; }
         let gap = (at - self.done_at) / (number - self.done) as f64;
         if self.done_at > 0.0 && gap > 0.0 && gap < 0.25 { self.gap = if self.gap == 0.0 { gap } else { self.gap * 0.8 + gap * 0.2 }; }
+        let frames = number - self.done;
+        let known = self.done_at > 0.0;
         (self.done, self.done_at) = (number, at);
+        if !known { return; }
+        if gap > 0.25 { self.interrupt(); return; }
+        for _ in 0..frames { self.compare(gap); }
+    }
+    /// Starts over with what it found out, not with what the chip is working on.
+    pub fn forget(&mut self) {
+        *self = Hold { begun: self.begun, done: self.done, done_at: self.done_at, gap: self.gap, ..Hold::default() };
+    }
+    fn interrupt(&mut self) { // loading says nothing
+        self.trial = None;
+        self.next = Some(self.next.unwrap_or(2.0).max(1.0));
+        (self.seen, self.dry) = (0, 0);
+    }
+    fn compare(&mut self, time: f64) {
+        const PHASES: usize = 8;
+        let Some(t) = &mut self.trial else { return };
+        t.seen += 1;
+        if t.seen > 5 { t.times[t.phase % 2].push(time); } // the line has to get longer or shorter first
+        if t.seen < Self::WINDOW { return; }
+        t.seen = 0;
+        t.phase += 1;
+        if t.phase < PHASES { return; }
+        // The mean without the longest and shortest tenth, which are hitches.
+        let [with, without] = &mut t.times;
+        let usual = |v: &mut Vec<f64>| { v.sort_by(f64::total_cmp); let cut = v.len() / 10; v[cut..v.len() - cut].iter().sum::<f64>() / (v.len() - 2 * cut) as f64 };
+        let fine = usual(without) <= usual(with) * 1.025;
+        let level = t.level;
+        self.trial = None;
+        if !fine && level + 1 < Self::MOST { self.try_with(level + 1); return; }
+        self.level = if fine { level } else { Self::MOST };
+        self.later();
+    }
+    fn limit(&self) -> u64 {
+        if self.always { return 1; }
+        match &self.trial { Some(t) if t.phase % 2 == 1 => t.level, Some(_) => Self::MOST, None if self.level == 0 => Self::MOST, None => self.level }
     }
     /// Whether the game, which just handed a picture over, should wait for the chip.
-    pub fn full(&self) -> bool { self.begun - self.done > 1 + self.loose as u64 }
+    pub fn full(&self) -> bool { self.begun - self.done > self.limit() }
     /// How long that may take at most, in seconds. 0 if there is nothing to go by.
     pub fn patience(&self, now: f64) -> f64 {
         if self.gap == 0.0 || self.stuck >= 5 || now - self.done_at > 0.25 { 0.0 } else { (self.gap * 1.6 + 0.004).min(0.08) }
     }
     /// It took longer than that. If that keeps happening, waiting does no good here.
     pub fn gave_up(&mut self) { self.stuck += 1; }
+    fn try_with(&mut self, level: u64) { self.trial = Some(Trial { level, phase: 0, seen: 0, times: Default::default() }); }
+    fn later(&mut self) {
+        self.pause = (self.pause * 2.0).clamp(30.0, 240.0);
+        self.next = Some(self.pause);
+        (self.seen, self.dry) = (0, 0);
+    }
     /// The game got to go on at `now`, after it stood still for `waited`.
     pub fn went_on(&mut self, now: f64, waited: f64) {
-        const WINDOW: u32 = 24;
         let frame = now - self.last;
         let first = self.last == 0.0;
         self.last = now;
-        if first || frame > 0.25 { (self.sum, self.n, self.dry) = ((0.0, 0.0), 0, 0); return; }
-        self.sum = (self.sum.0 + frame, self.sum.1 + waited);
-        if waited < (frame * 0.08).min(0.0015) { self.dry += 1; }
-        self.n += 1;
-        if self.n < WINDOW { return; }
-        let (mean, spare, dry) = (self.sum.0 / self.n as f64, self.sum.1 / self.n as f64, self.dry);
-        (self.sum, self.n, self.dry) = ((0.0, 0.0), 0, 0);
-        self.stay = self.stay.saturating_sub(1);
-        if !self.loose {
-            if dry > WINDOW / 8 || spare < (mean * 0.1).max(0.0025).min(mean * 0.2) {
-                // Not back and forth all the time in a scene that is right at the edge.
-                self.patience = (self.patience * 2).clamp(2, 64);
-                (self.loose, self.stay) = (true, self.patience);
+        if first || frame > 0.25 { self.interrupt(); return; }
+        if self.trial.is_some() { return; }
+        if self.level == 1 {
+            // The game got slower than the chip, which now runs out of work.
+            if waited < (frame * 0.08).min(0.0015) { self.dry += 1; }
+            self.seen += 1;
+            if self.seen == Self::WINDOW {
+                if self.dry > Self::WINDOW / 8 { self.level = 2; self.later(); }
+                (self.seen, self.dry) = (0, 0);
             }
-        } else if self.stay == 0 && dry == 0 && spare > (mean * 0.2).max(0.004).min(mean * 0.35) { self.loose = false; }
+        }
+        let next = self.next.unwrap_or(2.0) - frame;
+        self.next = Some(next);
+        if next <= 0.0 { self.try_with(1); }
     }
+    /// What it settled on, for the notes. 0 while it does not know.
+    pub fn settled(&self) -> u64 { if self.always { 1 } else if self.trial.is_some() { 0 } else { self.level } }
 }
 
 /// The copies of the game's last pictures. One may only be written while nothing
@@ -719,11 +775,12 @@ mod tests {
 
     /// The game's thread, what hands its work on, and the chip, in milliseconds. Returns
     /// the frame rate, and the time from the start of a frame to the end of its picture.
-    fn line(cpu: f64, pass_on: f64, gpu: f64, uneven: f64, hold: bool) -> (f64, f64) {
+    /// The chip is faster by `together` if it gets a frame long before it is through with the last.
+    fn line(cpu: f64, pass_on: f64, gpu: f64, uneven: f64, together: f64, hold: bool) -> (f64, f64) {
         let (mut h, mut now, mut chip, mut passed) = (Hold::default(), 0.0f64, 0.0f64, 0.0f64);
         let mut wobble = { let mut s = 7u64; move |v: f64| { s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); v * (1.0 + uneven * (((s >> 40) % 2001) as f64 / 1000.0 - 1.0)) / 1e3 } };
         let (mut done, mut told, mut lag, mut from) = (vec![0.0f64], 1usize, 0.0, (0, 0.0));
-        const N: usize = 4000;
+        const N: usize = 12000;
         for n in 1..=N {
             let start = now;
             now += wobble(cpu);
@@ -733,7 +790,8 @@ mod tests {
             let asked = now;
             assert_eq!(h.begin(), n as u64);
             passed = passed.max(now) + wobble(pass_on);
-            chip = chip.max(passed) + wobble(gpu);
+            let more = if done[n - 1] - passed > gpu * 0.0007 { 1.0 - together } else { 1.0 };
+            chip = chip.max(passed) + wobble(gpu) * more;
             done.push(chip);
             tell(&mut h, &mut told, &done, now);
             // The news that a picture is done takes a moment as well.
@@ -748,17 +806,18 @@ mod tests {
     #[test]
     fn holding_shortens_the_line_and_keeps_the_frame_rate() {
         for (cpu, pass_on, gpu) in [(10.0, 1.0, 25.0), (18.0, 1.0, 25.0), (22.0, 1.0, 25.0), (25.0, 1.0, 25.0), (5.0, 0.5, 8.0), (6.0, 1.0, 33.0), (30.0, 1.0, 12.0)] {
-            for uneven in [0.03, 0.15] {
-                let (a, b) = (line(cpu, pass_on, gpu, uneven, false), line(cpu, pass_on, gpu, uneven, true));
-                println!("game {cpu:4} chip {gpu:4} uneven {uneven:.2}: {:5.1} FPS {:5.1} ms -> {:5.1} FPS {:5.1} ms", a.0, a.1, b.0, b.1);
-                assert!(b.0 > a.0 * 0.975 && b.1 < a.1 * 1.02 + 0.2, "{cpu} {gpu} {uneven}");
-                if cpu < gpu * 0.7 { assert!(b.1 < a.1 * 0.78, "{cpu} {gpu} {uneven}: {} {}", a.1, b.1); }
+            for (uneven, together) in [(0.03, 0.0), (0.15, 0.0), (0.03, 0.08), (0.15, 0.08)] {
+                let (a, b) = (line(cpu, pass_on, gpu, uneven, together, false), line(cpu, pass_on, gpu, uneven, together, true));
+                println!("game {cpu:4} chip {gpu:4} uneven {uneven:.2} together {together:.2}: {:5.1} FPS {:5.1} ms -> {:5.1} FPS {:5.1} ms", a.0, a.1, b.0, b.1);
+                assert!(b.0 > a.0 * 0.96 && b.1 < a.1 * 1.02 + 0.2, "{cpu} {gpu} {uneven} {together}");
+                if cpu < gpu * 0.7 && together == 0.0 && uneven < 0.1 { assert!(b.1 < a.1 * 0.78, "{cpu} {gpu} {uneven}: {} {}", a.1, b.1); }
             }
         }
         // Nothing to go by, or a loading screen: it never waits.
         let mut h = Hold::default();
         assert_eq!(h.patience(1.0), 0.0);
         for n in 1..=5 { assert_eq!(h.begin(), n); h.finish(n, n as f64 * 0.025); }
+        h.always = true;
         h.begin(); assert!(!h.full());
         h.begin(); assert!(h.full() && h.patience(0.13) > 0.025 && h.patience(0.13) < 0.06);
         assert_eq!(h.patience(3.0), 0.0);

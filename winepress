@@ -902,7 +902,8 @@ cmd_set() {
     limit) case "$3" in 0|30|40|60|90|120) ;; *) die "limit must be 0, 30, 40, 60, 90 or 120" ;; esac ;;
     boost) case "$3" in off|on|early) ;; *) die "boost must be off, on or early" ;; esac ;;
     button) case "$3" in on|auto|off) ;; *) die "button must be on, auto or off" ;; esac ;;
-    hud|dxr|metalfx|sharp|quick|sync|fps|overlay|favorite) case "$3" in on|off) ;; *) die "$2 must be on or off" ;; esac ;;
+    quick) case "$3" in on|max|off) ;; *) die "quick must be on, max or off" ;; esac ;;
+    hud|dxr|metalfx|sharp|sync|fps|overlay|favorite) case "$3" in on|off) ;; *) die "$2 must be on or off" ;; esac ;;
     *) die "unknown setting '$2'" ;;
   esac
   put "$1" "$2" "$3"
@@ -962,10 +963,12 @@ overlay_env() { # overlay_env FOLDER MODE: loads the menu, frame counter and Fra
   export WINEPRESS_CAN="${GAME_CAN:-}" WINEPRESS_SETUP="${GAME_SETUP:-}" WINEPRESS_SHARE="${SHARE:-}"
 }
 
-quick_env() { # keeps finished frames from waiting in line for the graphics chip, which is felt as delay
-  # The Winepress engine. For Apple's D3DMetal, the overlay does it.
-  export DXMT_LOW_LATENCY=1
-  if [ ! -f dxvk.conf ] && printf 'dxgi.maxFrameLatency = 1\nd3d9.maxFrameLatency = 1\n' > "$ROOT/quick.conf"; then
+quick_env() { # quick_env on|max : keeps finished frames from waiting in line for the graphics chip, which is felt as delay
+  # "on" does it as far as that costs no frames, "max" in any case. The Winepress engine
+  # tries out how far that is. For Apple's D3DMetal, the overlay does it. DXVK cannot.
+  local line=2; export DXMT_LOW_LATENCY=1
+  if [ "$1" = max ]; then line=1; export DXMT_LOW_LATENCY=2; fi
+  if [ ! -f dxvk.conf ] && printf 'dxgi.maxFrameLatency = %s\nd3d9.maxFrameLatency = %s\n' $line $line > "$ROOT/quick.conf"; then
     export DXVK_CONFIG_FILE="Z:${ROOT//\//\\}\\quick.conf"
   fi
 }
@@ -1066,7 +1069,7 @@ launch() {
     if [ -n "${LAUNCH_DIR:-}" ] && [ -d "$LAUNCH_DIR" ]; then cd "$LAUNCH_DIR" || exit 1; else cd "$(dirname "$file")" || exit 1; fi
     wine_env "$bottle"
     graphics_env "$mode" "$dxr" "$metalfx"
-    if [ -n "${GAME_ID:-}" ] && [ "$(get "$GAME_ID" quick on)" = on ]; then quick_env; fi
+    if [ -n "${GAME_ID:-}" ] && [ "$(get "$GAME_ID" quick on)" != off ]; then quick_env "$(get "$GAME_ID" quick on)"; fi
     if [ -n "${UPSCALE:-}" ] && [ "$mode" = dxmt ]; then
       case "$SCREEN_SCALE" in 1.[5-9]*|2*) ;; *) SCREEN_SCALE=1.5 ;; esac
       export DXMT_METALFX_SPATIAL_SWAPCHAIN=1 DXMT_CONFIG="d3d11.metalSpatialUpscaleFactor=$SCREEN_SCALE"
@@ -2544,7 +2547,8 @@ Winepress $VERSION - run Windows games on a Mac
                                       speed (normal, faster, fastest), args,
                                       tune (Unreal games: off, light, strong, max),
                                       boost (Frame Boost: off, on, early),
-                                      sharp (the upscaler), limit, quick, fps,
+                                      sharp (the upscaler), limit, fps,
+                                      quick (less delay: off, on, max),
                                       overlay (the menu inside games),
                                       button (its button: on, auto, off), favorite
   winepress preset GAME PRESET        auto, quality, balanced or fast

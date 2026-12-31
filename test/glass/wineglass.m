@@ -63,10 +63,10 @@ static void phase(const char *name, double lasting) {
 }
 
 // How long the game's work waits in line, from the start of a frame to the end of its picture.
-static void delay(const char *name, double cpu, double lasting) {
+static void delay(const char *name, double cpu, double settling, double lasting) {
   double start = 0; int n = 0;
-  for (double from = CACurrentMediaTime(); CACurrentMediaTime() - from < lasting + 1.5; n++) {
-    double t = CACurrentMediaTime(); if (!start && t - from > 1.5) { start = t; n = 0; behind = 0; counted = 0; }
+  for (double from = CACurrentMediaTime(); CACurrentMediaTime() - from < lasting + settling; n++) {
+    double t = CACurrentMediaTime(); if (!start && t - from > settling) { start = t; n = 0; behind = 0; counted = 0; }
     while (CACurrentMediaTime() - t < cpu / 1e3) usleep(200);
     frame(t, YES);
   }
@@ -99,7 +99,9 @@ int main(int argc, char **argv) {
       printf("A picture takes the chip %.1f ms (load %.0f)\n\n| Phase | Drawn | Game | On screen | Waiting ms | Our picture ms | of that drawing | Size | Half seconds |\n|---|---|---|---|---|---|---|---|---|\n", lastGPU * 1e3, work);
       if (getenv("DELAY")) {
         layer.displaySyncEnabled = NO; printf("\n| Quick response | Game's own ms | FPS | Delay ms |\n|---|---|---|---|\n");
-        for (int i = 0; i < 2; i++) for (int k = 0; k < 2; k++) { put(@"quick", k ? @"on" : @"off"); delay(k ? "on" : "off", i ? wanted * 0.6 : 3, 6); }
+        for (int i = 0; i < 2; i++) for (int k = 0; k < 3; k++) { // "on" tries for a while what a shorter line costs: two times 192 frames
+          put(@"quick", @[@"off", @"on", @"max"][k]); delay((const char *[]){"off", "on", "max"}[k], i ? wanted * 0.6 : 3, k == 1 ? 4 + 400 * wanted / 1e3 : 1.5, 5);
+        }
         layer.displaySyncEnabled = YES;
       }
       phase("alone", 5); put(@"sync", @"off"); phase("not waiting for the screen", 5); put(@"sync", @"on");

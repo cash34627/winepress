@@ -21,8 +21,8 @@ What is different (winepress.patch):
   sent again.
 - Fewer frames wait in line (`dxmt_latency.hpp`, with DXMT_LOW_LATENCY=1). The game
   goes on once the graphics chip has one frame left to do, instead of three. It
-  watches how much time there is to spare, and lets two wait where one would cost
-  frames.
+  first tries for a few seconds what that costs, and lets two or three wait where one
+  would cost frames. With DXMT_LOW_LATENCY=2 it is always one.
 - Render targets and shadow maps whose other views only differ in sRGB no longer ask
   for views in any format. Apple's chips keep textures compressed only without that
   request, which saves memory traffic.

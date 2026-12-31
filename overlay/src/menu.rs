@@ -15,7 +15,7 @@ pub enum Row {
 
 /// Settings that take effect while the game runs.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub struct Live { pub boost: Fill, pub sharp: bool, pub limit: f64, pub fps: bool, pub quick: bool, pub free: bool }
+pub struct Live { pub boost: Fill, pub sharp: bool, pub limit: f64, pub fps: bool, pub quick: u8, pub free: bool }
 
 pub struct Menu {
     folder: PathBuf,
@@ -39,7 +39,7 @@ pub fn live(folder: &Path) -> Live {
         sharp: read(folder, "sharp") == "on",
         limit: read(folder, "limit").parse().unwrap_or(0.0),
         fps: read(folder, "fps") == "on",
-        quick: read(folder, "quick") != "off",
+        quick: match read(folder, "quick").as_str() { "off" => 0, "max" => 2, _ => 1 },
         free: read(folder, "sync") == "off",
     }
 }
@@ -62,7 +62,7 @@ impl Menu {
             Row::Setting { key: "button", label: "Menu button", choices: choices(&[("on", "Always"), ("auto", "With the pointer"), ("off", "Hidden")]), live: true },
             Row::Heading("After a restart"),
             Row::Setting { key: "speed", label: "Picture size", choices: choices(&[("normal", "Full"), ("faster", "Smaller"), ("fastest", "Smallest")]), live: false },
-            Row::Setting { key: "quick", label: "Quick response", choices: choices(&[("on", "On"), ("off", "Off")]), live: false },
+            Row::Setting { key: "quick", label: "Quick response", choices: choices(&[("on", "Automatic"), ("max", "Most"), ("off", "Off")]), live: false },
         ];
         if can("tune") {
             rows.push(Row::Setting { key: "tune", label: "Unreal tuning", choices: choices(&[("off", "Off"), ("light", "Light"), ("strong", "Strong"), ("max", "Maximum")]), live: false });
@@ -193,7 +193,7 @@ mod tests {
         std::fs::write(d.join("name"), "Some Game").unwrap();
         let mut m = Menu::new(d.clone(), "d3dmetal dxmt wined3d", "tune");
         assert_eq!(m.title, "Some Game");
-        let plain = Live { quick: true, ..Live::default() };
+        let plain = Live { quick: 1, ..Live::default() };
         assert_eq!(live(&d), plain);
         go(&mut m, "boost"); assert_eq!(m.press(1, false), Act::Changed);
         go(&mut m, "limit"); m.press(-1, true);

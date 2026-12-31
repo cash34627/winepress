@@ -1364,7 +1364,7 @@ index 5aac820..452ad2c 100644
    };
  };
 diff --git a/src/dxmt/dxmt_command_queue.cpp b/src/dxmt/dxmt_command_queue.cpp
-index 89ffc37..61b8953 100644
+index 89ffc37..6599a40 100644
 --- a/src/dxmt/dxmt_command_queue.cpp
 +++ b/src/dxmt/dxmt_command_queue.cpp
 @@ -28,11 +28,6 @@
@@ -1379,15 +1379,18 @@ index 89ffc37..61b8953 100644
  CommandQueue::CommandQueue(WMT::Device device) :
      encodeThread([this]() { this->EncodingThread(); }),
      finishThread([this]() { this->WaitForFinishThread(); }),
-@@ -61,6 +56,7 @@ CommandQueue::CommandQueue(WMT::Device device) :
+@@ -61,6 +56,10 @@ CommandQueue::CommandQueue(WMT::Device device) :
      chunk.reset();
    };
    event = device.newSharedEvent();
-+  low_latency_ = env::getEnvVar("DXMT_LOW_LATENCY") == "1";
++  auto low_latency = env::getEnvVar("DXMT_LOW_LATENCY");
++  low_latency_ = low_latency == "1" || low_latency == "2";
++  if (low_latency == "2")
++    governor_.always();
  
    std::string env = env::getEnvVar("DXMT_CAPTURE_FRAME");
  
-@@ -87,6 +83,8 @@ CommandQueue::~CommandQueue() {
+@@ -87,6 +86,8 @@ CommandQueue::~CommandQueue() {
      chunk.reset();
    };
    event_listener_thread.join();
@@ -1396,7 +1399,7 @@ index 89ffc37..61b8953 100644
    TRACE("Destructed command queue");
  }
  
-@@ -114,6 +112,7 @@ CommandQueue::CommitCurrentChunk() {
+@@ -114,6 +115,7 @@ CommandQueue::CommitCurrentChunk() {
    CommitChunkInternal(chunk, ready_for_encode.fetch_add(1, std::memory_order_relaxed));
  #endif
  
@@ -1404,7 +1407,21 @@ index 89ffc37..61b8953 100644
    cpu_command_allocator.free_blocks(cpu_coherent.signaledValue());
  }
  
-@@ -217,6 +216,7 @@ CommandQueue::WaitForFinishThread() {
+@@ -206,8 +208,12 @@ CommandQueue::WaitForFinishThread() {
+       }
+     }
+ 
+-    if (chunk.signal_frame_latency_fence_ != ~0ull)
++    if (chunk.signal_frame_latency_fence_ != ~0ull) {
++      frame_finished_[chunk.signal_frame_latency_fence_ % 16].store(
++          clock::now().time_since_epoch().count(), std::memory_order_relaxed
++      );
+       frame_latency_fence_.signal(chunk.signal_frame_latency_fence_);
++    }
+ 
+     chunk.reset();
+     cpu_coherent.signal(internal_seq);
+@@ -217,6 +223,7 @@ CommandQueue::WaitForFinishThread() {
      staging_allocator.free_blocks(internal_seq);
      copy_temp_allocator.free_blocks(internal_seq);
      argbuf_allocator.free_blocks(internal_seq);
@@ -1413,7 +1430,7 @@ index 89ffc37..61b8953 100644
      internal_seq++;
    }
 diff --git a/src/dxmt/dxmt_command_queue.hpp b/src/dxmt/dxmt_command_queue.hpp
-index e109af7..dacb488 100644
+index e109af7..e239790 100644
 --- a/src/dxmt/dxmt_command_queue.hpp
 +++ b/src/dxmt/dxmt_command_queue.hpp
 @@ -20,6 +20,7 @@
@@ -1433,17 +1450,20 @@ index e109af7..dacb488 100644
    allocate_cpu_heap(size_t size, size_t alignment);
  
    template <CommandWithContext<ArgumentEncodingContext> F>
-@@ -171,6 +172,9 @@ private:
+@@ -171,6 +172,12 @@ private:
    uint64_t encoder_seq = 1;
    uint64_t frame_count = 0;
    uint32_t max_latency_ = 3;
 +  bool low_latency_ = false;
 +  LatencyGovernor governor_;
 +  clock::time_point last_present_{};
++  /* When the GPU was through with the last frames, by frame number */
++  std::array<std::atomic<clock::rep>, 16> frame_finished_{};
++  uint64_t last_finished_ = 0;
  
    dxmt::thread encodeThread;
    dxmt::thread finishThread;
-@@ -201,6 +205,8 @@ public:
+@@ -201,6 +208,8 @@ public:
    FrameStatisticsContainer statistics;
    ResourceInitializer initializer;
    CounterPool counter_pool;
@@ -1452,7 +1472,7 @@ index e109af7..dacb488 100644
  
    CommandQueue(WMT::Device device);
  
-@@ -263,18 +269,27 @@ public:
+@@ -263,18 +272,35 @@ public:
      frame_count++;
      statistics.at(frame_count).reset();
      // After present N-th frame (N starts from 1), wait for (N - max_latency)-th frame to finish rendering 
@@ -1465,6 +1485,14 @@ index e109af7..dacb488 100644
        auto t1 = clock::now();
        statistics.at(frame_count).present_latency_interval += (t1 - t0);
 +      if (low_latency_) {
++        uint64_t finished = frame_latency_fence_.signaledValue();
++        for (uint64_t i = std::max(last_finished_ + 1, finished > 8 ? finished - 8 : 2); i <= finished; i++) {
++          auto from = frame_finished_[(i - 1) % 16].load(std::memory_order_relaxed);
++          auto to = frame_finished_[i % 16].load(std::memory_order_relaxed);
++          if (from && to > from)
++            governor_.finished(std::chrono::duration<double, std::milli>(clock::duration(to - from)).count());
++        }
++        last_finished_ = finished;
 +        if (last_present_ != clock::time_point{})
 +          governor_.update(
 +              std::chrono::duration<double, std::milli>(t1 - last_present_).count(),
@@ -1484,7 +1512,7 @@ index e109af7..dacb488 100644
  
    void
    WaitCPUFence(uint64_t seq) {
-@@ -305,14 +320,48 @@ public:
+@@ -305,14 +331,48 @@ public:
      return {ptr_add(block.mapped_address, offset), block.buffer, offset};
    }
  
@@ -2078,68 +2106,128 @@ index 0000000..c888a02
 +} // namespace dxmt
 diff --git a/src/dxmt/dxmt_latency.hpp b/src/dxmt/dxmt_latency.hpp
 new file mode 100644
-index 0000000..e5aa08d
+index 0000000..54618f9
 --- /dev/null
 +++ b/src/dxmt/dxmt_latency.hpp
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,121 @@
 +#pragma once
 +#include <algorithm>
++#include <array>
 +#include <cstdint>
++#include <numeric>
 +
 +namespace dxmt {
 +
 +/**
 +Decides how many finished frames may wait in line for the GPU. Every one of them adds
 +a whole frame between the player's hand and the screen, and Windows games allow three.
-+With one, the GPU still never runs dry as long as the game is done with a frame some
-+time before the GPU is; "wait" is that time. Where the game takes about as long as the
-+GPU, a second frame in line keeps the frame rate up.
++
++Whether fewer cost frames depends on the game and on the GPU, which can work on parts
++of several frames at once. So this tries it: for a few seconds it switches between three
++and one, compares how fast the GPU got through frames, and keeps the shorter line only
++if that made next to no difference. If one is too few, it tries two. It looks again now
++and then. (Not how fast the game got through them: it runs ahead while the line fills.)
 +*/
 +class LatencyGovernor {
 +public:
-+  /** Both in milliseconds: from one present to the next, and how long the game was held back in it. */
-+  uint32_t
-+  update(double frame, double wait) {
-+    if (frame > 250.0) { // loading says nothing
-+      frames_ = dry_ = 0;
-+      sum_frame_ = sum_wait_ = 0.0;
-+      return limit_;
-+    }
-+    sum_frame_ += frame;
-+    sum_wait_ += wait;
-+    if (wait < std::min(1.5, frame * 0.08))
-+      dry_++; // the GPU was about to run out of work, or did
-+    if (++frames_ < kWindow)
-+      return limit_;
-+    double mean = sum_frame_ / frames_, spare = sum_wait_ / frames_;
-+    uint32_t dry = dry_;
-+    sum_frame_ = sum_wait_ = 0.0;
-+    frames_ = dry_ = 0;
-+    if (hold_)
-+      hold_--;
-+    if (limit_ == 1) {
-+      if (dry > kWindow / 8 || spare < std::min(std::max(mean * 0.1, 2.5), mean * 0.2)) {
-+        limit_ = 2;
-+        // Not back and forth all the time in a scene that is right at the edge.
-+        hold_ = patience_;
-+        patience_ = std::min(patience_ * 2, 64u);
-+      } else if (patience_ > 2 && ++calm_ >= 32) {
-+        patience_ /= 2;
-+        calm_ = 0;
-+      }
-+    } else if (!hold_ && !dry && spare > std::min(std::max(mean * 0.2, 4.0), mean * 0.35)) {
-+      limit_ = 1;
-+      calm_ = 0;
-+    }
-+    return limit_;
++  /** The GPU is through with a frame, this many milliseconds after the one before. */
++  void
++  finished(double time) {
++    if (time > 250.0)
++      interrupt();
++    else if (trying_)
++      compare(time);
 +  }
 +
-+  uint32_t limit() const { return limit_; }
++  /** Both in milliseconds: from one present to the next, and how long the game was held back in it. */
++  void
++  update(double frame, double wait) {
++    if (frame > 250.0) {
++      interrupt();
++      return;
++    }
++    if (trying_ || always_)
++      return;
++    if (level_ == 1) {
++      // The game got slower than the GPU, which now runs out of work.
++      if (wait < std::min(1.5, frame * 0.08))
++        dry_++;
++      if (++seen_ == kWindow) {
++        if (dry_ > kWindow / 8) {
++          level_ = 2;
++          later();
++        }
++        dry_ = seen_ = 0;
++      }
++    }
++    next_ -= frame;
++    if (next_ <= 0.0)
++      start(1);
++  }
++
++  /** Only one frame may wait, whatever that costs. */
++  void always() { always_ = true; }
++
++  uint32_t limit() const { return always_ ? 1 : trying_ ? (phase_ & 1 ? candidate_ : kMost) : level_; }
 +
 +private:
-+  static constexpr uint32_t kWindow = 24;
-+  uint32_t limit_ = 1, frames_ = 0, dry_ = 0, hold_ = 0, patience_ = 2, calm_ = 0;
-+  double sum_frame_ = 0.0, sum_wait_ = 0.0;
++  static constexpr uint32_t kMost = 3, kWindow = 24, kPhases = 8, kSkip = 5, kCounted = (kWindow - kSkip) * kPhases / 2;
++
++  void
++  interrupt() { // loading says nothing
++    trying_ = false;
++    next_ = std::max(next_, 1000.0);
++    dry_ = seen_ = 0;
++  }
++
++  void
++  start(uint32_t candidate) {
++    trying_ = true;
++    candidate_ = candidate;
++    phase_ = seen_ = dry_ = 0;
++    count_ = {};
++  }
++
++  void
++  later() {
++    next_ = pause_;
++    pause_ = std::min(pause_ * 2.0, 240000.0);
++  }
++
++  void
++  compare(double time) {
++    if (seen_++ >= kSkip) // the line has to get longer or shorter first
++      times_[phase_ & 1][count_[phase_ & 1]++] = float(time);
++    if (seen_ < kWindow)
++      return;
++    seen_ = 0;
++    if (++phase_ < kPhases)
++      return;
++    trying_ = false;
++    if (usual(times_[1]) <= usual(times_[0]) * 1.025) {
++      level_ = candidate_;
++      later();
++    } else if (candidate_ + 1 < kMost) {
++      start(candidate_ + 1);
++    } else {
++      level_ = kMost;
++      later();
++    }
++  }
++
++  /** The mean without the longest and shortest tenth, which are hitches. */
++  static double
++  usual(std::array<float, kCounted> &times) {
++    std::sort(times.begin(), times.end());
++    constexpr size_t cut = kCounted / 10;
++    return std::accumulate(times.begin() + cut, times.end() - cut, 0.0) / (kCounted - 2 * cut);
++  }
++
++  uint32_t level_ = kMost, candidate_ = 1, phase_ = 0, seen_ = 0, dry_ = 0;
++  bool trying_ = false, always_ = false;
++  double next_ = 2000.0, pause_ = 30000.0;
++  std::array<uint32_t, 2> count_{};
++  std::array<std::array<float, kCounted>, 2> times_{};
 +};
 +
 +} // namespace dxmt

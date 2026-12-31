@@ -208,10 +208,10 @@ unsafe fn show_button(s: &mut State, layer: &Obj) {
 fn status() -> String {
     let game = lock(&GAME).as_ref().map(|m| m.fps(now())).unwrap_or(0.0);
     let shown = boost::shown();
-    let speed = if shown > game + 2.0 { format!("{game:.0} FPS from the game, {shown:.0} on screen") } else { format!("{game:.0} FPS") };
-    let mode = match setup().mode.as_str() { "d3dmetal" => "Apple D3DMetal", "dxmt" => "Winepress engine", "dxvk" => "DXVK", "d9vk" => "D9VK", _ => "WineD3D" };
+    let speed = if shown > game + 2.0 { format!("{game:.0} › {shown:.0} FPS") } else { format!("{game:.0} FPS") };
+    let mode = match setup().mode.as_str() { "d3dmetal" => "D3DMetal", "dxmt" => "Winepress", "dxvk" => "DXVK", "d9vk" => "D9VK", _ => "WineD3D" };
     let size = super::way();
-    if size == "-" { format!("{speed}  ·  {mode}") } else { format!("{speed}  ·  {mode}  ·  {size}") }
+    if size == "-" { format!("{speed} · {mode}") } else { format!("{speed} · {mode} · {size}") }
 }
 
 fn rates() -> Vec<f32> { lock(&GAME).as_ref().map(|m| m.rates()[m.rates().len().saturating_sub(40)..].to_vec()).unwrap_or_default() }

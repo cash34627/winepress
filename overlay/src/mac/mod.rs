@@ -29,7 +29,8 @@ static FILL: AtomicU8 = AtomicU8::new(0);
 static SHARP: AtomicBool = AtomicBool::new(false);
 /// Pixels per point of the screen, as an f64's bits. Retina until known better.
 static SCALE: AtomicU64 = AtomicU64::new(0x4000_0000_0000_0000);
-static QUICK: AtomicBool = AtomicBool::new(false);
+/// 0: off, 1: as far as it costs no frames, 2: in any case.
+static QUICK: AtomicU8 = AtomicU8::new(0);
 /// The game does not wait for the screen to refresh.
 static FREE: AtomicBool = AtomicBool::new(false);
 static LIMIT: AtomicU64 = AtomicU64::new(0);
@@ -39,7 +40,7 @@ static HZ: AtomicU64 = AtomicU64::new(60);
 static HOLD: (Mutex<Option<Hold>>, Condvar) = (Mutex::new(None), Condvar::new());
 /// Apple's translator needs that from here. Winepress's engine does it by itself, and
 /// DXVK has a setting for it.
-fn holds() -> bool { QUICK.load(Relaxed) && SETUP.get().is_some_and(|s| s.mode == "d3dmetal") }
+fn holds() -> bool { QUICK.load(Relaxed) != 0 && SETUP.get().is_some_and(|s| s.mode == "d3dmetal") }
 
 fn boost_on() -> bool { FILL.load(Relaxed) != 0 }
 /// Whether the game's pictures are needed.
@@ -159,15 +160,20 @@ unsafe fn before_frame(layer: *mut AnyObject) {
 fn hold_back() {
     let mut hold = lock(&HOLD.0);
     let came = now();
-    let until = came + hold.get_or_insert_default().patience(came);
-    static ONCE: AtomicBool = AtomicBool::new(false);
-    if until > came && !ONCE.swap(true, Relaxed) { note("Quick response holds frames back"); }
+    let h = hold.get_or_insert_default();
+    h.always = QUICK.load(Relaxed) == 2;
+    let until = came + h.patience(came);
     while until > came && hold.as_ref().is_some_and(|h| h.full()) {
         let left = until - now();
         if left <= 0.0 { if let Some(h) = hold.as_mut() { h.gave_up(); } break; }
         hold = HOLD.1.wait_timeout(hold, std::time::Duration::from_secs_f64(left)).unwrap_or_else(|e| e.into_inner()).0;
     }
-    if let Some(h) = hold.as_mut() { h.went_on(now(), now() - came); }
+    if let Some(h) = hold.as_mut() {
+        h.went_on(now(), now() - came);
+        static SETTLED: AtomicU64 = AtomicU64::new(0);
+        let to = h.settled();
+        if to > 0 && SETTLED.swap(to, Relaxed) != to { note(&format!("Quick response keeps {to} in the works")); }
+    }
 }
 
 /// Asks macOS to keep its hands off: no napping, no lumping together of timers.
@@ -193,9 +199,11 @@ fn hurry() {
 fn apply_settings() -> crate::menu::Live {
     let live = crate::menu::live(&setup().folder);
     let fill = match live.boost { Fill::Off => 0, Fill::Between => 1, Fill::Ahead => 2 };
+    let quick = QUICK.swap(live.quick, Relaxed) != live.quick;
+    if quick { if let Some(h) = lock(&HOLD.0).as_mut() { h.forget(); } }
     let changed = (FILL.swap(fill, Relaxed) != fill)
         | (SHARP.swap(live.sharp, Relaxed) != live.sharp)
-        | (QUICK.swap(live.quick, Relaxed) != live.quick)
+        | quick
         | (FREE.swap(live.free, Relaxed) != live.free)
         | (LIMIT.swap(live.limit.to_bits(), Relaxed) != live.limit.to_bits());
     if changed { if let Some(m) = lock(&GAME).as_mut() { m.restart(); } }
@@ -217,9 +225,9 @@ fn way() -> String {
     let size = drawn_size();
     let Some((w, h)) = size.split_once('x').and_then(|(w, h)| Some((w.parse::<f64>().ok()?, h.parse::<f64>().ok()?))) else { return size };
     let mut out = String::new();
-    if let Some(s) = setup().share.parse::<f64>().ok().filter(|s| (25.0..100.0).contains(s)) { out = format!("{:.0} × {:.0} → ", w * s / 100.0, h * s / 100.0); }
-    out += &format!("{w:.0} × {h:.0}");
-    if let Some((w, h)) = boost::enlarged() { out += &format!(" → {w} × {h}"); }
+    if let Some(s) = setup().share.parse::<f64>().ok().filter(|s| (25.0..100.0).contains(s)) { out = format!("{:.0}×{:.0} › ", w * s / 100.0, h * s / 100.0); }
+    out += &format!("{w:.0}×{h:.0}");
+    if let Some((w, h)) = boost::enlarged() { out += &format!(" › {w}×{h}"); }
     out
 }
 
