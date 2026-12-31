@@ -314,6 +314,7 @@ pub fn tick() {
     let game = lock(&GAME).as_ref().map(|m| m.fps(now())).unwrap_or(0.0);
     boost::balance(game);
     super::note_boost(game);
+    super::trace(game);
     let Some(layer) = lock(&LAYER).clone() else { return };
     super::tell_away();
     unsafe {

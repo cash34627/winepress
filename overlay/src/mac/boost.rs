@@ -35,6 +35,9 @@ static ASKED: Mutex<Option<f64>> = Mutex::new(None);
 
 /// Whether our layer covers the game's, which then need not wait for the screen.
 pub fn covers() -> bool { VISIBLE.load(Relaxed) }
+/// What one of our pictures costs the graphics chip, in seconds.
+static COST: AtomicU64 = AtomicU64::new(0);
+pub fn cost() -> f64 { f64::from_bits(COST.load(Relaxed)) }
 pub fn resting() -> bool { RESTING.load(Relaxed) }
 pub fn is_ours(layer: *mut AnyObject) -> bool { layer == OURS.load(Relaxed) && !layer.is_null() }
 pub fn shown() -> f64 { if VISIBLE.load(Relaxed) { lock(&SHOWN).as_ref().map(|m| m.fps(now())).unwrap_or(0.0) } else { 0.0 } }
@@ -256,6 +259,7 @@ impl Worker {
             let end: f64 = msg_send![&**buffer, GPUEndTime];
             let took = (end - began).clamp(0.0, 0.03);
             self.cost = if took > self.cost { took } else { self.cost * 0.95 + took * 0.05 };
+            COST.store(self.cost.to_bits(), Relaxed);
             self.last = None;
         }
         let decision = {

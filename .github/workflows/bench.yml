@@ -1,0 +1,27 @@
+name: Mac benchmarks
+on:
+  push:
+    branches: [bench]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bench:
+    name: ${{ matrix.suite }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [engines, features]
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash build.sh
+      - run: bash test/bench.sh out/Winepress.app ${{ matrix.suite }}
+      - if: always()
+        run: cat results/bench.md >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ matrix.suite }}
+          path: results

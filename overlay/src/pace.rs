@@ -62,6 +62,36 @@ impl Meter {
     }
 }
 
+/// What the game's pictures wait for. Every picture leaves how long it took in all
+/// and how long the game stood still to get something to draw on.
+#[derive(Default)]
+pub struct Waits { last: f64, recent: std::collections::VecDeque<(f64, f64)> }
+
+/// The frame time and the wait in it, in seconds, and how many frames of a hundred
+/// lasted a whole number of screen refreshes.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Waited { pub frame: f64, pub wait: f64, pub in_step: f64 }
+
+impl Waits {
+    /// The game asked at `asked` and got its drawable at `got`.
+    pub fn tick(&mut self, asked: f64, got: f64) {
+        let took = got - self.last;
+        if self.last > 0.0 && took < 0.25 {
+            self.recent.push_back((took, (got - asked).max(0.0)));
+            if self.recent.len() > 240 { self.recent.pop_front(); }
+        }
+        self.last = got;
+    }
+    pub fn summary(&self, refresh: f64) -> Option<Waited> {
+        let n = self.recent.len();
+        if n < 20 { return None; }
+        let sum = self.recent.iter().fold((0.0, 0.0), |s, r| (s.0 + r.0, s.1 + r.1));
+        let near = |t: f64| { let k = (t / refresh).round(); k >= 1.0 && (t - k * refresh).abs() < refresh * 0.08 };
+        let step = self.recent.iter().filter(|r| near(r.0)).count();
+        Some(Waited { frame: sum.0 / n as f64, wait: sum.1 / n as f64, in_step: step as f64 * 100.0 / n as f64 })
+    }
+}
+
 /// Holds the game to a number of frames per second.
 #[derive(Default)]
 pub struct Limiter {
@@ -313,6 +343,21 @@ mod tests {
         assert!((typical - 60.0).abs() < 2.0 && low > 28.0 && n > 80, "{typical} {low} {n}");
         m.restart();
         assert!(m.summary().is_none());
+    }
+
+    #[test]
+    fn waits_tell_the_screen_from_the_game() {
+        let hz = 1.0 / 60.0;
+        let (mut w, mut t) = (Waits::default(), 1.0);
+        for _ in 0..100 { t += 2.0 * hz; w.tick(t - 0.01, t); } // held to every other refresh
+        let s = w.summary(hz).unwrap();
+        assert!(s.in_step > 99.0 && (s.wait - 0.01).abs() < 1e-9 && (s.frame - 2.0 * hz).abs() < 1e-9);
+        let (mut w, mut t) = (Waits::default(), 1.0);
+        for i in 0..200 { t += 0.018 + (i * 7 % 11) as f64 * 0.001; w.tick(t, t); } // as fast as it can
+        let s = w.summary(hz).unwrap();
+        assert!(s.in_step < 40.0 && s.wait == 0.0, "{s:?}");
+        w.tick(t + 9.0, t + 9.0); // a loading screen is no frame
+        assert!(w.summary(hz).unwrap().frame < 0.03);
     }
 
     #[test]

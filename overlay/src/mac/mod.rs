@@ -4,7 +4,7 @@ mod boost;
 mod sys;
 mod ui;
 
-use crate::pace::{Fill, Limiter, Meter};
+use crate::pace::{Fill, Limiter, Meter, Waits};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{class, msg_send, sel};
@@ -21,6 +21,7 @@ fn setup() -> &'static Setup { SETUP.get().expect("set at the start") }
 static LAYER: Mutex<Option<Obj>> = Mutex::new(None);
 static LAYER_AT: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
 static GAME: Mutex<Option<Meter>> = Mutex::new(None);
+static WAITS: Mutex<Option<Waits>> = Mutex::new(None);
 static LIMITER: Mutex<Limiter> = Mutex::new(Limiter { next: 0.0 });
 /// Frame Boost: 0 off, 1 pictures between, 2 pictures ahead.
 static FILL: AtomicU8 = AtomicU8::new(0);
@@ -99,9 +100,11 @@ unsafe extern "C-unwind" fn next_drawable(this: *mut AnyObject, sel: Sel) -> *mu
     let original = NEXT.get().expect("set before use");
     if boost::is_ours(this) { return original(this, sel); }
     guarded(|| before_frame(this));
+    let asked = now();
     let got = original(this, sel);
     if !got.is_null() {
         guarded(|| {
+            lock(&WAITS).get_or_insert_default().tick(asked, now());
             lock(&GAME).get_or_insert_default().tick(now());
             // Tells Winepress that the game really runs: past any error window.
             static DRAWN: AtomicUsize = AtomicUsize::new(0);
@@ -220,6 +223,19 @@ fn note_boost(game: f64) {
     let shown = boost::shown();
     if shown < game + 2.0 { ROUNDS.store(0, Relaxed); }
     else if ROUNDS.fetch_add(1, Relaxed) == 8 { note(&format!("Frame Boost reached {shown:.0} from {game:.0} FPS")); }
+}
+
+/// For measuring: with WINEPRESS_TRACE set, two lines a second about how it runs.
+fn trace(game: f64) {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("WINEPRESS_TRACE").is_some()) || game < 1.0 { return; }
+    let w = lock(&WAITS).as_ref().and_then(|w| w.summary(ui::refresh_period())).unwrap_or_default();
+    let load = std::fs::read_to_string(setup().folder.join("load")).unwrap_or_default();
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(setup().folder.join("trace")) {
+        let _ = writeln!(f, "game {game:.1} shown {:.1} frame {:.2} wait {:.2} in-step {:.0} cost {:.2} rest {} load {}",
+            boost::shown(), w.frame * 1e3, w.wait * 1e3, w.in_step, boost::cost() * 1e3, boost::resting() as u8, load.trim());
+    }
 }
 
 /// How fast the screen refreshes. Only the main thread may ask.

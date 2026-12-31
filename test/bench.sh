@@ -1,0 +1,48 @@
+#!/bin/bash
+# test/bench.sh WINEPRESS.APP
+# Measures on a real Mac what each engine and each feature does to the frame rate,
+# with test/game/Bench.exe. For Macs made for testing: it uses the account it runs in.
+set -u
+[ "$(uname)" = Darwin ] || { echo "This needs a Mac."; exit 2; }
+HERE=$(cd "$(dirname "$0")" && pwd -P); OUT=$HERE/../results; mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd -P)
+ROOT="$HOME/Library/Application Support/Winepress"; G="$ROOT/games/bench"
+mkdir -p "$HOME/Applications"; [ -d "$HOME/Applications/Winepress.app" ] || ditto "$1" "$HOME/Applications/Winepress.app"
+APP=$HOME/Applications/Winepress.app
+wp() { WINEPRESS_HELPER="$APP/Contents/MacOS/Winepress" /bin/bash "$APP/Contents/Resources/winepress" "$@" </dev/null; }
+sw_vers -productVersion; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; system_profiler SPDisplaysDataType | tee "$OUT/graphics.txt"
+echo "::group::Setup"; wp setup || exit 1; echo "::endgroup::"
+echo "::group::Speed test"; wp speedtest; cp "$ROOT"/speedtest/*.log "$OUT/"; tail -n 5 "$ROOT"/speedtest/*.log; echo "::endgroup::"
+mkdir -p "$HOME/Bench"; cp "$HERE/game/Bench.exe" "$HOME/Bench/"
+wp open "$HOME/Bench" || exit 1
+[ -d "$G" ] || { ls "$ROOT/games"; exit 1; }
+printf '| Test | FPS | Slow moments | Shown | Frame ms | Waiting ms | In step %% | Our picture ms |\n|---|---|---|---|---|---|---|---|\n' > "$OUT/bench.md"
+run() { # run NAME SECONDS OBJECTS WIDTH HEIGHT SYNC [SETTING VALUE]...
+  local name=$1 args="$2 $3 $4 $5 $6 $1" line; shift 6
+  wp set bench mode dxmt; for k in "boost off" "sharp off" "speed normal" "upscale off" "quick off" "fps off" "overlay on" "limit 0"; do wp set bench ${k% *} ${k#* }; done
+  rm -f "$G/engine" "$G/trace"; wp set bench args "$args"
+  while [ $# -gt 1 ]; do if [ "$1" = engine ]; then printf standard > "$G/engine"; else wp set bench "$1" "$2"; fi; shift 2; done
+  echo "::group::$name"; WINEPRESS_TRACE=1 wp play bench 2>&1 | tail -5; cat "$G/overlay.log" 2>/dev/null; tail -2 "$G/trace" 2>/dev/null
+  cp "$G/trace" "$OUT/trace-$name.txt" 2>/dev/null; cp "$ROOT/logs/bench.log" "$OUT/log-$name.txt"; echo "::endgroup::"
+  line=$(grep "^$name " "$HOME/Bench/bench.txt" | tail -1); echo "$line"
+  # The second half of the trace: by then everything has settled.
+  { [ -f "$G/trace" ] && cat "$G/trace"; } | awk -v n="$name" -v line="$line" '{ l[NR] = $0 } END {
+    for (i = int(NR / 2) + 1; i <= NR; i++) { split(l[i], f, " "); s += f[4]; fr += f[6]; w += f[8]; st += f[10]; c += f[12]; k++ } if (!k) k = 1
+    split(line, b, " "); if (b[2] == "fps") printf "| %s | %s | %s | %.0f | %.1f | %.1f | %.0f | %.1f |\n", n, b[3], b[5], s/k, fr/k, w/k, st/k, c/k; else printf "| %s | %s | | | | | | |\n", n, line == "" ? "did not run" : line }' >> "$OUT/bench.md"
+}
+suite=${2:-engines}
+case $suite in
+engines) # which engine is fastest when the processor or the graphics chip is the limit
+  for e in "ours dxmt" "standard engine x" "dxvk mode dxvk" "d3dmetal mode d3dmetal"; do
+    set -- $e; n=$1; shift; if [ "$n" = ours ]; then set --; fi
+    run $n-cpu 10 5000 960 600 0 "$@"; run $n-gpu 10 400 1920 1080 0 "$@"
+  done
+  run ours-no-menu-cpu 10 5000 960 600 0 overlay off ;;
+features) # what Frame Boost, the upscaler and the picture size do
+  run plain 12 600 1440 900 0; run plain-sync 12 600 1440 900 1
+  run boost 26 600 1440 900 0 boost on; run boost-early 26 600 1440 900 0 boost early
+  run boost-heavy 26 600 2560 1440 0 boost on
+  run upscaler 16 600 960 600 0 sharp on; run metalfx 16 600 960 600 0 upscale on; run small 16 600 960 600 0
+  run smaller-screen 12 600 1440 900 0 speed faster; run quick 12 600 1440 900 0 quick on ;;
+esac
+cat "$OUT/bench.md"; cp "$HOME/Bench/bench.txt" "$OUT/"; cp "$HOME/Library/Logs/DiagnosticReports"/*.ips "$OUT/" 2>/dev/null
+screencapture -x "$OUT/end.png"; exit 0
