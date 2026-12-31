@@ -49,7 +49,9 @@ If a game stops right away, Winepress tries it once more without this menu.
 **Automatic**, which new games start with, works in two steps and aims for 60 FPS:
 
 1. **Before the start**, Winepress looks at the Mac (chip, graphics cores, memory, screen, Low Power Mode, heat) and at the game (its engine, DirectX version and size). From that it picks the graphics engine and how heavy the picture may be. **Before You Play** on the game's page shows what it found and why it chose so. It looks again before every start.
-2. **After each session** of a minute or more it compares that with the real frame rate and changes one thing for the next start: the one that held the game back. If the graphics chip was the limit, the picture gets smaller. If the processor was, there are fewer things to draw. If the game only waited for the screen or kept to a limit of its own, such as 30 FPS, that goes and the picture stays. An Unreal or Unity game that can use DirectX 11 and 12 gets a turn with both if the first one is slow, and the faster one stays.
+2. **After each session** of a minute or more it compares that with the real frame rate and changes one thing for the next start: the one that held the game back. If the graphics chip was the limit, the picture gets smaller. If the processor was, there are fewer things to draw. If the game only waited for the screen or kept to a limit of its own, such as 30 FPS, that goes and the picture stays. Far below 45 FPS, this sure gain comes first. Then an Unreal or Unity game that can use DirectX 11 and 12 gets a turn with both, always with the same picture, and the faster one stays.
+
+The upscaler and Frame Boost go together with Automatic. Only a picture size or Unreal tuning that you choose yourself turns it off; the engines are still compared then.
 
 **Quality**, **Balanced** and **Fastest** set the same things together, and leave them that way:
 
@@ -94,11 +96,13 @@ Saves that a game keeps in its own program folder are not copied, nor are those 
 
 ## Uninstall
 
-Choose **Uninstall** under Settings, or in the Winepress menu. It first lists what stays and what goes, with sizes.
+Choose **Uninstall** under Settings, or in the Winepress menu, and confirm. It first lists what stays and what goes, with sizes. There is nothing to drag and no Trash to empty.
 
-- **Your games stay.** Games that Winepress unpacked or installed move to `Winepress Games` in your home folder, each with its saves in a folder called `Winepress Saves`. Games you keep elsewhere are not touched. If you install Winepress again, drag a game in and its saves come back. A game that needs its installer's registry entries may have to be installed again.
-- **Everything else goes:** the engine, the Windows folders, settings, logs, compiled shaders, copies of saves, crash reports, the app's own caches and preferences, and the app.
-- Turn on **Move my games and saves to the Trash as well** to remove those too.
+- **Everything goes:** the app itself, Steam for Windows, the engine, the Windows folders, settings, logs, compiled shaders, copies of saves, crash reports, and the app's own caches and preferences. What an earlier version left of Steam goes too.
+- **Your games stay.** Games that Winepress unpacked or installed, and games you downloaded in Steam, move to `Winepress Games` in your home folder, each with its saves. Games you keep elsewhere are not touched. If you install Winepress again, drag a game in and its saves come back; Steam finds its games by itself. A game that needs its installer's registry entries may have to be installed again.
+- Turn on **Delete my games and their saves as well** to remove those too. That cannot be undone.
+
+If macOS does not let Winepress remove its own app, it says so and can try again.
 
 Rosetta 2 stays, because other apps may use it, and so do saves that games wrote to your own Documents folder.
 

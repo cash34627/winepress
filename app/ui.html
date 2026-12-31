@@ -395,7 +395,7 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
         <div><span>DirectX 10 and 11 engine<span class="dim" id="engineText"></span></span></div>
       </div></div>
       <div class="group"><div class="list">
-        <div><span>Uninstall Winepress<span class="dim">Removes everything except your games and their saves</span></span><button id="uninstall" class="push red">Uninstall…</button></div>
+        <div><span>Uninstall Winepress<span class="dim">Removes Winepress, Steam for Windows and everything they downloaded. Your games stay.</span></span><button id="uninstall" class="push red">Uninstall…</button></div>
       </div></div>
       <p class="foot dim" style="margin:14px 12px;font-size:12px">Built on open-source work: Wine, DXMT (in Winepress’s own tuned build), DXVK and 7-Zip, plus Apple’s D3DMetal. Their licenses and the changes made to them are inside the app. Winepress is not made by Apple.</p>
     </section>
@@ -411,7 +411,7 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
 <dialog id="goBox"><h2>Uninstall Winepress?</h2><p id="goText">Your games stay on this Mac. Everything else goes.</p>
   <div id="goKeep"><h3>Stays</h3><div class="list" id="goKeepList"></div></div>
   <h3>Goes</h3><div class="list" id="goList"></div>
-  <div class="list" id="goAllRow" style="margin-bottom:18px"><label><span>Move my games and saves to the Trash as well</span><input id="goAll" type="checkbox"></label></div>
+  <div class="list" id="goAllRow" style="margin-bottom:18px"><label><span>Delete my games and their saves as well</span><input id="goAll" type="checkbox"></label></div>
   <div class="row"><button id="goCancel" class="push">Cancel</button><button id="goNow" class="push main red">Uninstall</button></div></dialog>
 <script>
 const $ = id => document.getElementById(id);
@@ -1032,10 +1032,10 @@ async function uninstall() {
   const all = () => {
     const keep = $('goAll').checked ? [] : rows('KEEP');
     $('goKeep').hidden = !keep.length; $('goKeepList').replaceChildren(...keep.map(line));
-    $('goList').replaceChildren(...($('goAll').checked ? rows('KEEP').filter(r => +r[2]).map(r => [r[0], r[1], r[2], 'Moves to the Trash']) : []).concat(rows('REMOVE')).map(line));
-    $('goText').textContent = $('goAll').checked ? 'Everything goes. Games and saves wait in the Trash until you empty it.' : rows('KEEP').length ? 'Your games stay on this Mac, with their saves. Everything else goes.' : 'Everything that belongs to Winepress goes.';
+    $('goList').replaceChildren(...($('goAll').checked ? rows('KEEP').concat(rows('OLD')).filter(r => +r[2]).map(r => [r[0], r[1], r[2], 'Deleted for good, with its saves']) : []).concat(rows('REMOVE')).map(line));
+    $('goText').textContent = $('goAll').checked ? 'Everything goes, your games and saves too. This cannot be undone.' : rows('KEEP').length ? 'Your games stay on this Mac, with their saves. Everything else goes, the app included.' : 'Everything that belongs to Winepress goes, the app included.';
   };
-  $('goAll').onchange = all; all(); $('goAllRow').hidden = !rows('KEEP').length;
+  $('goAll').onchange = all; all(); $('goAllRow').hidden = !rows('KEEP').concat(rows('OLD')).some(r => +r[2]);
   const choice = await new Promise(resolve => {
     $('goNow').onclick = () => { $('goBox').close(); resolve($('goAll').checked ? 'all' : 'keep'); };
     $('goCancel').onclick = () => { $('goBox').close(); resolve(null); };
@@ -1046,8 +1046,12 @@ async function uninstall() {
   $('uninstall').disabled = true; locked(true); status('Uninstalling…');
   const r = await run(choice === 'all' ? ['uninstall', '--everything'] : ['uninstall'], out => status(lastLine(out)));
   if (r.code !== 0) { $('uninstall').disabled = false; locked(false); return problem(r.out); }
-  const manual = /drag Winepress itself/.test(r.out), kept = r.out.match(/^KEPT (.+)$/m), left = /^LEFT/m.test(r.out);
-  await ask(manual ? 'One step left' : 'Winepress is uninstalled', [manual && 'Drag the Winepress app itself to the Trash.', left && lastLine(r.out.replace(/^(Winepress was|Almost).*$/gm, '')), kept ? 'Your games are in the folder “Winepress Games” in your home folder. If you install Winepress again, drag them in to play them, saves included.' : 'Empty the Trash to free up the space.'].filter(Boolean).join(' '), [['Quit', true, true]]);
+  const kept = r.out.match(/^KEPT (.+)$/m), left = r.out.match(/^LEFT.*\n(.+)$/m);
+  for (let out = r.out; /^STUCK/m.test(out);) { // macOS may ask the user first, and allow it after that
+    if (await ask('macOS kept the app itself', 'Everything else is removed. ' + lastLine(out) + ' If macOS asked whether Winepress may manage apps, allow it and try again.', [['Quit', false], ['Try Again', true, true]]) !== true) return post({quit: true});
+    out = (await run(['uninstall', '--app'])).out;
+  }
+  await ask('Winepress is uninstalled', [left && left[1], kept ? 'Your games are in the folder “Winepress Games” in your home folder. If you install Winepress again, drag them in to play them, saves included.' : 'Nothing is left for you to clean up.'].filter(Boolean).join(' '), [['Done', true, true]]);
   post({quit: true});
 }
 $('uninstall').onclick = uninstall;

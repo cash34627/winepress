@@ -9,7 +9,7 @@
 set -u
 set -o pipefail
 
-VERSION="1.1.0"
+VERSION="1.2.0"
 
 # An app opened from Finder gets no language settings, and without them file
 # names with accents or non-Latin letters come out garbled.
@@ -75,6 +75,7 @@ HISTORY="$ROOT/history"
 APPS="$ROOT/apps"     # what happens to other apps during a game: CHOICE, tab, NAME
 PAUSED="$ROOT/paused" # who paused which apps right now, so that nobody stays paused
 KEPT="${HOME:?}/Winepress Games" # where games go when Winepress is uninstalled
+KEPT_STEAM="$KEPT/Games from Steam"
 # The app itself, which looks inside files on this script's behalf.
 HELPER="${WINEPRESS_HELPER:-$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)/../MacOS/Winepress}"
 
@@ -654,24 +655,23 @@ cmd_preset() { # a set of choices with one name
   esac
   put "$1" upscale off; put "$1" pilot off
 }
-choices() { # choices GAME "SPEED TUNE BOOST SHARP"
+choices() { # choices GAME "SPEED TUNE [BOOST SHARP]": without the last two, those stay as they are
   local speed tune boost sharp
   read -r speed tune boost sharp <<EOT
 $2
 EOT
-  put "$1" speed "$speed"; put "$1" tune "$tune"; put "$1" boost "$boost"; put "$1" sharp "$sharp"
+  put "$1" speed "$speed"; put "$1" tune "$tune"
+  if [ -n "$boost" ]; then put "$1" boost "$boost"; put "$1" sharp "$sharp"; fi
 }
-level() { # what the automatic preset uses for GAME at LEVEL, from pretty to fast
-  local tuned=1
-  [ -n "$(unreal_project "$(get "$1" path)")" ] || tuned=""
-  if [ -n "$tuned" ] && [ "$(get "$1" cause)" = processor ]; then # fewer pixels would not help
-    case "$2" in 1) printf 'normal off off off' ;; 2) printf 'normal light off off' ;; 3) printf 'normal strong off off' ;; *) printf 'normal max off off' ;; esac
+picture() { printf '%s %s' "$(get "$1" speed normal)" "$(get "$1" tune off)"; }
+level() { # the SPEED and TUNE that the automatic preset uses for GAME at LEVEL, from pretty to fast
+  local light=light strong=strong max=max
+  if [ -z "$(unreal_project "$(get "$1" path)")" ]; then light=off; strong=off; max=off
+  elif [ "$(get "$1" cause)" = processor ]; then # fewer pixels would not help
+    case "$2" in 1) printf 'normal off' ;; 2) printf 'normal light' ;; 3) printf 'normal strong' ;; *) printf 'normal max' ;; esac
     return
   fi
-  case "$2" in
-    1) printf 'normal off off off' ;; 2) printf 'faster %s off off' "${tuned:+light}" ;;
-    3) printf 'fastest %s off off' "${tuned:+strong}" ;; *) printf 'fastest %s off off' "${tuned:+max}" ;;
-  esac | sed 's/  / off /'
+  case "$2" in 1) printf 'normal off' ;; 2) printf 'faster %s' $light ;; 3) printf 'fastest %s' $strong ;; *) printf 'fastest %s' $max ;; esac
 }
 # Before a game starts: what this Mac and the game's own files call for.
 make_plan() { # make_plan GAME; sets P_WAY and P_LEVEL, and leaves the reasons for the app
@@ -703,11 +703,25 @@ take_way() { # which engine gets the first try; "first" and "try" are not decide
 # Before every start: another screen, Low Power Mode or a hot Mac move the picture
 # up or down from what the last sessions taught, and back again later.
 adapt() { # adapt GAME
-  local was at now
+  local was at now line
   make_plan "$1" || return 0
   at=$(get "$1" pilot off); was=$(get "$1" plan.level)
+  if [ ! -e "$GAMES/$1/hand" ]; then
+    # Until 1.1, turning on the upscaler or Frame Boost switched Automatic off as well,
+    # so nothing was learned any more. Catch up with what the last session showed.
+    put "$1" hand 1
+    case "$at:$was" in off:[1-4])
+      if [ "$(get "$1" sharp off)$(get "$1" boost off)" != offoff ] && [ "$(picture "$1")" = "$(level "$1" "$was")" ]; then
+        put "$1" pilot "$was"; put "$1" plan.level "$P_LEVEL"
+        line=$(pilot "$1" "$GAMES/$1/path"); line=${line#PILOT }; line=${line/ next time/ now}
+        if [ "$(get "$1" pilot off)" = "$was" ] && [ "$P_LEVEL" -gt "$was" ]; then put "$1" pilot "$P_LEVEL"; choices "$1" "$(level "$1" "$P_LEVEL")"; fi
+        say "PLAN ${line:+$line }Automatic is on again for $(get "$1" name), together with the upscaler or Frame Boost."
+        return 0
+      fi ;;
+    esac
+  fi
   case "$at" in [1-4]) ;; *) return 0 ;; esac
-  [ "$(get "$1" speed normal) $(get "$1" tune off) $(get "$1" boost off) $(get "$1" sharp off)" = "$(level "$1" "$at")" ] || return 0
+  [ "$(picture "$1")" = "$(level "$1" "$at")" ] || return 0
   put "$1" plan.level "$P_LEVEL"
   if [ -z "$was" ]; then # from an earlier version of Winepress, which kept too large a picture
     take_way "$1"
@@ -744,75 +758,92 @@ EOT
 pixel_share() { # how much of the full picture GAME draws at LEVEL, in percent
   case "$2:$(unreal_project "$(get "$1" path)" | head -c 1)" in 1:*) echo 100 ;; 2:*) echo 64 ;; 3:) echo 42 ;; 3:*) echo 24 ;; *) echo 18 ;; esac
 }
+lighter() { # lighter GAME: the next step for a slow game; shares the variables of pilot
+  case "$cause" in screen|cap)
+    if [ "$(get "$1" sync on)" = on ]; then
+      put "$1" sync off
+      if [ "$cause" = screen ]; then say "PILOT $name ran at $fps FPS because it waited for the screen, not because this Mac was too slow. It no longer waits."
+      else say "PILOT $name held itself to $fps FPS although this Mac could do more. Winepress lifts that limit where it can. If it stays, look for a frame rate limit in the game's own settings."; fi
+    fi
+    return 0 ;; # a lighter picture would change nothing
+  esac
+  if [ "$cause" = processor ] && [ $most -eq 4 ]; then
+    if [ "$fps" -ge 38 ]; then want=3; else want=4; fi
+    if [ "$(get "$1" cause)" != processor ] || [ "$at" -lt $want ]; then
+      rm -f "${GAMES:?}/$1/slow"; put "$1" cause processor; put "$1" pilot $want; choices "$1" "$(level "$1" $want)"
+      say "PILOT $name ran at $fps FPS, held back by the processor. Next time it gets fewer things to draw, because a smaller screen would not help."; return 0
+    fi
+  elif [ "$cause" = chip ] && [ "$(get "$1" cause)" = processor ]; then
+    rm -f "${GAMES:?}/$1/cause" "${GAMES:?}/$1/slow"; at=1
+  fi
+  printf '%s\n' "$at" >> "$GAMES/$1/slow"
+  if [ "$at" -lt $most ]; then
+    want=$((at + 1))
+    if [ "$cause" = chip ]; then # straight to the size that this chip can fill at 58 FPS
+      now=$(($(pixel_share "$1" "$at") * fps / 58))
+      while [ $want -lt $most ] && [ "$(pixel_share "$1" $want)" -gt $now ]; do want=$((want + 1)); done
+    fi
+    at=$want; put "$1" pilot $at; choices "$1" "$(level "$1" $at)"
+    say "PILOT $name ran at $fps FPS. It gets a lighter picture next time."
+  else say "PILOT $name ran at $fps FPS, with the lightest settings there are."; fi
+}
 # The automatic preset: looks at how fast the game ran, and picks a lighter or a
 # nicer picture for the next start. A level that was too slow is not tried again.
 pilot() { # pilot GAME SINCE
-  local at now most=4 f name fps low secs gpu cpu swap was cause want
+  local at now most=4 f name fps low secs gpu cpu swap was cause want with
   at=$(get "$1" pilot off)
-  case "$at" in [1-4]) ;; *) return 0 ;; esac
-  now="$(get "$1" speed normal) $(get "$1" tune off) $(get "$1" boost off) $(get "$1" sharp off)"
-  if [ "$now" != "$(level "$1" "$at")" ] || [ "$(get "$1" upscale off)" = on ]; then put "$1" pilot off; return 0; fi # changed in the game's menu
+  case "$at" in
+    [1-4]) if [ "$(picture "$1")" != "$(level "$1" "$at")" ]; then put "$1" pilot off; at=off; fi ;; # changed in the game's menu
+    *) at=off ;;
+  esac
   f=$(ls -t "$GAMES/$1/results" 2>/dev/null | head -1)
   [ -n "$f" ] && [ -n "$(find "$GAMES/$1/results/$f" -newer "$2" 2>/dev/null)" ] || return 0
   read -r fps low secs < "$GAMES/$1/results/$f"
   read -r gpu cpu swap <<EOT
 $(get "$1" load.mean "0 0 0")
 EOT
+  : "$low" "$cpu" "$swap"
   [ "${secs:-0}" -ge 60 ] || return 0
   name=$(get "$1" name)
   [ -n "$(unreal_project "$(get "$1" path)")" ] || most=3
-  # One thing at a time: first which engine suits the game, then the picture.
-  if two_ways "$1"; then
+  cause=$(limited_by "$1")
+  # One thing at a time. A lighter picture is a sure gain, so where much is missing it
+  # goes first; which engine suits the game is found out after that, whoever chose the
+  # picture, and always with the same picture for both.
+  if [ $at != off ] && [ $at -lt $most ] && [ "$fps" -lt 45 ]; then case "$cause" in chip|processor)
+    case "$(get "$1" way)" in try) rm -f "${GAMES:?}/$1/way" ;; try12) put "$1" way first ;; esac
+    lighter "$1"; return 0 ;;
+  esac; fi
+  with="$(picture "$1") $(get "$1" boost off) $(get "$1" sharp off)"
+  if two_ways "$1" && ! upscales "$1"; then
+    case "$(get "$1" way)" in try|try12)
+      if [ "$(get "$1" way.with "$with")" != "$with" ]; then # the two would not be comparable
+        if [ "$(get "$1" way)" = try12 ]; then put "$1" way ''; else put "$1" way first; fi
+      fi ;;
+    esac
     case "$(get "$1" way)" in
       first) if [ "$fps" -lt 58 ]; then
-          put "$1" way try12; put "$1" way.fps "$fps"
+          put "$1" way try12; put "$1" way.fps "$fps"; put "$1" way.with "$with"
           say "PILOT $name ran at $fps FPS with the Winepress engine. Next time Apple's gets its turn, through DirectX 12, and Winepress keeps whichever is faster."; return 0
         fi ;;
       try12) was=$(get "$1" way.fps 0)
-        if [ $((fps * 100)) -ge $((was * 108)) ]; then
+        if [ $((fps * 100)) -ge $((was * 105)) ]; then
           put "$1" way dx12; say "PILOT Apple's engine is faster for $name: $fps instead of $was FPS. It stays on."
         else put "$1" way dx11; say "PILOT $name ran at $fps FPS with Apple's engine and $was with Winepress's, so it goes back to that one."; fi
         return 0 ;;
       '') if [ "$fps" -lt 58 ]; then
-          put "$1" way try; put "$1" way.fps "$fps"
+          put "$1" way try; put "$1" way.fps "$fps"; put "$1" way.with "$with"
           say "PILOT $name ran at $fps FPS through DirectX 12. Next time Winepress tries its own engine with DirectX 11, and keeps whichever is faster."; return 0
         fi ;;
       try) was=$(get "$1" way.fps 0)
-        if [ $((fps * 100)) -ge $((was * 108)) ]; then
+        if [ $((fps * 100)) -ge $((was * 105)) ]; then
           put "$1" way dx11; say "PILOT The Winepress engine is faster for $name: $fps instead of $was FPS. It stays on."
         else put "$1" way dx12; say "PILOT $name ran at $fps FPS with the Winepress engine and $was with Apple's, so it goes back to Apple's."; fi
         return 0 ;;
     esac
   fi
-  if [ "$fps" -lt 50 ]; then
-    cause=$(limited_by "$1")
-    case "$cause" in screen|cap)
-      if [ "$(get "$1" sync on)" = on ]; then
-        put "$1" sync off
-        if [ "$cause" = screen ]; then say "PILOT $name ran at $fps FPS because it waited for the screen, not because this Mac was too slow. It no longer waits."
-        else say "PILOT $name held itself to $fps FPS although this Mac could do more. Winepress lifts that limit where it can. If it stays, look for a frame rate limit in the game's own settings."; fi
-      fi
-      return 0 ;; # a lighter picture would change nothing
-    esac
-    if [ "$cause" = processor ] && [ $most -eq 4 ]; then
-      if [ "$fps" -ge 38 ]; then want=3; else want=4; fi
-      if [ "$(get "$1" cause)" != processor ] || [ "$at" -lt $want ]; then
-        rm -f "${GAMES:?}/$1/slow"; put "$1" cause processor; put "$1" pilot $want; choices "$1" "$(level "$1" $want)"
-        say "PILOT $name ran at $fps FPS, held back by the processor. Next time it gets fewer things to draw, because a smaller screen would not help."; return 0
-      fi
-    elif [ "$cause" = chip ] && [ "$(get "$1" cause)" = processor ]; then
-      rm -f "${GAMES:?}/$1/cause" "${GAMES:?}/$1/slow"; at=1
-    fi
-    printf '%s\n' "$at" >> "$GAMES/$1/slow"
-    if [ "$at" -lt $most ]; then
-      want=$((at + 1))
-      if [ "$cause" = chip ]; then # straight to the size that this chip can fill at 58 FPS
-        now=$(($(pixel_share "$1" "$at") * fps / 58))
-        while [ $want -lt $most ] && [ "$(pixel_share "$1" $want)" -gt $now ]; do want=$((want + 1)); done
-      fi
-      at=$want; put "$1" pilot $at; choices "$1" "$(level "$1" $at)"
-      say "PILOT $name ran at $fps FPS. It gets a lighter picture next time."
-    else say "PILOT $name ran at $fps FPS, with the lightest settings there are."; fi
+  [ $at != off ] || return 0
+  if [ "$fps" -lt 50 ]; then lighter "$1"
   elif [ "$fps" -ge 58 ] && [ "${gpu:-0}" -gt 0 ] && [ "$gpu" -lt 60 ] && [ "$at" -gt 1 ] && ! grep -qx "$((at - 1))" "$GAMES/$1/slow" 2>/dev/null; then
     at=$((at - 1)); put "$1" pilot $at; choices "$1" "$(level "$1" $at)"
     say "PILOT $name ran at $fps FPS with room to spare. It gets a nicer picture next time."
@@ -856,7 +887,7 @@ cmd_set() {
     rm -f "${GAMES:?}/$1/way" "${GAMES:?}/$1/engine"
     if [ "$3" = auto ] && make_plan "$1"; then take_way "$1"; fi
   fi
-  case "$2" in speed|tune|boost|sharp|upscale) put "$1" pilot off ;; esac # chosen by hand from now on
+  case "$2" in speed|tune) put "$1" pilot off ;; esac # chosen by hand from now on
 }
 
 cmd_remove() {
@@ -1055,7 +1086,7 @@ EOT
 }
 
 cmd_play() {
-  local id=${1:-} rc started took plain="" standard="" line
+  local id=${1:-} rc started took plain="" standard="" line ended=0
   [ -n "$id" ] || die "usage: winepress play GAME"
   need_game "$id"
   if [ "$(helper power 2>/dev/null)" = low ]; then say "Low Power Mode is on, which makes games much slower."; fi
@@ -1080,6 +1111,10 @@ cmd_play() {
         if [ $rc -ne 0 ]; then say "That way does not suit this game. Starting it the other way..."; continue; fi
       fi
     fi
+    if [ $rc -eq 143 ] && [ $ended -lt 3 ] && [ -z "$(get "$id" request)" ] && in_steam "$(dirname "$(get "$id" path)")"; then
+      # Not a crash: something asked it to end. Steam picks its update up where it stopped.
+      ended=$((ended + 1)); say "Something ended Steam from outside. Starting it again, so that it can go on..."; sleep 2; continue
+    fi
     remember_session "$id" "$started" $took
     line=$(pilot "$id" "$GAMES/$id/played")
     if [ -n "$line" ]; then say "$line"; event "$id" speed "${line#PILOT }"; fi
@@ -1087,7 +1122,8 @@ cmd_play() {
       restart) say "Restarting..."; continue ;;
       quit) rm -f "${GAMES:?}/$id/request" "${GAMES:?}/$id/problem"; rc=0; reopen_apps; keep_copy "$id" >/dev/null; return 0 ;;
     esac
-    [ $rc -ne 0 ] && [ $took -lt 25 ] && [ -z "$(missing_components "$id")" ] || break
+    # 143 and 137 are no crashes; something ended the game from outside.
+    [ $rc -ne 0 ] && [ $rc -ne 143 ] && [ $rc -ne 137 ] && [ $took -lt 25 ] && [ -z "$(missing_components "$id")" ] || break
     # Should a part that Winepress adds be the culprit, do without it.
     if [ -n "$USE_TUNED" ]; then
       say "It stopped right away. Trying once more with the standard engine..."; standard=1; continue
@@ -1161,6 +1197,7 @@ diagnose() { # diagnose GAME CODE SECONDS
       text=$(LC_ALL=C grep -aoiE 'unimplemented function [^ ,]+' "$log" | tail -1 | cut -d' ' -f3)
       why="The game asked for a part of Windows that the engine does not have ($text)."
     elif has 'failed to create.*(d3d|device|swapchain)|CreateDevice.*fail|feature level'; then why="The game could not start its graphics. Another graphics option may help."
+    elif [ "$2" = 143 ] || [ "$2" = 137 ]; then why="Something outside the game ended it after $(minutes "$3"), such as Force Quit or another app. It did not crash."
     elif has 'unhandled exception|page fault'; then why="The game itself crashed after $(minutes "$3")."
     else why="It ended with code $2 after $(minutes "$3") and left no reason behind."; fi
   fi
@@ -1347,7 +1384,7 @@ new_programs() { # new .exe files in bottle $1 since marker $2, biggest first
 }
 
 cmd_steam() {
-  local exe="$BOTTLES/steam/drive_c/Program Files (x86)/Steam/steam.exe" mode=dxmt old
+  local exe="$BOTTLES/steam/drive_c/Program Files (x86)/Steam/steam.exe" mode=dxmt old from
   need_engine
   if [ ! -f "$exe" ]; then
     mkdir -p "$CACHE"
@@ -1356,14 +1393,19 @@ cmd_steam() {
     [ "$(pe_arch "$CACHE/SteamSetup.exe")" = x86 ] || die "the Steam download was not a Windows program."
     launch "$CACHE/SteamSetup.exe" steam wined3d "$LOGS/steam-setup.log" off off off /S
     [ -f "$exe" ] || die "Steam did not install. Details: $LOGS/steam-setup.log"
-    for old in steamapps userdata; do # kept by an earlier uninstall
-      [ -d "$KEPT/Steam/$old" ] || continue
-      if [ -d "$(dirname "$exe")/$old" ]; then mv "$(dirname "$exe")/$old" "$(free_name "$(dirname "$exe")/$old.new")"; fi
-      mv "$KEPT/Steam/$old" "$(dirname "$exe")/$old"
+    for from in "$KEPT_STEAM" "$KEPT/Steam"; do # games kept by an earlier uninstall
+      [ -d "$from/steamapps" ] || continue
+      for old in steamapps userdata; do
+        [ -d "$from/$old" ] || continue
+        if [ -d "$(dirname "$exe")/$old" ]; then mv "$(dirname "$exe")/$old" "$(free_name "$(dirname "$exe")/$old.new")"; fi
+        mv "$from/$old" "$(dirname "$exe")/$old"
+      done
+      break
     done
   fi
   if [ ! -f "$GAMES/steam/path" ]; then
     add_game "$exe" Steam steam
+    [ ! -d "$KEPT_STEAM/$SAVES" ] || restore_saves steam "$KEPT_STEAM"
     # Games started by Steam inherit its graphics mode, so choose the broadest.
     if can_d3dmetal; then mode=d3dmetal; fi
     put "$ADDED_ID" auto "$mode"; put "$ADDED_ID" args "-cef-disable-gpu -cef-disable-gpu-compositing"
@@ -1926,24 +1968,33 @@ cmd_report() { # report [--copy] [TEXT]: everything needed to understand a failu
 }
 
 # Takes everything away but the games: those move, with their saves, to a folder in
-# the user's home, from where they can be added again.
-cmd_uninstall() { # uninstall [--list|--everything]
-  local all=0 app id=local.winepress n exe names="" left="" c t what mover=""
-  case "${1:-}" in --list) uninstall_list; return ;; ''|--keep-games) ;; --everything) all=1 ;; *) die "usage: winepress uninstall [--list|--everything]" ;; esac
+# the user's home, from where they can be added again. Steam for Windows is no game but
+# a part of Winepress, so it goes too. Nothing is left for the user to clean up.
+cmd_uninstall() { # uninstall [--list|--everything|--app]
+  local all=0 n exe names="" left="" c t what
+  case "${1:-}" in
+    --list) uninstall_list; return ;; ''|--keep-games) ;; --everything) all=1 ;;
+    --app) remove_apps; return ;; # once more, if macOS did not allow it the first time
+    *) die "usage: winepress uninstall [--list|--everything|--app]" ;;
+  esac
   say "Closing games..."
   wake_apps
   for n in $(cmd_bottles) "$TEMPLATE"; do server "$n" -k; done
   for n in "$GAMES"/*/; do names="$names$(basename "$(cat "$n/path" 2>/dev/null)" 2>/dev/null)
 "; done
-  if [ $all -eq 0 ]; then keep_games || die "your games could not be moved to '$KEPT', so nothing was removed."
-  elif [ -n "$(cmd_bottles)" ]; then
-    # Saves live in here, so this part stays recoverable until the Trash is emptied.
-    say "Moving games and saves to the Trash..."
-    to_trash "$BOTTLES" "Winepress games $(date +%Y%m%d-%H%M%S)" || die "could not move your games to the Trash, so nothing was removed."
+  if [ $all -eq 0 ]; then
+    keep_games || die "your games could not be moved to '$KEPT', so nothing was removed."
+    forget_steam || die "the games in the old Steam folder could not be moved, so nothing was removed."
   fi
 
-  say "Removing the engine, settings and caches..."
-  for n in bottles games engine engine.new tools cache logs incoming speedtest; do rm -rf "${ROOT:?}/${n:?}"; done
+  say "Removing Steam, the engine, settings and caches..."
+  forget_servers
+  for n in bottles games engine engine.new tools cache logs incoming speedtest; do
+    rm -rf "${ROOT:?}/${n:?}" 2>/dev/null && continue
+    # Some installers write-protect their folders, which stops a removal.
+    find "${ROOT:?}/${n:?}" -type d ! -perm -700 -exec chmod u+rwx {} \; 2>/dev/null; rm -rf "${ROOT:?}/${n:?}"
+  done
+  if [ $all -eq 1 ]; then rm -rf "${HOME:?}/Winepress Games"; fi
   rm -f "${ROOT:?}/history" "${ROOT:?}/history.new" "${ROOT:?}/apps" "${ROOT:?}/apps.new" "${ROOT:?}/paused" "${ROOT:?}/paused.new" "${ROOT:?}/.migrated" "${ROOT:?}/.DS_Store"
   rmdir "${ROOT:?}" 2>/dev/null
   # The translators keep compiled shaders in macOS's own cache folder, by program.
@@ -1959,12 +2010,6 @@ EOT
   fi
   rm -f "${HOME:?}/Library/Logs/DiagnosticReports"/Winepress-*.ips "${HOME:?}/Library/Application Support/CrashReporter"/Winepress_*.plist 2>/dev/null
 
-  app=$(cd "$(dirname "$HELPER")/../.." 2>/dev/null && pwd -P)
-  case "$app" in
-    */AppTranslocation/*) app="" ;; # macOS runs a hidden copy; the real place is unknown
-    *.app) grep -q "$id" "$app/Contents/Info.plist" 2>/dev/null || app="" ;;
-    *) app="" ;;
-  esac
   # What macOS itself keeps for the app. The app still uses it, so wait for its end.
   (
     trap '' HUP; n=0
@@ -1976,19 +2021,75 @@ EOT
       done
       if [ -d "$c" ]; then rm -rf "${c:?}/local.winepress"; fi
       if [ -d "$t" ]; then rm -rf "${t:?}/local.winepress"; fi
-      if command -v defaults >/dev/null 2>&1; then defaults delete "$id"; fi
+      if command -v defaults >/dev/null 2>&1; then defaults delete local.winepress; fi
       rm -f "${HOME:?}/Library/Preferences/local.winepress.plist"
     done
   ) >/dev/null 2>&1 </dev/null &
 
-  # Forget which files the app can open, then look whether anything stayed behind.
-  what=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-  if [ -n "$app" ] && [ -x "$what" ]; then "$what" -u "$app" >/dev/null 2>&1; fi
-  if [ -n "$app" ] && "$HELPER" inspect trash "$app" 2>/dev/null; then mover=1; fi
   for what in bottles games engine tools cache logs incoming speedtest; do if [ -e "$ROOT/$what" ]; then left="$left $what"; fi; done
   if [ -n "$left" ]; then say "LEFT$left"; say "Some files could not be removed. They are in: $ROOT"; fi
   if [ $all -eq 0 ] && [ -d "$KEPT" ]; then say "KEPT $KEPT"; fi
-  if [ -n "$mover" ]; then say "Winepress was uninstalled."; else say "Almost done: drag Winepress itself to the Trash."; fi
+  remove_apps
+}
+
+forget_servers() { # the engine keeps a small folder in /tmp for each Windows folder
+  local dir numbers name
+  for dir in "$BOTTLES"/*/ "$BOTTLES/$TEMPLATE/"; do
+    numbers=$(stat -f '%d %i' "${dir%/}" 2>/dev/null) || continue
+    case "$numbers" in ''|*[!0-9\ ]*) continue ;; esac
+    # shellcheck disable=SC2086 # two numbers
+    name=$(printf 'server-%x-%x' $numbers)
+    rm -rf "/tmp/.wine-${UID:?}/${name:?}"
+  done
+  rmdir "/tmp/.wine-${UID:?}" 2>/dev/null
+}
+
+is_our_app() { case "$1" in /*.app) grep -q '>local\.winepress<' "$1/Contents/Info.plist" 2>/dev/null ;; *) false ;; esac; }
+own_app() { # where this app really is, also while macOS runs it from a hidden copy
+  local app real=""
+  app=$(cd "$(dirname "$HELPER")/../.." 2>/dev/null && pwd -P) || return 1
+  case "$app" in */AppTranslocation/*)
+    real=$(helper original "$app" 2>/dev/null)
+    # macOS shows such a copy as a mounted folder, along with the place it stands for.
+    [ -n "$real" ] || real=$(mount | LC_ALL=C sed -n 's|^\(/.*\.app\) on .*/AppTranslocation/.*|\1|p' | while IFS= read -r app; do if is_our_app "$app"; then printf '%s\n' "$app"; fi; done | head -1)
+    app=$real ;;
+  esac
+  is_our_app "$app" && printf '%s' "$app"
+}
+our_apps() { # every copy where apps belong; this one comes last, because it is at work here
+  local app own; own=$(own_app)
+  for app in /Applications/Winepress*.app "$HOME/Applications"/Winepress*.app; do
+    if is_our_app "$app" && [ "$app" != "$own" ]; then printf '%s\n' "$app"; fi
+  done
+  [ -z "$own" ] || printf '%s\n' "$own"
+}
+remove_app() { # remove_app APP: for good, or into the Trash if macOS allows no more than that
+  local place away
+  is_our_app "$1" || return 1
+  place=$(dirname "$1"); away=".winepress-removed-$$"
+  # Renaming comes first: it works for the whole app or changes nothing.
+  if mv "$1" "$place/$away" 2>/dev/null; then
+    rm -rf "${place:?}/${away:?}" 2>/dev/null; [ -e "$place/$away" ] || return 0
+    mv "$place/$away" "$1" 2>/dev/null
+  fi
+  "$HELPER" inspect trash "$1" >/dev/null 2>&1; [ -e "$1" ] || return 0
+  # Finder may do what an app may not, and asks for a password where one is needed.
+  run_limited 120 osascript -e 'on run argv' -e 'set theApp to POSIX file (item 1 of argv) as alias' -e 'tell application "Finder" to delete theApp' -e 'end run' "$1" >/dev/null 2>&1
+  [ ! -e "$1" ]
+}
+remove_apps() {
+  local app apps stuck="" ls=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+  apps=$(our_apps)
+  while IFS= read -r app; do
+    [ -n "$app" ] || continue
+    if [ -x "$ls" ]; then "$ls" -u "$app" >/dev/null 2>&1; fi # forget which files it can open
+    remove_app "$app" || stuck=$app
+  done <<EOT
+$apps
+EOT
+  if [ -n "$stuck" ]; then say "STUCK $stuck"; say "macOS did not let Winepress remove its own app, which is here: $stuck"
+  elif [ -z "$apps" ]; then say "STUCK"; say "Everything is removed except the Winepress app itself, because macOS does not say where it is."
+  else say "Winepress was uninstalled."; fi
 }
 
 size_of() { # in kilobytes, of everything named
@@ -2003,18 +2104,98 @@ held_folder() { # the folder of game $1 if Winepress holds it, else nothing
   case "$root" in "$(abspath "$BOTTLES")/$b/drive_c/"*|"$BOTTLES/$b/drive_c/"*) printf '%s' "$root" ;; esac
 }
 uninstall_list() { # KEEP and REMOVE lines: what, kilobytes and where, with tabs in between
-  local g id root kb total=0
+  local g id root kb total=0 steam=0 dir name
+  while IFS= read -r dir; do
+    [ -n "$dir" ] || continue
+    steam=$((steam + $(size_of "$dir")))
+    while IFS=$TAB read -r name root; do
+      [ -n "$name" ] || continue
+      kb=$(size_of "$dir/steamapps/common/$root"); steam=$((steam - kb)); total=$((total + kb))
+      printf 'KEEP\t%s\t%s\tDownloaded in Steam. Moves to “Winepress Games” in your home folder\n' "$name" "$kb"
+    done <<EOT
+$(steam_games "$dir")
+EOT
+  done <<EOT
+$(steam_folders)
+EOT
   for g in "$GAMES"/*/; do
     [ -f "$g/path" ] || continue
     id=$(basename "$g"); root=$(held_folder "$id")
+    if [ "$id" = steam ] || in_steam "$root"; then continue; fi
     if [ -d "$root" ]; then kb=$(size_of "$root"); total=$((total + kb)); printf 'KEEP\t%s\t%s\tMoves to “Winepress Games” in your home folder\n' "$(get "$id" name)" "$kb"
     else printf 'KEEP\t%s\t0\tStays where it is\n' "$(get "$id" name)"; fi
   done
-  kb=$(($(size_of "$BOTTLES") - total)); [ $kb -ge 0 ] || kb=0
+  kb=$(($(size_of "$BOTTLES") - total - steam)); [ $kb -ge 0 ] || kb=0
+  while IFS= read -r dir; do [ -z "$dir" ] || steam=$((steam + $(size_of "$dir") - $(size_of "$dir/steamapps/common"))); done <<EOT
+$(old_steam)
+EOT
+  [ $steam -le 0 ] || printf 'REMOVE\tSteam for Windows\t%s\n' $steam
+  if [ -d "$KEPT" ]; then printf 'OLD\tGames kept by an earlier uninstall\t%s\n' "$(size_of "$KEPT")"; fi
   printf 'REMOVE\tWindows folders\t%s\n' $kb
   printf 'REMOVE\tGame engine\t%s\n' "$(size_of "$ENGINE" "$ROOT/tools")"
   printf 'REMOVE\tSettings, logs and caches\t%s\n' "$(size_of "$CACHE" "$LOGS" "$SPEED_DIR" "$GAMES" "$ROOT/incoming" "$HOME/Library/Caches/local.winepress" "$HOME/Library/WebKit/local.winepress")"
-  printf 'REMOVE\tThe Winepress app\t%s\n' "$(size_of "$(dirname "$HELPER")/../..")"
+  printf 'REMOVE\tThe Winepress app\t%s\n' "$(our_apps | { n=0; while IFS= read -r dir; do n=$((n + $(size_of "$dir"))); done; echo $n; })"
+}
+
+# Steam for Windows itself, as opposed to the games that were downloaded in it.
+is_steam() { # is_steam FOLDER
+  [ -n "$1" ] || return 1
+  [ -f "$1/steam.exe" ] || [ -f "$1/Steam.exe" ] || return 1
+  [ -f "$1/bin/steamservice.exe" ] || [ -f "$1/bin/SteamService.exe" ] || [ -f "$1/steamui.dll" ]
+}
+in_steam() { # whether FOLDER is that Steam or a part of it, such as its own helpers or games
+  local dir=$1
+  case "$dir" in "$BOTTLES"/*|"$(abspath "$BOTTLES")"/*) ;; *) return 1 ;; esac
+  while :; do
+    case "$dir" in */drive_c|/|.|'') return 1 ;; esac
+    if is_steam "$dir"; then return 0; fi
+    dir=$(dirname "$dir")
+  done
+}
+steam_folders() {
+  local file
+  find "$BOTTLES" -mindepth 5 -maxdepth 5 -path '*/drive_c/*' -iname steam.exe 2>/dev/null |
+    while IFS= read -r file; do if is_steam "$(dirname "$file")"; then dirname "$file"; fi; done
+}
+old_steam() { # what the uninstaller of an earlier version kept of Steam
+  local dir
+  for dir in "$KEPT"/*/; do
+    dir=${dir%/}
+    if is_steam "$dir"; then printf '%s\n' "$dir"; continue; fi
+    case "$dir" in "$KEPT/Steam"|"$KEPT/Steam "[0-9]*) if [ -d "$dir/steamapps" ] || [ -d "$dir/userdata" ]; then printf '%s\n' "$dir"; fi ;; esac
+  done
+}
+steam_games() { # steam_games STEAM-FOLDER: NAME, tab, folder in steamapps/common, a line each
+  local f name dir
+  for f in "$1/steamapps"/appmanifest_*.acf; do
+    case "$f" in */appmanifest_228980.acf|*'*'*) continue ;; esac # Steam's copy of Microsoft's parts
+    name=$(LC_ALL=C sed -n 's/^[[:space:]]*"name"[[:space:]]*"\(.*\)".*/\1/p' "$f" 2>/dev/null | head -1)
+    dir=$(LC_ALL=C sed -n 's/^[[:space:]]*"installdir"[[:space:]]*"\(.*\)".*/\1/p' "$f" 2>/dev/null | head -1)
+    case "$dir" in ''|.|..|*/*|*\\*) continue ;; esac
+    [ -n "$(ls -A "$1/steamapps/common/$dir" 2>/dev/null)" ] || continue
+    printf '%s\t%s\n' "${name:-$dir}" "$dir"
+  done
+}
+keep_steam_games() { # keep_steam_games STEAM-FOLDER: moves its games and their saves out, if any
+  local to n
+  [ -n "$(steam_games "$1")" ] || return 0
+  to=$(free_name "$KEPT_STEAM"); mkdir -p "$to" || return 1
+  for n in steamapps userdata "$SAVES"; do [ ! -d "$1/$n" ] || mv "$1/$n" "$to/" || return 1; done
+  for n in downloading temp shadercache; do rm -rf "${to:?}/steamapps/${n:?}"; done
+  KEPT_NOW=$to
+}
+forget_steam() {
+  local dir list; list=$(old_steam)
+  while IFS= read -r dir; do
+    [ -n "$dir" ] || continue
+    keep_steam_games "$dir" || return 1
+    rm -rf "${KEPT:?}/$(basename "${dir:?}")"
+  done <<EOT
+$list
+EOT
+  # A folder with nothing but the note in it would be one more thing to clean up.
+  if [ -d "$KEPT" ] && ! ls "$KEPT" | grep -qvx 'Read me.txt'; then rm -f "${KEPT:?}/Read me.txt" "${KEPT:?}/.DS_Store"; rmdir "${KEPT:?}" 2>/dev/null; fi
+  return 0
 }
 
 free_name() { # the first name like $1 that nothing has yet
@@ -2034,7 +2215,7 @@ keep_saves() { # keep_saves BOTTLE FOLDER: the player's own files, without what 
     mv "$user" "$to" || return 1
     cp "$BOTTLES/$1/user.reg" "$to/user.reg" 2>/dev/null
     rm -rf "${2:?}/${SAVES:?}/AppData/Local/Temp" "${2:?}/${SAVES:?}/Temp"
-    for kind in Local LocalLow Roaming; do rm -rf "${2:?}/${SAVES:?}/AppData/$kind/Microsoft"; done
+    for kind in Local LocalLow Roaming; do rm -rf "${2:?}/${SAVES:?}/AppData/$kind/Microsoft" "${2:?}/${SAVES:?}/AppData/$kind/Steam"; done
     find "${to:?}" -type l -exec rm -f {} + 2>/dev/null
     find "${to:?}" -mindepth 1 -depth -type d -empty -exec rmdir {} \; 2>/dev/null
     # Some games keep their progress in the registry. If neither that nor any file
@@ -2048,18 +2229,23 @@ keep_saves() { # keep_saves BOTTLE FOLDER: the player's own files, without what 
 }
 
 keep_games() {
-  local g other id root to b n steam="$BOTTLES/steam/drive_c/Program Files (x86)/Steam"
+  local g other id root to b n dir steamy=" "
   [ -d "$BOTTLES" ] || return 0
-  say "Moving your games to '$KEPT'..."
+  say "Looking after your games..."
   mkdir -p "$KEPT" || return 1
-  if [ -d "$steam/steamapps/common" ]; then
-    to=$(free_name "$KEPT/Steam"); mkdir -p "$to" || return 1
-    for n in steamapps userdata; do [ ! -d "$steam/$n" ] || mv "$steam/$n" "$to/" || return 1; done
-  fi
+  while IFS= read -r dir; do
+    [ -n "$dir" ] || continue
+    b=${dir#"$BOTTLES"/}; b=${b%%/*}; steamy="$steamy$b "; KEPT_NOW=""
+    keep_steam_games "$dir" || return 1
+    if [ -n "$KEPT_NOW" ]; then keep_saves "$b" "$KEPT_NOW" || return 1; fi
+  done <<EOT
+$(steam_folders)
+EOT
   for g in "$GAMES"/*/; do
     id=$(basename "$g")
     if [ ! -f "$g/path" ] || [ "$id" = steam ]; then continue; fi
     root=$(held_folder "$id"); to="$KEPT/$(folder_name "$id")"
+    if in_steam "$root"; then continue; fi
     if [ -d "$root" ]; then to=$(free_name "$to"); mv "$root" "$to" || return 1; fi
     b=$(get "$id" bottle default); b=${b:-default}; n=0
     for other in "$GAMES"/*/; do
@@ -2069,7 +2255,8 @@ keep_games() {
     if [ $n -eq 1 ] && [ -d "$BOTTLES/$b" ]; then keep_saves "$b" "$to" || return 1; fi
   done
   for b in $(cmd_bottles); do # what several games shared
-    if [ "$b" != steam ]; then keep_saves "$b" "$KEPT/Shared by several games" || return 1; fi
+    case "$steamy" in *" $b "*) continue ;; esac
+    keep_saves "$b" "$KEPT/Shared by several games" || return 1
   done
   if [ -n "$(ls -A "$KEPT")" ]; then
     printf '%s\n' "These are the games that you had in Winepress, with their saves." "To play one again, drag its folder into Winepress." > "$KEPT/Read me.txt"
@@ -2342,7 +2529,7 @@ Winepress $VERSION - run Windows games on a Mac
   winepress health                    look for anything that is wrong
   winepress repair                    set the engine up again; games stay
   winepress history                   what happened lately
-  winepress uninstall [--everything]  remove Winepress; your games move to a
+  winepress uninstall [--everything]  remove Winepress and Steam; your games move to a
                                       folder of their own unless you add
                                       --everything (--list shows it first)
 

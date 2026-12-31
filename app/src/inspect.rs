@@ -43,6 +43,7 @@ pub fn main(args: &[String]) -> i32 {
         ["icon", program, to] => return i32::from(crate::icon::icon(Path::new(program)).is_none_or(|i| fs::write(to, i).is_err())),
         ["crash", report] => println!("{}", fs::read_to_string(report).ok().and_then(|r| crate::icon::crash(&r)).unwrap_or_default()),
         ["args", line] => split_args(line).iter().for_each(|a| println!("{a}")),
+        ["original", app] => match original(app) { Some(path) => println!("{path}"), None => return 1 },
         ["trash", path] => {
             if let Err(e) = trash(Path::new(path)) {
                 eprintln!("Error: could not move to the Trash: {e}");
@@ -781,6 +782,26 @@ fn write_iso(from: &Path, to: &Path, layout: &str) -> std::io::Result<()> {
     }
     output.flush()
 }
+
+/// macOS runs an app that was never moved after its download from a hidden, read-only
+/// copy. This is the place of the real one.
+#[cfg(target_os = "macos")]
+fn original(app: &str) -> Option<String> {
+    use objc2_foundation::{NSString, NSURL};
+    use std::ffi::{c_char, c_void};
+    extern "C" { fn dlopen(file: *const c_char, how: i32) -> *mut c_void; fn dlsym(lib: *mut c_void, name: *const c_char) -> *mut c_void; }
+    unsafe {
+        let lib = dlopen(c"/System/Library/Frameworks/Security.framework/Security".as_ptr(), 1);
+        let find = dlsym(lib, c"SecTranslocateCreateOriginalPathForURL".as_ptr());
+        if lib.is_null() || find.is_null() { return None; }
+        let find: extern "C" fn(*const NSURL, *mut *mut c_void) -> *mut NSURL = std::mem::transmute(find);
+        let url = NSURL::fileURLWithPath(&NSString::from_str(app));
+        let real = objc2::rc::Retained::from_raw(find(&*url, std::ptr::null_mut()))?;
+        real.path().map(|p| p.to_string())
+    }
+}
+#[cfg(not(target_os = "macos"))]
+fn original(_: &str) -> Option<String> { None }
 
 /// Uses the system's own Trash, because macOS does not let programs write there.
 #[cfg(target_os = "macos")]
