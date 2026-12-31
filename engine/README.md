@@ -35,7 +35,8 @@ What is different (winepress.patch):
 - Passes that replace every pixel don't read the old ones from memory first. The GPU
   counts whether a pass really does so (`dxmt_overwrite.hpp`), and one that ever falls
   short is never trusted again. Pictures that are cleared next aren't written out.
-  (DXMT_KEEP_LOADS=1 turns the first off.)
+  The first is a trial and off unless DXMT_KEEP_LOADS=0 (Lean drawing in Winepress):
+  its pictures have not been checked on an Apple chip.
 - It is built for x86-64-v2 with link-time and profile-guided optimization.
 
 `source.tar.xz` is the complete modified source of these three DLLs. `build.py` builds
