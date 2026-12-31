@@ -4,7 +4,7 @@ use crate::pace::Fill;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Act { None, Close, Changed, Restart, Quit }
+pub enum Act { None, Close, Changed, Report, Restart, Quit }
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Row {
@@ -62,13 +62,11 @@ impl Menu {
             Row::Setting { key: "button", label: "Menu button", choices: choices(&[("on", "Always"), ("auto", "With the pointer"), ("off", "Hidden")]), live: true },
             Row::Heading("After a restart"),
             Row::Setting { key: "speed", label: "Picture size", choices: choices(&[("normal", "Full"), ("faster", "Smaller"), ("fastest", "Smallest")]), live: false },
+            Row::Setting { key: "native", label: "Full native resolution", choices: on_off(), live: false },
             Row::Setting { key: "quick", label: "Quick response", choices: choices(&[("on", "Automatic"), ("max", "Most"), ("off", "Off")]), live: false },
         ];
         if can("tune") {
             rows.push(Row::Setting { key: "tune", label: "Unreal tuning", choices: choices(&[("off", "Off"), ("light", "Light"), ("strong", "Strong"), ("max", "Maximum")]), live: false });
-        }
-        if can("upscale") {
-            rows.push(Row::Setting { key: "upscale", label: "Force MetalFX", choices: on_off(), live: false });
         }
         let mut list = vec![("auto".to_string(), "Automatic".to_string())];
         for (mode, name) in [("d3dmetal", "Apple D3DMetal"), ("dxmt", "Winepress engine"), ("dxvk", "DXVK"), ("d9vk", "D9VK"), ("wined3d", "WineD3D")] {
@@ -79,6 +77,7 @@ impl Menu {
         rows.push(Row::Setting { key: "boost", label: "Frame Boost", choices: choices(&[("off", "Off"), ("on", "Clean"), ("early", "Low delay")]), live: true });
         rows.push(Row::Setting { key: "sharp", label: "Winepress upscaler", choices: on_off(), live: true });
         rows.push(Row::Heading(""));
+        rows.push(Row::Button { label: "Take a report", act: Act::Report });
         rows.push(Row::Button { label: "Restart game", act: Act::Restart });
         rows.push(Row::Button { label: "Quit game", act: Act::Quit });
         let started = rows.iter().filter_map(|r| match r {
@@ -118,12 +117,13 @@ impl Menu {
             Row::Setting { key, choices, .. } => {
                 let to = (self.chosen(self.at) as isize + by).rem_euclid(choices.len() as isize) as usize;
                 if std::fs::write(self.folder.join(key), &choices[to].0).is_err() { return Act::None; }
-                let same = |a: &str, b: &str| a == b || (a.is_empty() && self.first(key) == b);
-                self.pending = self.started.iter().any(|(k, v)| !same(v, &read(&self.folder, k)));
+                let same = |k: &str, a: &str, b: &str| a == b || (a.is_empty() && self.first(k) == b);
+                self.pending = self.started.iter().any(|(k, v)| !same(k, v, &read(&self.folder, k)));
                 Act::Changed
             }
             Row::Button { act, .. } if !arrow => {
                 // Ending the game loses what was not saved, so that takes two presses.
+                if act == Act::Report { return act; }
                 if act != Act::Close && !self.sure { self.sure = true; return Act::None; }
                 if act != Act::Close {
                     let _ = std::fs::write(self.folder.join("request"), if act == Act::Quit { "quit" } else { "restart" });
@@ -204,7 +204,13 @@ mod tests {
         assert!(m.pending);
         m.press(-1, true);
         assert!(!m.pending, "back to where it started");
-        assert!(!m.rows.iter().any(|r| matches!(r, Row::Setting { key: "upscale", .. })));
+        go(&mut m, "native"); m.press(1, false);
+        assert_eq!(std::fs::read_to_string(d.join("native")).unwrap(), "on"); assert!(m.pending);
+        m.press(1, false); assert!(!m.pending);
+        m.at = m.rows.iter().position(|r| matches!(r, Row::Button { act: Act::Report, .. })).unwrap();
+        assert_eq!(m.press(1, true), Act::None);
+        assert_eq!(m.press(1, false), Act::Report, "at once: nothing is lost");
+        assert!(!d.join("request").exists());
         m.opened(); m.step(-1);
         assert_eq!(m.press(1, true), Act::None);
         assert_eq!(m.press(1, false), Act::None);
@@ -219,7 +225,7 @@ mod tests {
     #[test]
     fn steps_over_headings() {
         let d = folder("b");
-        let mut m = Menu::new(d.clone(), "dxmt", "upscale");
+        let mut m = Menu::new(d.clone(), "dxmt", "tune");
         for by in [1, -1] { for _ in 0..40 { m.step(by); assert!(!matches!(m.rows[m.at], Row::Heading(_))); } }
         std::fs::remove_dir_all(d).unwrap();
     }

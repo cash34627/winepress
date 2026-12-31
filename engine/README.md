@@ -26,6 +26,16 @@ What is different (winepress.patch):
 - Render targets and shadow maps whose other views only differ in sRGB no longer ask
   for views in any format. Apple's chips keep textures compressed only without that
   request, which saves memory traffic.
+- A draw's bindings are collected on the game's thread and travel as one packed command
+  per draw, instead of one command per slot. What was already made ready for this pass
+  isn't looked at again (`encodeBindings` in `dxmt_context.cpp`).
+- When many new shaders come at once, enough threads compile them. An object in the
+  world whose pipeline isn't compiled yet is left out for a few frames, where the whole
+  picture used to stand still for it. (DXMT_WAIT_FOR_PIPELINES=1 waits as before.)
+- Passes that replace every pixel don't read the old ones from memory first. The GPU
+  counts whether a pass really does so (`dxmt_overwrite.hpp`), and one that ever falls
+  short is never trusted again. Pictures that are cleared next aren't written out.
+  (DXMT_KEEP_LOADS=1 turns the first off.)
 - It is built for x86-64-v2 with link-time and profile-guided optimization.
 
 `source.tar.xz` is the complete modified source of these three DLLs. `build.py` builds

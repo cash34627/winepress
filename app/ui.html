@@ -100,7 +100,7 @@ progress:indeterminate::-webkit-progress-bar{background:transparent}
 .list>*{display:flex;align-items:center;gap:12px;min-height:44px;padding:7px 14px;position:relative}
 .list>*+*::before{content:"";position:absolute;top:0;left:14px;right:14px;height:.5px;background:var(--line)}
 .list>*>:first-child:not(svg){flex:1;min-width:0}
-.list .dim{font-size:12px;display:block;overflow-wrap:anywhere}
+.list .dim{font-size:12px;display:block;overflow-wrap:anywhere}.list .dim b{display:block;font-weight:600;color:var(--ink)}.list .dim b:empty{display:none}
 .list input[type=text]{width:min(300px,55%);text-align:left}
 .note{display:flex;gap:11px;align-items:flex-start;background:var(--card);border-radius:14px;padding:12px 14px;margin-top:18px}
 .note>svg{color:var(--warn);margin-top:1px;width:18px;height:18px}
@@ -323,6 +323,7 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
       <div data-page="tune" role="tabpanel" hidden>
       <div class="group" style="margin-top:20px"><h2>Picture and Speed</h2><div class="list">
         <label><span>Picture size</span><select id="sSpeed"><option value="normal">Full</option><option value="faster">Smaller, faster</option><option value="fastest">Smallest, fastest</option></select></label>
+        <label><span>Full native resolution<span class="dim">Lets the game’s own menu offer every pixel of your screen, in place of Picture size. Up to four times the work for the graphics chip, so expect fewer frames at the highest setting.</span></span><input id="sNative" type="checkbox"></label>
         <label id="tuneRow"><span>Unreal tuning<span class="dim">Turns down shadows, fog and plants that cost the most</span></span><select id="sTune"><option value="off">Off</option><option value="light">Light</option><option value="strong">Strong</option><option value="max">Maximum</option></select></label>
         <label><span>Frame rate limit</span><select id="sLimit"><option value="0">Off</option><option>30</option><option>40</option><option>60</option><option>90</option><option>120</option></select></label>
         <label><span>Quick response<span class="dim">Less delay between your hands and the screen. Most can cost a few FPS. Applies at the next start.</span></span><select id="sQuick"><option value="off">Off</option><option value="on">Automatic</option><option value="max">Most</option></select></label>
@@ -347,8 +348,7 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
 
       <div class="group"><h2>Experimental</h2><div class="list">
         <label><span>Frame Boost<span class="dim">Shows made pictures between the game’s own, up to what your screen can show. The game itself draws a few less. It starts at 30 FPS; below that it would look and feel worse.</span></span><select id="sBoost"><option value="off">Off</option><option value="on">Clean</option><option value="early">Low delay</option></select></label>
-        <label><span>Winepress upscaler<span class="dim">The game draws a smaller picture, which is faster, and Winepress enlarges it to every pixel your screen has, with Apple’s MetalFX.</span></span><input id="sSharp" type="checkbox"></label>
-        <label id="upscaleRow"><span>Force MetalFX<span class="dim">The same with Apple’s MetalFX, for games without DLSS. Uses DirectX 11.</span></span><input id="sUpscale" type="checkbox"></label>
+        <label><span>Winepress upscaler<span class="dim">The game draws a smaller picture, which is faster. Winepress cleans, sharpens and enlarges it to every pixel your screen has, with Apple’s MetalFX. It also takes noise out, if that costs no frames.<b id="upState"></b></span></span><input id="sSharp" type="checkbox"></label>
         <label class="metal"><span>MetalFX in place of DLSS<span class="dim">Only for games with DLSS, macOS 26 or newer</span></span><input id="sMetalfx" type="checkbox"></label>
         <label class="metal"><span>Ray tracing<span class="dim">Already on for M3 and newer</span></span><input id="sDxr" type="checkbox"></label>
       </div></div>
@@ -382,7 +382,7 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
       <p class="dim" id="healthText" style="margin-top:6px" role="status"></p>
       <div class="group"><div class="list" id="checks"></div></div>
       <div class="group"><h2>If a game still does not work</h2><div class="list">
-        <div><span>Report<span class="dim">What is wrong, what works, and the latest logs, without your name</span></span><button id="report" class="push">Copy</button><button id="saveReport" class="push">Save…</button></div>
+        <div><span>Report<span class="dim">What is wrong, what works, and the latest logs, without your name<b id="inGame"></b></span></span><button id="report" class="push">Copy</button><button id="saveReport" class="push">Save…</button></div>
         <div><span>Repair the engine<span class="dim">Sets Windows and the graphics engines up again. Your games and saves stay.</span></span><button id="repair" class="push">Repair…</button></div>
       </div></div>
       <div class="group" id="historyGroup" hidden><h2>Lately</h2><div class="list" id="history"></div></div>
@@ -588,8 +588,12 @@ async function showPrograms() { // lets a wrong guess be corrected
   $('sProgram').replaceChildren(...p.all.map(f => new Option(f.split('/').pop(), f, false, f === p.now)));
   $('programRow').hidden = false;
 }
-const forced = g => g.upscalable && g.upscale === 'on';
-const modeOf = g => forced(g) ? 'dxmt' : g.mode && g.mode !== 'auto' ? g.mode : g.auto;
+const upscalerOf = g => { // whether it is on, and what it did or does
+  if (g.overlay === 'off' || g.sharp !== 'on') return ['Upscaler off', 'Off'];
+  const said = (g.upscaler || '').replace(/^Upscaler /, '');
+  return ['Upscaler on', !said || said === 'off' ? 'On, from the next start' : (running.has(g.id) ? 'Now ' : 'Last time ') + said];
+};
+const modeOf = g => g.mode && g.mode !== 'auto' ? g.mode : g.auto;
 const bestFps = g => { const f = (g.results || '').split('\n').filter(Boolean).map(l => +l.split(' ')[1]); return f.length ? Math.max(...f) : 0; };
 function draw() {
   const find = $('find').value.trim().toLowerCase(), shown = sorted(games.filter(g => g.name.toLowerCase().includes(find)));
@@ -633,7 +637,7 @@ function draw() {
   drawPlan(g); drawSessions(g);
   $('gTile').replaceWith(Object.assign(tile(g), {id: 'gTile'}));
   $('gName').textContent = g.name;
-  $('gInfo').textContent = [API[g.api] || 'Graphics not detected', {x64: '64-bit', x86: '32-bit'}[g.arch], MODES[modeOf(g)]].filter(Boolean).join(' · ');
+  $('gInfo').textContent = [API[g.api] || 'Graphics not detected', {x64: '64-bit', x86: '32-bit'}[g.arch], MODES[modeOf(g)], upscalerOf(g)[0]].filter(Boolean).join(' · ');
   const warning = g.anticheat ? g.anticheat + ' blocks this kind of software, so online play will most likely not work.'
     : g.api === 'dx12' && !modes.includes('d3dmetal') ? 'DirectX 12 games need macOS 15 or newer.' : '';
   $('gWarn').hidden = !warning; $('gWarnText').textContent = warning;
@@ -653,8 +657,8 @@ function draw() {
     : g.way === 'try12' ? 'Next time Apple’s engine gets its turn with this game, and Winepress keeps whichever is faster.'
     : 'Winepress looks at your Mac and the game before the start, then learns from every session. It aims for 60 FPS.';
   drawResults(g);
-  $('sMode').value = forced(g) ? 'dxmt' : g.mode || 'auto'; $('sMode').disabled = forced(g);
-  $('sSpeed').value = g.speed || 'normal'; $('upscaleRow').hidden = !g.upscalable; $('sUpscale').checked = forced(g);
+  $('sMode').value = g.mode || 'auto'; $('upState').textContent = upscalerOf(g)[1] + '.';
+  $('sSpeed').value = g.speed || 'normal'; $('sSpeed').disabled = g.native === 'on'; $('sNative').checked = g.native === 'on';
   $('sMode').options[0].textContent = 'Automatic (' + MODES[g.auto] + ')';
   for (const o of $('sMode').options) o.disabled = o.value !== 'auto' && !modes.includes(o.value);
   $('sHud').checked = g.hud === 'on'; $('sDxr').checked = g.dxr === 'on'; $('sMetalfx').checked = g.metalfx === 'on';
@@ -662,8 +666,8 @@ function draw() {
 }
 $('find').oninput = () => { if (view !== 'library') { selected = null; view = 'library'; } draw(); };
 const PRESETS = {quality: 'normal off off off', balanced: 'faster light off off', fast: 'fastest strong off off'};
-const preset = g => /^[1-4]$/.test(g.pilot) ? 'auto' : Object.keys(PRESETS).find(p => PRESETS[p] === [g.speed || 'normal', g.tune || 'off', g.boost || 'off', g.sharp || 'off'].join(' ') && g.upscale !== 'on');
-const SIZES = {normal: 'full picture', faster: 'smaller picture', fastest: 'smallest picture'};
+const preset = g => /^[1-4]$/.test(g.pilot) ? 'auto' : Object.keys(PRESETS).find(p => PRESETS[p] === [g.speed || 'normal', g.tune || 'off', g.boost || 'off', g.sharp || 'off'].join(' '));
+const SIZES = {normal: 'full picture', faster: 'smaller picture', fastest: 'smallest picture', native: 'full native resolution'};
 function limitedBy(g) { // what the last session was waiting for
   const [gpu, cpu, swap] = (g.load || '').split(' ').map(Number);
   if (!(gpu > 0)) return '';
@@ -680,7 +684,7 @@ function drawResults(g) { // one line per combination of settings that was playe
   const all = (g.results || '').split('\n').filter(Boolean).map(l => {
     const [setup, typical, low] = l.split(' '), [mode, speed, tune, upscale, ...extra] = setup.split('.'), boost = extra.includes('boost') ? 'on' : extra.includes('early') ? 'early' : 'off', sharp = extra.includes('sharp');
     return {setup, typical: +typical, low: +low, text: [MODES[mode] || mode, SIZES[speed], tune !== 'off' && tune + ' tuning', upscale === 'metalfx' && 'MetalFX', boost !== 'off' && 'Frame Boost' + (boost === 'early' ? ' (low delay)' : ''), sharp && 'upscaler'].filter(Boolean).join(', '),
-      now: mode === modeOf(g) && speed === (g.speed || 'normal') && tune === (g.tune || 'off') && (upscale === 'metalfx') === forced(g) && boost === (g.boost || 'off') && sharp === (g.sharp === 'on')};
+      now: mode === modeOf(g) && speed === (g.native === 'on' ? 'native' : g.speed || 'normal') && tune === (g.tune || 'off') && upscale !== 'metalfx' && boost === (g.boost || 'off') && sharp === (g.sharp === 'on')};
   }).sort((a, b) => b.typical - a.typical);
   $('noResults').hidden = all.length > 0 || sessionsOf(g).length > 0; $('comboGroup').hidden = !all.length;
   $('limitedBy').textContent = limitedBy(g); $('limitedBy').hidden = !limitedBy(g);
@@ -700,7 +704,7 @@ function drawPlan(g) { // what Winepress makes of this Mac and this game, and wh
   $('planGroup').hidden = !rows.length;
   $('plan').replaceChildren(...rows.filter(([t]) => auto || t !== 'Picture' && t !== 'Memory').map(([title, text]) => {
     if (title === 'Picture' && g['plan.level'] && g.pilot !== g['plan.level']) text = LEVELS[g.pilot] + ' Learned from your sessions.';
-    if (title === 'Engine' && (forced(g) || g.mode && g.mode !== 'auto')) text = MODES[modeOf(g)] + ', as you chose.';
+    if (title === 'Engine' && g.mode && g.mode !== 'auto') text = MODES[modeOf(g)] + ', as you chose.';
     return make('div', {}, symbol(PLAN_ICONS[title] || 'note'), make('span', {}, make('b', {textContent: title}), text));
   }));
 }
@@ -798,9 +802,6 @@ async function nextStep(id, name, out) {
     if (!await ask(name + ' needs something else', 'It is missing ' + list + '. Winepress can download and install it, then start the game again.', [['Install and Play', true, true], ['Not Now', false]])) return false;
     status('Installing ' + list + '. This can take a few minutes…');
     args = ['fix', id];
-  } else if (/^PLAIN$/m.test(out)) {
-    if (!await ask(name + ' stopped right away', 'It may not support DirectX 11, which Force MetalFX needs. Turn Force MetalFX off and try again?', [['Turn Off and Play', true, true], ['Not Now', false]])) return false;
-    args = ['set', id, 'upscale', 'off'];
   } else if (other && modes.includes(other[1])) {
     if (!await ask(name + ' stopped right away', (why ? why + ' ' : '') + 'Try it with ' + MODES[other[1]] + ' instead?', [['Try ' + MODES[other[1]], true, true], ['Not Now', false]])) return false;
     args = ['set', id, 'mode', other[1]];
@@ -949,7 +950,7 @@ $('sArgs').onchange = e => save('args', e.target.value);
 $('sProgram').onchange = e => { icons.delete(selected); save('program', e.target.value); };
 $('sMode').onchange = e => save('mode', e.target.value);
 for (const [id, key] of [['sSpeed', 'speed'], ['sTune', 'tune'], ['sLimit', 'limit'], ['sBoost', 'boost'], ['sQuick', 'quick'], ['sButton', 'button']]) $(id).onchange = e => save(key, e.target.value);
-for (const [id, key] of [['sHud', 'hud'], ['sSharp', 'sharp'], ['sSync', 'sync'], ['sFps', 'fps'], ['sOverlay', 'overlay'], ['sDxr', 'dxr'], ['sMetalfx', 'metalfx'], ['sUpscale', 'upscale']]) $(id).onchange = e => save(key, e.target.checked ? 'on' : 'off');
+for (const [id, key] of [['sHud', 'hud'], ['sSharp', 'sharp'], ['sSync', 'sync'], ['sFps', 'fps'], ['sOverlay', 'overlay'], ['sDxr', 'dxr'], ['sMetalfx', 'metalfx'], ['sNative', 'native']]) $(id).onchange = e => save(key, e.target.checked ? 'on' : 'off');
 for (const b of $('presets').children) b.onclick = () => change(['preset', selected, b.dataset.preset]);
 async function checkUp() { // what else slows games down right now
   const r = await run(['checkup']), found = [];
@@ -978,6 +979,8 @@ async function health() {
   const rows = r.out.split('\n').map(l => l.split('\t')).filter(l => l.length > 2), open = rows.filter(l => l[0] === 'bad' || l[0] === 'warn');
   count(open.length);
   $('healthText').textContent = !rows.length ? 'The check did not work. Try again.' : open.length ? (open.length === 1 ? 'One thing needs' : open.length + ' things need') + ' a look.' : 'Everything works.';
+  const taken = games.filter(g => g.reported).sort((a, b) => b.reported - a.reported)[0];
+  $('inGame').textContent = taken ? 'With the one taken in ' + taken.name + ', ' + ago(taken.reported) + '.' : 'Tip: “Take a report” in the menu inside a game adds how your Mac and the engine did there.';
   const rank = {bad: 0, warn: 1, note: 2, ok: 3};
   $('checks').replaceChildren(...rows.sort((a, b) => rank[a[0]] - rank[b[0]]).map(([state, title, detail, action]) => {
     const s = symbol(state), row = make('div', {}, s, make('span', {}, title, make('span', {className: 'dim', textContent: detail})));

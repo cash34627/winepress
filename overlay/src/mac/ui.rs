@@ -1,7 +1,7 @@
 //! Shows the menu and the frame rate over the game, and takes the keyboard and
 //! mouse while the menu is open.
 use super::sys::{at_once, now, set_picture, Obj, Point, Rect};
-use super::{boost, lock, note, setup, GAME, HZ, LAYER};
+use super::{boost, lock, report, note, setup, GAME, HZ, LAYER};
 use crate::button::{self, Button, Done, Show, Side};
 use crate::menu::{Act, Menu};
 use crate::paint;
@@ -211,9 +211,12 @@ fn status() -> String {
     let speed = if shown > game + 2.0 { format!("{game:.0} › {shown:.0} FPS") } else { format!("{game:.0} FPS") };
     let mode = match setup().mode.as_str() { "d3dmetal" => "D3DMetal", "dxmt" => "Winepress", "dxvk" => "DXVK", "d9vk" => "D9VK", _ => "WineD3D" };
     let size = super::way();
+    // The upscaler's own line below says what it makes of that.
+    let size = size.rsplit_once(" › ").filter(|_| boost::enlarged().is_some()).map_or(size.clone(), |s| s.0.to_string());
     if size == "-" { format!("{speed} · {mode}") } else { format!("{speed} · {mode} · {size}") }
 }
 
+fn upscaler(up: &(String, Option<bool>)) -> (&str, Option<bool>) { (&up.0, up.1) }
 fn rates() -> Vec<f32> { lock(&GAME).as_ref().map(|m| m.rates()[m.rates().len().saturating_sub(40)..].to_vec()).unwrap_or_default() }
 
 fn remark() -> String {
@@ -246,7 +249,9 @@ unsafe fn open(s: &mut State) -> bool {
     let scale = ((bounds.size.h - 16.0) / h).min((bounds.size.w - 16.0) / w).min(1.0);
     if scale < 0.3 { return false; }
     let (Some(panel), Some(arrow)) = (new_layer(), new_layer()) else { return false };
-    let picture = paint::menu(font, menu, &status(), &remark(), &rates(), 2.0);
+    let up = boost::upscaler();
+    let up = (up.text(), up.working());
+    let picture = paint::menu(font, menu, &status(), upscaler(&up), &remark(), &rates(), 2.0);
     let pointer = (w as f32 / 2.0, 92.0);
     at_once(|| {
         let _: () = msg_send![&*panel, setZPosition: 1000.0f64];
@@ -276,7 +281,9 @@ unsafe fn close(s: &mut State) {
 
 fn redraw(s: &State) {
     let (Some(o), Some(m), Some(f)) = (&s.open, &s.menu, &s.font) else { return };
-    let picture = paint::menu(f, m, &status(), &remark(), &rates(), 2.0);
+    let up = boost::upscaler();
+    let up = (up.text(), up.working());
+    let picture = paint::menu(f, m, &status(), upscaler(&up), &remark(), &rates(), 2.0);
     at_once(|| { set_picture(&o.panel, &picture); });
 }
 fn step(s: &mut State, by: isize) { if let Some(m) = s.menu.as_mut() { m.step(by); } redraw(s); }
@@ -286,7 +293,10 @@ fn press(s: &mut State, by: isize, arrow: bool) -> Act {
     redraw(s);
     act
 }
-unsafe fn finish(s: &mut State, act: Act) { if matches!(act, Act::Close | Act::Restart | Act::Quit) { close(s); } }
+unsafe fn finish(s: &mut State, act: Act) {
+    if matches!(act, Act::Close | Act::Restart | Act::Quit | Act::Report) { close(s); }
+    if act == Act::Report { report::begin(); } // of the game, not of the menu
+}
 
 unsafe fn move_pointer(s: &mut State, dx: f64, dy: f64) {
     let Some(menu) = s.menu.as_mut() else { return };
@@ -316,16 +326,20 @@ pub fn tick() {
     boost::balance(game);
     super::note_boost(game);
     super::trace(game);
+    report::tick();
+    boost::tell();
     let Some(layer) = lock(&LAYER).clone() else { return };
     super::tell_away();
     unsafe {
         show_button(s, &layer);
-        if !live.fps {
+        let said = report::message();
+        if !live.fps && said.is_none() {
             if let Some((l, _)) = s.counter.take() { at_once(|| { let _: () = msg_send![&*l, removeFromSuperlayer]; }); }
             return;
         }
         let shown = boost::shown();
         let text = if shown > game + 2.0 { format!("{game:.0} › {shown:.0} FPS") } else { format!("{game:.0} FPS") };
+        let text = said.unwrap_or_else(|| match boost::upscaler().working() { Some(true) => text + " · Upscaler on", Some(false) => text + " · Upscaler off", None => text + " · Upscaler idle" });
         if s.counter.is_none() { s.counter = new_layer().map(|l| (l, String::new())); }
         let font = s.font.get_or_insert_with(paint::font);
         let Some((l, old)) = s.counter.as_mut() else { return };

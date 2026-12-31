@@ -1,6 +1,7 @@
 //! The part that touches macOS. Everything is looked up while running, so this
 //! library loads into any program and does nothing where it has no business.
 mod boost;
+mod report;
 mod sys;
 mod ui;
 
@@ -109,6 +110,7 @@ unsafe extern "C-unwind" fn next_drawable(this: *mut AnyObject, sel: Sel) -> *mu
     let original = NEXT.get().expect("set before use");
     if boost::is_ours(this) { return original(this, sel); }
     guarded(|| before_frame(this));
+    if this == LAYER_AT.load(Relaxed) { report::frame(); }
     let asked = now();
     let got = original(this, sel);
     if !got.is_null() {

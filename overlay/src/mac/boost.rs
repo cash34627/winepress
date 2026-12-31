@@ -5,8 +5,8 @@
 use super::sys::{at_once, now, ns_string, sleep_until, text_of, urgent, Obj, Rect, Size};
 use super::{boost_on, lock, note, wanted, FILL, LAYER, SHARP};
 use crate::metal;
-use crate::pace::{Fill, Frame, Grid, Guard, Meter, Pacer, Ring, Run, Show, SLOTS};
-use crate::plan::{kind, params, Image, Kind, Plan, Step, ENLARGE, SHADERS};
+use crate::pace::{Fill, Frame, Grid, Guard, Meter, Pacer, Ring, Run, Show, Worth, SLOTS};
+use crate::plan::{kind, params, Image, Kind, Plan, Step, ENLARGE, REFINE, SHADERS};
 use block2::RcBlock;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
@@ -47,7 +47,28 @@ static LARGE: AtomicU64 = AtomicU64::new(0);
 pub fn enlarged() -> Option<(u64, u64)> { let v = LARGE.load(Relaxed); (v != 0 && VISIBLE.load(Relaxed)).then_some((v >> 32, v & 0xffff_ffff)) }
 fn say_size(input: (usize, usize), output: (usize, usize)) {
     FULL.store(output == input, Relaxed);
+    SMALL.store((input.0 as u64) << 32 | input.1 as u64, Relaxed);
     LARGE.store(if output == input { 0 } else { (output.0 as u64) << 32 | output.1 as u64 }, Relaxed);
+}
+/// Whether the upscaler takes noise out as well, and what is known about that.
+static CLEAN: AtomicBool = AtomicBool::new(false);
+static WORTH: Mutex<Option<Worth>> = Mutex::new(None);
+/// Whether this Mac enlarges with MetalFX.
+static APPLE: AtomicBool = AtomicBool::new(false);
+/// The size that goes into the upscaler, like LARGE.
+static SMALL: AtomicU64 = AtomicU64::new(0);
+
+/// How the upscaler is doing, for everyone who asks.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Upscaler { Off, Broken, Waiting, Restart, Full, On { from: (u64, u64), to: (u64, u64), apple: bool, clean: Option<bool> } }
+pub fn upscaler() -> Upscaler {
+    if !SHARP.load(Relaxed) { return Upscaler::Off; }
+    if lock(&BROKEN).is_some() { return Upscaler::Broken; }
+    if CAPTURED.load(Relaxed) == 0 { return if lock(&ASKED).is_some_and(|t| now() - t > 4.0) { Upscaler::Restart } else { Upscaler::Waiting }; }
+    if FULL.load(Relaxed) { return Upscaler::Full; }
+    let Some(to) = enlarged() else { return Upscaler::Waiting };
+    let from = SMALL.load(Relaxed);
+    Upscaler::On { from: (from >> 32, from & 0xffff_ffff), to, apple: APPLE.load(Relaxed), clean: lock(&WORTH).as_ref().and_then(|w| w.settled()) }
 }
 static COSTS: AtomicBool = AtomicBool::new(false);
 static BROKEN: Mutex<Option<String>> = Mutex::new(None);
@@ -82,7 +103,6 @@ pub fn note_text() -> String {
     if on && resting() && !sharp { return "Measuring the game without Frame Boost first.".into(); }
     let waited = lock(&ASKED).is_some_and(|t| now() - t > 4.0);
     if CAPTURED.load(Relaxed) == 0 { return if waited { format!("{what} needs a restart, or Graphics set to DXMT.") } else { String::new() }; }
-    if sharp && FULL.load(Relaxed) { return "The upscaler works after a restart, once the game draws a smaller picture.".into(); }
     if !on { return String::new(); }
     if MAKING.load(Relaxed) { String::new() }
     else { "Frame Boost is waiting: the game keeps up by itself.".into() }
@@ -212,6 +232,7 @@ unsafe fn enlarge(buffer: &AnyObject, drawable: &AnyObject) -> Result<(), String
     if direct.levels.as_ref().is_none_or(|l| l.plan.input != (size.0 as u32, size.1 as u32) || l.plan.output != (output.0 as u32, output.1 as u32)) {
         direct.levels = Some(Levels::small(&device, (size.0, size.1), output, format).ok_or("no memory")?);
     }
+    CLEAN.store(lock(&WORTH).get_or_insert_default().frame(now()), Relaxed);
     // On the game's own thread it must not wait for the screen where the game does not.
     follow_sync(&top, super::FREE.load(Relaxed));
     let into: Option<Retained<AnyObject>> = msg_send![&*top, nextDrawable];
@@ -345,11 +366,13 @@ struct Levels {
     plan: Plan,
     luma: Vec<Vec<Obj>>, rest: Vec<Obj>, learned: [u64; SLOTS],
     motion: Vec<[Obj; 4]>, motion_of: (u64, u64),
-    chosen: [Obj; 2], made: Obj, large: Obj, blank: Obj,
+    chosen: [Obj; 2], made: Obj, clean: Obj, blank: Obj,
     /// The finest motion of the two pictures before.
     past: [Obj; 2],
     /// Apple's way to enlarge a picture, where this Mac has it.
     fx: Option<Obj>,
+    /// Where MetalFX draws if it cannot draw to the screen's own picture.
+    large: OnceLock<Option<Obj>>,
 }
 #[derive(Default)]
 struct Worker {
@@ -689,7 +712,7 @@ unsafe fn metalfx(device: &AnyObject, input: (usize, usize), output: (usize, usi
     let _: () = msg_send![&*d, setColorProcessingMode: PERCEPTUAL];
     let scaler: Option<Retained<AnyObject>> = msg_send![&*d, newSpatialScalerWithDevice: device];
     let scaler = scaler?;
-    for s in [sel!(setColorTexture:), sel!(setOutputTexture:), sel!(setInputContentWidth:), sel!(setInputContentHeight:), sel!(outputTextureUsage), sel!(encodeToCommandBuffer:)] {
+    for s in [sel!(setColorTexture:), sel!(setOutputTexture:), sel!(setInputContentWidth:), sel!(setInputContentHeight:), sel!(colorTextureUsage), sel!(outputTextureUsage), sel!(encodeToCommandBuffer:)] {
         let there: bool = msg_send![&*scaler, respondsToSelector: s];
         if !there { return None; }
     }
@@ -697,11 +720,12 @@ unsafe fn metalfx(device: &AnyObject, input: (usize, usize), output: (usize, usi
     let _: () = msg_send![&*scaler, setInputContentHeight: input.1];
     Some(Obj(scaler))
 }
-/// Where enlarged pictures go before they are sharpened.
-unsafe fn large_for(device: &AnyObject, fx: &Option<Obj>, output: (usize, usize), format: usize) -> Option<Obj> {
-    let needs: usize = match fx { Some(f) => msg_send![&**f, outputTextureUsage], None => 0 };
+/// Where a picture is cleaned and sharpened before it is enlarged.
+unsafe fn clean_for(device: &AnyObject, fx: &Option<Obj>, input: (usize, usize), format: usize) -> Option<Obj> {
+    let needs: usize = match fx { Some(f) => msg_send![&**f, colorTextureUsage], None => 0 };
+    APPLE.store(fx.is_some(), Relaxed);
     note(if fx.is_some() { "The upscaler uses MetalFX" } else { "The upscaler uses FidelityFX" });
-    new_texture(device, (output.0, output.1, format), 1 | 4 | needs)
+    new_texture(device, (input.0, input.1, format), 1 | 4 | needs)
 }
 
 impl Levels {
@@ -723,8 +747,8 @@ impl Levels {
         let past = [one(plan.chosen_size(), RGBA16F)?, one(plan.chosen_size(), RGBA16F)?];
         let (made, blank) = (one(plan.input, format)?, one((1, 1), R8)?);
         let fx = metalfx(device, input, output, format);
-        let large = if input == output { one(plan.output, format)? } else { large_for(device, &fx, output, format)? };
-        Some(Levels { plan, luma, rest, learned: [0; SLOTS], motion, motion_of: (0, 0), chosen, made, large, blank, past, fx })
+        let clean = if input == output { blank.clone() } else { clean_for(device, &fx, input, format)? };
+        Some(Levels { plan, luma, rest, learned: [0; SLOTS], motion, motion_of: (0, 0), chosen, made, clean, blank, past, fx, large: OnceLock::new() })
     }
 
     /// Only what enlarging one picture takes.
@@ -732,9 +756,9 @@ impl Levels {
         let plan = Plan::new((input.0 as u32, input.1 as u32), (output.0 as u32, output.1 as u32));
         let blank = new_texture(device, (1, 1, R8), 1 | 4)?;
         let fx = metalfx(device, input, output, format);
-        let large = large_for(device, &fx, output, format)?;
+        let clean = clean_for(device, &fx, input, format)?;
         let past = [blank.clone(), blank.clone()];
-        Some(Levels { past, fx, plan, luma: vec![], rest: vec![], learned: [0; SLOTS], motion: vec![], motion_of: (0, 0), chosen: [blank.clone(), blank.clone()], made: blank.clone(), large, blank })
+        Some(Levels { past, fx, plan, luma: vec![], rest: vec![], learned: [0; SLOTS], motion: vec![], motion_of: (0, 0), chosen: [blank.clone(), blank.clone()], made: blank.clone(), clean, blank, large: OnceLock::new() })
     }
 
     unsafe fn run<'a>(&self, tools: &Tools, buffer: &AnyObject, steps: &[Step], t: f32, look: impl Fn(Image) -> Look<'a>) -> Result<(), String> {
@@ -748,7 +772,7 @@ impl Levels {
                 (_, Image::Past { back }) => self.past[back as usize].clone(),
                 (_, Image::Chosen { smooth }) => self.chosen[smooth as usize].clone(),
                 (_, Image::Made) => self.made.clone(),
-                (_, Image::Large) => self.large.clone(),
+                (_, Image::Clean) => self.clean.clone(),
                 _ => self.blank.clone(),
             })
         };
@@ -756,15 +780,57 @@ impl Levels {
             let from = [get(s.cur), get(s.prev), get(s.motion), get(s.back), get(s.mask)];
             let into = get(s.into).ok_or("no target")?;
             if let (ENLARGE, Some(fx), Some(picture)) = (s.shader, &self.fx, &from[0]) {
+                // Straight to the screen where it may: with 5 million pixels each copy counts.
+                let needs: usize = msg_send![&**fx, outputTextureUsage];
+                let (kept, usage): (usize, usize) = (msg_send![&*into, storageMode], msg_send![&*into, usage]);
+                const PRIVATE: usize = 2;
+                let fits = kept == PRIVATE && usage & needs == needs;
+                let target = if fits { Some(into.clone()) } else {
+                    self.large.get_or_init(|| {
+                        let device: Option<Retained<AnyObject>> = msg_send![&*into, device];
+                        new_texture(&*device?, size_of(&into), 1 | 4 | needs)
+                    }).clone()
+                }.ok_or("no memory")?;
+                note(if fits { "The upscaler draws straight to the screen" } else { "The upscaler draws beside the screen" });
                 let _: () = msg_send![&**fx, setColorTexture: &**picture];
-                let _: () = msg_send![&**fx, setOutputTexture: &*into];
+                let _: () = msg_send![&**fx, setOutputTexture: &*target];
                 let _: () = msg_send![&**fx, encodeToCommandBuffer: buffer];
+                if !fits {
+                    let blit: Option<Retained<AnyObject>> = msg_send![buffer, blitCommandEncoder];
+                    let blit = blit.ok_or("no encoder")?;
+                    let _: () = msg_send![&*blit, copyFromTexture: &*target, toTexture: &*into];
+                    let _: () = msg_send![&*blit, endEncoding];
+                }
                 continue;
             }
+            let t = if s.shader == REFINE { CLEAN.load(Relaxed) as u8 as f32 } else { t };
             // MetalFX sharpens a little by itself.
-            let sharpness = if self.fx.is_some() { 0.55f32 } else { 0.75 };
+            let sharpness = if self.fx.is_some() { 0.8f32 } else { 1.0 };
             tools.pass(buffer, s.shader, from.each_ref().map(|f| f.as_ref()), &into, params(s, t, sharpness))?;
         }
         Ok(())
     }
+}
+
+impl Upscaler {
+    /// On, off, or on without an effect.
+    pub fn working(&self) -> Option<bool> { match self { Upscaler::Off => Some(false), Upscaler::On { .. } => Some(true), _ => None } }
+    pub fn text(&self) -> String {
+        match self {
+            Upscaler::Off => "Upscaler off".into(),
+            Upscaler::Broken => "Upscaler on, but this game does not allow it".into(),
+            Upscaler::Waiting => "Upscaler on, getting ready".into(),
+            Upscaler::Restart => "Upscaler on after a restart".into(),
+            Upscaler::Full => "Upscaler on, but the game fills the screen by itself".into(),
+            Upscaler::On { from, to, apple, clean } => format!("Upscaler on: {}×{} › {}×{}, {}, denoiser {}", from.0, from.1, to.0, to.1, if *apple { "MetalFX" } else { "FSR" }, match clean { Some(true) => "on", Some(false) => "off", None => "testing" }),
+        }
+    }
+}
+
+/// Leaves a line for the Winepress app about what the upscaler does.
+pub fn tell() {
+    static SAID: Mutex<String> = Mutex::new(String::new());
+    if CAPTURED.load(Relaxed) == 0 && super::LAYER_AT.load(Relaxed).is_null() { return; }
+    let (now, mut said) = (upscaler().text(), lock(&SAID));
+    if *said != now && std::fs::write(super::setup().folder.join("upscaler"), &now).is_ok() { *said = now; }
 }

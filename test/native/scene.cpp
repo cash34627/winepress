@@ -75,8 +75,20 @@ int main(int c,char**v){
  ID3D11ShaderResourceView*nul[10]={};UINT zero[3]={};
  auto vp=[&](float x,float y,float w,float h){D3D11_VIEWPORT p={x,y,w,h,0,1};X->RSSetViewports(1,&p);D3D11_RECT r={(LONG)x,(LONG)y,(LONG)(x+w),(LONG)(y+h)};X->RSSetScissorRects(1,&r);};
  auto M=[&](const Obj&o,float a){float s=o.s,ca=cosf(o.a+a),sa=sinf(o.a+a);M4 r={{ca*s,sa*s,0,0,-sa*s,ca*s,0,0,0,0,s,0,o.x,o.y,o.z,1}};return r;};
+ if(getenv("TRAP")){ // a draw that fills its target for 40 frames and then only half of it: the rest must keep what was there
+  const int Z=256;Tex t=tex(Z,Z,DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM,RS),g=tex(Z,Z,DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM,RS);float green[4]={0,1,0,1};X->ClearRenderTargetView(g.r,green);
+  D3D11_TEXTURE2D_DESC d;t.t->GetDesc(&d);d.Usage=D3D11_USAGE_STAGING;d.BindFlags=0;d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;ID3D11Texture2D*rb;OK(D->CreateTexture2D(&d,0,&rb));
+  int bad=0,last=-1,wrong=0;
+  for(int k=0;k<70;k++){float e=k<40?1.f:0.f,q[24]={-1,1,0,0,e,1,1,0,-1,-1,0,1,-1,-1,0,1,e,1,1,0,e,-1,1,1};put(uiv,q,96);X->CopyResource(t.t,g.t);
+   ID3D11RenderTargetView*r=t.r;X->OMSetRenderTargets(1,&r,0);vp(0,0,Z,Z);X->RSSetState(ra);X->OMSetDepthStencilState(dn0,0);X->OMSetBlendState(bo,0,~0u);X->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);X->IASetInputLayout(ilu);X->VSSetShader(uivs,0,0);X->PSSetShader(uips,0,0);X->PSSetSamplers(0,3,sm);UINT s=16;X->IASetVertexBuffers(0,1,&uiv,&s,zero);X->PSSetShaderResources(0,1,&st[3]);X->Draw(6,0);
+   X->CopyResource(rb,t.t);D3D11_MAPPED_SUBRESOURCE m;OK(X->Map(rb,0,D3D11_MAP_READ,0,&m));unsigned l=((unsigned*)((char*)m.pData+100*m.RowPitch))[60],h=((unsigned*)((char*)m.pData+100*m.RowPitch))[200];X->Unmap(rb,0);
+   if((l&0xff)<90||(l>>24)==255)wrong++;if(k<40?(h>>24)==255||(h&0xff)<90:h!=0xff00ff00u){if(k<40)wrong++;else{bad++;last=k;}}}
+  printf("trap: %d wrong where it drew; %d frames without the old picture beside it, last of them %d frames after the change\n",wrong,bad,last<0?-1:last-40);fflush(stdout);_Exit(wrong||last>=48);}
  double g0=0,c0=0,m0=0,w0=0;int warm=8;
  for(int k=0;k<frames;k++){
+  // NEWS=n: n effects that were never seen before turn up in frame 60. How long does the picture stand still?
+  static const int news=getenv("NEWS")?atoi(getenv("NEWS")):0;static double before=0,longest=0;
+  {double t=now_ms();if(k>60&&k<=100&&t-before>longest)longest=t-before;before=t;if(k==100&&news){printf("%d new effects: the longest frame took %.0f ms\n",news,longest);fflush(stdout);}}
   if(k==warm){X->Flush();gpu_ms(1);c0=cpu_ms();m0=thr_ms();w0=now_ms();}
   float T=k*.02f;X->Begin(dj);X->End(t0);
   View V={};{float n=.1f,f0=1.f/1.6f,f1=1.f;M4 p={{f0,0,0,0,0,f1,0,0,0,0,0,1,0,0,n,0}};M4 cam={{1,0,0,0,0,1,0,0,0,0,1,0,-sinf(T)*.5f,-cosf(T)*.3f,0,1}};V.vp=mul(p,cam);}
@@ -103,7 +115,7 @@ int main(int c,char**v){
   X->PSSetSamplers(0,3,sm);{ID3D11RenderTargetView*r[6]={sc.r,ga.r,gb.r,gc.r,gd.r,ve.r};float cl0[4]={};X->ClearRenderTargetView(sc.r,cl0);X->OMSetRenderTargets(6,r,dsv);if(getenv("CLEARG"))for(int i=1;i<6;i++)X->ClearRenderTargetView(r[i],cl0);}
   vp(0,0,(float)W,(float)H);X->OMSetDepthStencilState(dw,1);X->IASetInputLayout(il);X->VSSetShader(basevs,0,0);
   auto draw=[&](int i){const Obj&o=ob[i];prim(i);X->VSSetConstantBuffers(2,1,&cm[o.mat]);X->PSSetConstantBuffers(2,1,&cm[o.mat]);int t=o.t/3*3;ID3D11ShaderResourceView*s[6]={st[t],st[t+1],st[t+2],st[(t+4)/3*3+1],st[(t+7)%NT],st[(t*5+3)%NT]};X->PSSetShaderResources(0,6,s);Mesh&e=mesh[o.m];ID3D11Buffer*b[3]={e.p,e.t,e.u};UINT sr[3]={12,8,4};X->IASetVertexBuffers(0,3,b,sr,zero);X->IASetIndexBuffer(e.i,DXGI_FORMAT_R16_UINT,0);X->DrawIndexed(e.n,0,0);};
-  X->PSSetShader(baseps,0,0);for(int i=0;i<draws;i++)if(!ob[i].masked)draw(i);X->PSSetShader(maskedps,0,0);for(int i=0;i<draws;i++)if(ob[i].masked)draw(i);
+  X->PSSetShader(baseps,0,0);for(int i=0;i<draws;i++)if(!ob[i].masked){if(news&&k>=60)X->OMSetBlendState(bo,0,1u|(unsigned)(i%news+1+(getenv("SALT")?atoi(getenv("SALT")):0)*64)<<1);draw(i);}if(news)X->OMSetBlendState(bo,0,~0u);X->PSSetShader(maskedps,0,0);for(int i=0;i<draws;i++)if(ob[i].masked)draw(i);
   X->PSSetShaderResources(0,10,nul);begin_post();
   full(aops,ao.r,W/2,H/2,{ga.s,0,0,0,0,0,dsr});
   // light, added to what the surfaces gave off

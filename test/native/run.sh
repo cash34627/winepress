@@ -62,6 +62,9 @@ for round in 1 2 3; do for v in old new; do
   ( cd "$work/$v/o" && DXMT_LOG_LEVEL=error MTL_SHADER_VALIDATION=0 perl -e 'alarm 120; exec @ARGV' ./scene "${FRAMES:-240}" "${DRAWS:-1500}" 1440 900 "$out/$v.ppm" 2>&1 | grep -v 'not implemented' | tail -20 ) || echo "ended with an error"
   echo '```'
 done; done
+for v in old new; do ( cd "$work/$v/o" && echo "$v" && TRAP=1 DXMT_LOG_LEVEL=error perl -e 'alarm 60; exec @ARGV' ./scene 2>&1 | grep -v 'not implemented' | tail -3 ) || true; done
+n=0; for v in old new old new; do n=$((n+1)); ( cd "$work/$v/o" && echo "$v" && NEWS=16 SALT=$((n + RANDOM % 1000 * 8)) DXMT_SHADER_CACHE=0 DXMT_LOG_LEVEL=error perl -e 'alarm 60; exec @ARGV' ./scene 130 600 1440 900 "$out/news-$v.ppm" 2>&1 | grep 'new effects\|fail' ) || true; done
+cmp "$out/news-old.ppm" "$out/news-new.ppm" && echo "and the picture is the same afterwards" || true
 for v in old new; do ( cd "$work/$v/o" && echo "$v, checked by Metal:" && MTL_DEBUG_LAYER=1 DXMT_LOG_LEVEL=error perl -e 'alarm 120; exec @ARGV' ./scene 12 300 1440 900 2>&1 | grep -v 'not implemented' | sort | uniq -c | sort -rn | head -12 ) || true; done
 } | tee "$out/native.md"
 for v in old new; do sips -s format png "$out/$v.ppm" --out "$out/$v.png" >/dev/null 2>&1 || true; done
@@ -71,7 +74,7 @@ a,b=(open(p,"rb").read() for p in sys.argv[1:])
 d=[abs(x-y) for x,y in zip(a[-1440*900*3:],b[-1440*900*3:])]
 print("largest difference between the pictures:",max(d),"of 255; bytes that differ:",sum(1 for x in d if x))
 P
-( cd "$root/overlay" && cargo build --release --locked --lib >/dev/null 2>&1
+( cd "$root/overlay" && cargo build --release --locked --lib 2>&1 | tail -4
   python3 - "$(ls -t target/release/build/*/out/flow.rs | head -1)" "$work" <<'P'
 import ast,re,sys
 s=open(sys.argv[1]).read(); m=re.search(r'METAL: &str = ("(?:[^"\\]|\\.)*")',s)

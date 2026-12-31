@@ -175,9 +175,7 @@ impl Hold {
         t.seen = 0;
         t.phase += 1;
         if t.phase < PHASES { return; }
-        // The mean without the longest and shortest tenth, which are hitches.
         let [with, without] = &mut t.times;
-        let usual = |v: &mut Vec<f64>| { v.sort_by(f64::total_cmp); let cut = v.len() / 10; v[cut..v.len() - cut].iter().sum::<f64>() / (v.len() - 2 * cut) as f64 };
         let fine = usual(without) <= usual(with) * 1.025;
         let level = t.level;
         self.trial = None;
@@ -225,6 +223,53 @@ impl Hold {
     }
     /// What it settled on, for the notes. 0 while it does not know.
     pub fn settled(&self) -> u64 { if self.always { 1 } else if self.trial.is_some() { 0 } else { self.level } }
+}
+
+/// Whether something extra may stay on: only if frames come as fast with it as without.
+/// For a few seconds it goes on and off by turns, and the frame times are compared.
+/// It looks again now and then, because another place in the game may have less to spare.
+#[derive(Default)]
+pub struct Worth { on: bool, known: bool, last: f64, next: Option<f64>, pause: f64, trial: Option<Trial> }
+
+impl Worth {
+    const WINDOW: u32 = 24;
+    const PHASES: usize = 10;
+    /// A frame begins at `now`. Returns whether to do the extra work for it.
+    pub fn frame(&mut self, now: f64) -> bool {
+        let gap = now - self.last;
+        let first = self.last == 0.0;
+        self.last = now;
+        if first { return self.on; }
+        if gap > 0.25 { // loading says nothing
+            self.trial = None;
+            self.next = Some(self.next.unwrap_or(6.0).max(3.0));
+            return self.on;
+        }
+        let Some(t) = &mut self.trial else {
+            let next = self.next.unwrap_or(6.0) - gap;
+            self.next = Some(next);
+            if next <= 0.0 { self.trial = Some(Trial { level: 0, phase: 0, seen: 0, times: Default::default() }); }
+            return self.on;
+        };
+        t.seen += 1;
+        if t.seen > 5 { t.times[t.phase % 2].push(gap); } // earlier frames still belong to the other way
+        if t.seen == Self::WINDOW { t.seen = 0; t.phase += 1; }
+        if t.phase < Self::PHASES { return t.phase % 2 == 1; }
+        let [without, with] = &mut t.times;
+        (self.on, self.known) = (usual(with) <= usual(without) * 1.01, true);
+        self.trial = None;
+        self.pause = (self.pause * 2.0).clamp(60.0, 240.0);
+        self.next = Some(self.pause);
+        self.on
+    }
+    /// `None` until it was tried.
+    pub fn settled(&self) -> Option<bool> { self.known.then_some(self.on) }
+}
+/// The mean without the longest and shortest tenth, which are hitches.
+fn usual(v: &mut [f64]) -> f64 {
+    v.sort_by(f64::total_cmp);
+    let cut = v.len() / 10;
+    v[cut..v.len() - cut].iter().sum::<f64>() / (v.len() - 2 * cut) as f64
 }
 
 /// The copies of the game's last pictures. One may only be written while nothing
@@ -546,6 +591,28 @@ impl Guard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extra_work_stays_only_if_it_is_free() {
+        // `extra`: how much longer a frame takes with it. The noise is the same each time.
+        let run = |extra: f64, seconds: f64| {
+            let (mut w, mut now, mut seed, mut with) = (Worth::default(), 1.0, 7u32, 0.0);
+            while now < seconds {
+                let on = w.frame(now);
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let step = 0.025 * (1.0 + 0.06 * ((seed >> 16) as f64 / 65536.0 - 0.5)) * if on { 1.0 + extra } else { 1.0 };
+                if on { with += step; }
+                now += step;
+            }
+            (w.settled(), with / seconds)
+        };
+        assert_eq!(run(0.0, 4.0).0, None);
+        let (free, share) = run(0.0, 200.0); assert_eq!(free, Some(true)); assert!(share > 0.8);
+        let (dear, share) = run(0.03, 200.0); assert_eq!(dear, Some(false)); assert!(share < 0.08, "{share}");
+        let mut w = Worth::default();
+        for i in 0..100 { assert!(!w.frame(1.0 + i as f64)); } // only loading
+        assert_eq!(w.settled(), None);
+    }
 
     #[test]
     fn meter_measures_and_skips_loading() {

@@ -14,12 +14,13 @@ const INK: Color = [255, 255, 255, 235];
 const DIM: Color = [235, 235, 245, 140];
 const ACCENT: Color = [10, 132, 255, 255];
 const GREEN: Color = [48, 209, 88, 255];
+const AMBER: Color = [255, 159, 10, 255];
 const GREY: Color = [255, 255, 255, 48];
 const WHITE: Color = [255, 255, 255, 255];
 
 pub const WIDTH: f32 = 400.0;
 const PAD: f32 = 20.0;
-const HEAD: f32 = 72.0;
+const HEAD: f32 = 94.0;
 const FOOT: f32 = 40.0;
 
 impl Canvas {
@@ -111,7 +112,8 @@ fn graph(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32, rates: &[f32]) {
     }
 }
 
-pub fn menu(f: &Font, m: &Menu, status: &str, note: &str, rates: &[f32], scale: f32) -> Canvas {
+/// `upscaler`: what it is doing, and whether it works; nothing if it is on without an effect.
+pub fn menu(f: &Font, m: &Menu, status: &str, upscaler: (&str, Option<bool>), note: &str, rates: &[f32], scale: f32) -> Canvas {
     let h = height(m);
     let mut c = Canvas::new(WIDTH, h, scale);
     c.rect(0.0, 0.0, WIDTH, h, 18.0, PANEL);
@@ -121,6 +123,8 @@ pub fn menu(f: &Font, m: &Menu, status: &str, note: &str, rates: &[f32], scale: 
     let title = fit(f, 18.0, &m.title, WIDTH - 2.0 * PAD - room);
     c.text(f, PAD, 32.0, 18.0, INK, &title);
     c.text(f, PAD, 53.0, 12.5, DIM, &fit(f, 12.5, status, WIDTH - 2.0 * PAD));
+    c.rect(PAD, 67.0, 8.0, 8.0, 4.0, match upscaler.1 { Some(true) => GREEN, Some(false) => GREY, None => AMBER });
+    c.text(f, PAD + 14.0, 75.0, 12.5, if upscaler.1 == Some(false) { DIM } else { INK }, &fit(f, 12.5, upscaler.0, WIDTH - 2.0 * PAD - 14.0));
     const SIDE: f32 = PAD - 8.0;
     let wide = WIDTH - 2.0 * SIDE;
     let mut y = HEAD;
@@ -142,6 +146,7 @@ pub fn menu(f: &Font, m: &Menu, status: &str, note: &str, rates: &[f32], scale: 
                 let label = if sure { "Unsaved progress is lost. Press again" } else { *label };
                 c.text(f, PAD, base, 13.5, INK, label);
                 if *act == Act::Restart && m.pending && !sure { let t = "to apply changes"; c.text(f, WIDTH - PAD - width(f, 12.5, t), base, 12.5, quiet, t); }
+                if *act == Act::Report { let t = "Mac, settings, engine, speed"; c.text(f, WIDTH - PAD - width(f, 12.5, t), base, 12.5, quiet, t); }
             }
             Row::Setting { label, choices, .. } => {
                 c.text(f, PAD, base, 13.5, INK, label);
