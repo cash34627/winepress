@@ -30,6 +30,8 @@ static SHARP: AtomicBool = AtomicBool::new(false);
 /// Pixels per point of the screen, as an f64's bits. Retina until known better.
 static SCALE: AtomicU64 = AtomicU64::new(0x4000_0000_0000_0000);
 static QUICK: AtomicBool = AtomicBool::new(false);
+/// The game does not wait for the screen to refresh.
+static FREE: AtomicBool = AtomicBool::new(false);
 static LIMIT: AtomicU64 = AtomicU64::new(0);
 static HZ: AtomicU64 = AtomicU64::new(60);
 
@@ -128,7 +130,7 @@ unsafe fn before_frame(layer: *mut AnyObject) {
     let mut limit = f64::from_bits(LIMIT.load(Relaxed));
     // Our layer covers the game's, so waiting for the screen only costs time. More
     // than the screen can show would be a waste, though.
-    let covered = boost::covers();
+    let covered = boost::covers() || FREE.load(Relaxed);
     if covered { let hz = HZ.load(Relaxed) as f64; limit = if limit > 0.0 { limit.min(hz) } else { hz }; }
     static FREED: AtomicBool = AtomicBool::new(false);
     if covered != FREED.load(Relaxed) {
@@ -178,14 +180,26 @@ fn apply_settings() -> crate::menu::Live {
     let changed = (FILL.swap(fill, Relaxed) != fill)
         | (SHARP.swap(live.sharp, Relaxed) != live.sharp)
         | (QUICK.swap(live.quick, Relaxed) != live.quick)
+        | (FREE.swap(live.free, Relaxed) != live.free)
         | (LIMIT.swap(live.limit.to_bits(), Relaxed) != live.limit.to_bits());
     if changed { if let Some(m) = lock(&GAME).as_mut() { m.restart(); } }
     if live.boost != Fill::Off || live.sharp { boost::start(); }
     live
 }
 
+/// How large the game's pictures really are, whatever its settings claim.
+fn drawn_size() -> String {
+    let Some(layer) = lock(&LAYER).clone() else { return "-".into() };
+    let size: sys::Size = unsafe { msg_send![&*layer, drawableSize] };
+    format!("{:.0}x{:.0}", size.w, size.h)
+}
+
 /// Keeps the speed that this combination of settings reached, to compare later.
 fn save_results(live: &crate::menu::Live) {
+    if let Some(w) = lock(&WAITS).as_ref().and_then(|w| w.summary(ui::refresh_period())) {
+        // In hundredths of a millisecond: whole numbers are easier to read back.
+        let _ = std::fs::write(setup().folder.join("waits"), format!("{:.0} {:.0} {:.0} {}\n", w.frame * 1e5, w.wait * 1e5, w.in_step, drawn_size()));
+    }
     if live.limit > 0.0 || setup().setup.is_empty() { return; }
     let Some((typical, low, seconds)) = lock(&GAME).as_ref().and_then(Meter::summary) else { return };
     let folder = setup().folder.join("results");
@@ -233,8 +247,8 @@ fn trace(game: f64) {
     let load = std::fs::read_to_string(setup().folder.join("load")).unwrap_or_default();
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(setup().folder.join("trace")) {
-        let _ = writeln!(f, "game {game:.1} shown {:.1} frame {:.2} wait {:.2} in-step {:.0} cost {:.2} rest {} load {}",
-            boost::shown(), w.frame * 1e3, w.wait * 1e3, w.in_step, boost::cost() * 1e3, boost::resting() as u8, load.trim());
+        let _ = writeln!(f, "game {game:.1} shown {:.1} frame {:.2} wait {:.2} in-step {:.0} cost {:.2} rest {} size {} load {}",
+            boost::shown(), w.frame * 1e3, w.wait * 1e3, w.in_step, boost::cost() * 1e3, boost::resting() as u8, drawn_size(), load.trim());
     }
 }
 

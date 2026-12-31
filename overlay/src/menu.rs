@@ -15,7 +15,7 @@ pub enum Row {
 
 /// Settings that take effect while the game runs.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub struct Live { pub boost: Fill, pub sharp: bool, pub limit: f64, pub fps: bool, pub quick: bool }
+pub struct Live { pub boost: Fill, pub sharp: bool, pub limit: f64, pub fps: bool, pub quick: bool, pub free: bool }
 
 pub struct Menu {
     folder: PathBuf,
@@ -40,6 +40,7 @@ pub fn live(folder: &Path) -> Live {
         limit: read(folder, "limit").parse().unwrap_or(0.0),
         fps: read(folder, "fps") == "on",
         quick: read(folder, "quick") == "on",
+        free: read(folder, "sync") == "off",
     }
 }
 

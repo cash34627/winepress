@@ -554,7 +554,7 @@ cmd_list() {
     for g in "$GAMES"/*/; do
       [ -f "$g/path" ] || continue
       id=$(basename "$g"); printf '%s{"id":%s' "$sep" "$(json_str "$id")"; sep=,
-      for k in name path bottle arch api auto mode anticheat hud dxr metalfx upscale speed tune boost sharp pilot limit quick fps overlay button favorite args played load way engine problem plan plan.level sessions time; do
+      for k in name path bottle arch api auto mode anticheat hud dxr metalfx upscale speed tune boost sharp pilot limit quick sync fps overlay button favorite args played load waits cause way engine problem plan plan.level sessions time; do
         if [ $k = auto ]; then printf ',"auto":%s' "$(json_str "$(auto_mode "$id")")"
         else printf ',"%s":%s' "$k" "$(json_str "$(get "$id" "$k")")"; fi
       done
@@ -644,7 +644,7 @@ cmd_preset() { # a set of choices with one name
   [ $# -eq 2 ] || die "usage: winepress preset GAME auto|quality|balanced|fast"
   need_game "$1"
   case "$2" in
-    auto) rm -f "${GAMES:?}/$1/slow" "${GAMES:?}/$1/way"; put "$1" upscale off; make_plan "$1"; take_way "$1"
+    auto) rm -f "${GAMES:?}/$1/slow" "${GAMES:?}/$1/way" "${GAMES:?}/$1/cause" "${GAMES:?}/$1/sync"; put "$1" upscale off; make_plan "$1"; take_way "$1"
       put "$1" plan.level "$P_LEVEL"; put "$1" pilot "$P_LEVEL"; choices "$1" "$(level "$1" "$P_LEVEL")"; return ;;
     quality) choices "$1" "normal off off off" ;;
     balanced) choices "$1" "faster light off off" ;;
@@ -663,6 +663,10 @@ EOT
 level() { # what the automatic preset uses for GAME at LEVEL, from pretty to fast
   local tuned=1
   [ -n "$(unreal_project "$(get "$1" path)")" ] || tuned=""
+  if [ -n "$tuned" ] && [ "$(get "$1" cause)" = processor ]; then # fewer pixels would not help
+    case "$2" in 1) printf 'normal off off off' ;; 2) printf 'normal light off off' ;; 3) printf 'normal strong off off' ;; *) printf 'normal max off off' ;; esac
+    return
+  fi
   case "$2" in
     1) printf 'normal off off off' ;; 2) printf 'faster %s off off' "${tuned:+light}" ;;
     3) printf 'fastest %s off off' "${tuned:+strong}" ;; *) printf 'fastest %s off off' "${tuned:+max}" ;;
@@ -718,10 +722,29 @@ adapt() { # adapt GAME
   else say "PLAN This Mac has more power to spare than last time, so $(get "$1" name) gets a nicer picture."; fi
 }
 
+# What held the game back in the last session: screen (it waited for the next
+# refresh although both chips had time), chip (the graphics chip was busy all the
+# time), processor (one of the game's threads was), or nothing that can be told.
+limited_by() { # limited_by GAME
+  local gpu cpu swap frame wait step size
+  read -r gpu cpu swap <<EOT
+$(get "$1" load.mean "0 0 0")
+EOT
+  read -r frame wait step size <<EOT
+$(get "$1" waits "0 0 0 -")
+EOT
+  : "$swap" "$size"
+  if [ "${gpu:-0}" -ge 88 ]; then printf chip
+  elif [ "${step:-0}" -ge 70 ] && [ $((${wait:-0} * 5)) -ge "${frame:-0}" ] && [ "${frame:-0}" -gt 0 ] && [ "${cpu:-0}" -lt 90 ]; then printf screen
+  elif [ "${cpu:-0}" -ge 80 ] && [ "${gpu:-0}" -lt 80 ]; then printf processor; fi
+}
+pixel_share() { # how much of the full picture GAME draws at LEVEL, in percent
+  case "$2:$(unreal_project "$(get "$1" path)" | head -c 1)" in 1:*) echo 100 ;; 2:*) echo 64 ;; 3:) echo 42 ;; 3:*) echo 24 ;; *) echo 18 ;; esac
+}
 # The automatic preset: looks at how fast the game ran, and picks a lighter or a
 # nicer picture for the next start. A level that was too slow is not tried again.
 pilot() { # pilot GAME SINCE
-  local at now most=4 f name fps low secs gpu cpu swap was
+  local at now most=4 f name fps low secs gpu cpu swap was cause want
   at=$(get "$1" pilot off)
   case "$at" in [1-4]) ;; *) return 0 ;; esac
   now="$(get "$1" speed normal) $(get "$1" tune off) $(get "$1" boost off) $(get "$1" sharp off)"
@@ -759,9 +782,28 @@ EOT
     esac
   fi
   if [ "$fps" -lt 50 ]; then
+    cause=$(limited_by "$1")
+    if [ "$cause" = screen ] && [ "$(get "$1" sync on)" = on ]; then
+      put "$1" sync off
+      say "PILOT $name ran at $fps FPS because it waited for the screen, not because this Mac was too slow. It no longer waits."; return 0
+    fi
+    if [ "$cause" = processor ] && [ $most -eq 4 ]; then
+      if [ "$fps" -ge 38 ]; then want=3; else want=4; fi
+      if [ "$(get "$1" cause)" != processor ] || [ "$at" -lt $want ]; then
+        rm -f "${GAMES:?}/$1/slow"; put "$1" cause processor; put "$1" pilot $want; choices "$1" "$(level "$1" $want)"
+        say "PILOT $name ran at $fps FPS, held back by the processor. Next time it gets fewer things to draw, at the full size, because a smaller picture would not help."; return 0
+      fi
+    elif [ "$cause" = chip ] && [ "$(get "$1" cause)" = processor ]; then
+      rm -f "${GAMES:?}/$1/cause" "${GAMES:?}/$1/slow"; at=1
+    fi
     printf '%s\n' "$at" >> "$GAMES/$1/slow"
     if [ "$at" -lt $most ]; then
-      at=$((at + 1)); put "$1" pilot $at; choices "$1" "$(level "$1" $at)"
+      want=$((at + 1))
+      if [ "$cause" = chip ]; then # straight to the size that this chip can fill at 58 FPS
+        now=$(($(pixel_share "$1" "$at") * fps / 58))
+        while [ $want -lt $most ] && [ "$(pixel_share "$1" $want)" -gt $now ]; do want=$((want + 1)); done
+      fi
+      at=$want; put "$1" pilot $at; choices "$1" "$(level "$1" $at)"
       say "PILOT $name ran at $fps FPS. It gets a lighter picture next time."
     else say "PILOT $name ran at $fps FPS, with the lightest settings there are."; fi
   elif [ "$fps" -ge 58 ] && [ "${gpu:-0}" -gt 0 ] && [ "$gpu" -lt 60 ] && [ "$at" -gt 1 ] && ! grep -qx "$((at - 1))" "$GAMES/$1/slow" 2>/dev/null; then
@@ -785,7 +827,7 @@ EOT
 }
 
 cmd_set() {
-  [ $# -eq 3 ] || die "usage: winepress set GAME name|mode|program|bottle|hud|dxr|metalfx|upscale|speed|tune|boost|sharp|limit|quick|fps|overlay|button|favorite|args VALUE"
+  [ $# -eq 3 ] || die "usage: winepress set GAME name|mode|program|bottle|hud|dxr|metalfx|upscale|speed|tune|boost|sharp|limit|quick|sync|fps|overlay|button|favorite|args VALUE"
   need_game "$1"
   case "$2" in
     name) [ -n "$3" ] || die "the name cannot be empty" ;;
@@ -799,7 +841,7 @@ cmd_set() {
     limit) case "$3" in 0|30|40|60|90|120) ;; *) die "limit must be 0, 30, 40, 60, 90 or 120" ;; esac ;;
     boost) case "$3" in off|on|early) ;; *) die "boost must be off, on or early" ;; esac ;;
     button) case "$3" in on|auto|off) ;; *) die "button must be on, auto or off" ;; esac ;;
-    hud|dxr|metalfx|sharp|quick|fps|overlay|favorite) case "$3" in on|off) ;; *) die "$2 must be on or off" ;; esac ;;
+    hud|dxr|metalfx|sharp|quick|sync|fps|overlay|favorite) case "$3" in on|off) ;; *) die "$2 must be on or off" ;; esac ;;
     *) die "unknown setting '$2'" ;;
   esac
   put "$1" "$2" "$3"
@@ -932,7 +974,7 @@ launch() {
     tune_game "$GAME_ID" "$bottle"
     # The menu inside the game asks for a restart or an end through this file.
     # Meanwhile this sees what the game is waiting for, for the menu and the app.
-    rm -f "${GAMES:?}/$GAME_ID/pid" "$GAMES/$GAME_ID/load" "$GAMES/$GAME_ID/load.mean" "$GAMES/$GAME_ID/drawn" "$GAMES/$GAME_ID/away"
+    rm -f "${GAMES:?}/$GAME_ID/pid" "$GAMES/$GAME_ID/load" "$GAMES/$GAME_ID/load.mean" "$GAMES/$GAME_ID/waits" "$GAMES/$GAME_ID/drawn" "$GAMES/$GAME_ID/away"
     ( round=0; LOAD_SUM="0 0 0 0"
       while kill -0 $$ 2>/dev/null; do
         sleep 0.5; round=$(((round + 1) % 6))
@@ -1859,7 +1901,7 @@ cmd_report() { # report [--copy] [TEXT]: everything needed to understand a failu
     if [ -n "$f" ]; then
       printf '\n--- In-game menu, last game\n'; cat "$f"
       cd "$(dirname "$f")" && {
-        for k in api mode auto way engine plan.level speed tune boost sharp upscale limit quick pilot load; do [ ! -f $k ] || printf '%s=%s ' $k "$(cat $k)"; done
+        for k in api mode auto way engine plan.level speed tune boost sharp upscale limit quick sync pilot cause load waits; do [ ! -f $k ] || printf '%s=%s ' $k "$(cat $k)"; done
         printf '\n'; tail -n 1 facts 2>/dev/null; grep -H . results/* 2>/dev/null
       }
     fi
