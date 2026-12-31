@@ -19,7 +19,8 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
-      - run: APP_TARGET=$(rustc -vV | sed -n 's/^host: //p') bash build.sh
+      - run: |
+          APP_TARGET=$(rustc -vV | awk '/^host/{print $2}') bash build.sh
       - run: bash test/bench.sh out/Winepress.app engines
       - if: always()
         run: bash test/bench.sh out/Winepress.app features

@@ -115,7 +115,7 @@ impl Limiter {
 
 /// The copies of the game's last pictures. One may only be written while nothing
 /// reads it.
-pub const SLOTS: usize = 7;
+pub const SLOTS: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Frame {

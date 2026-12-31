@@ -12,7 +12,7 @@ use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{class, msg_send, sel};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, Once, OnceLock};
 use std::time::Duration;
 
@@ -125,7 +125,10 @@ unsafe extern "C-unwind" fn present_after(this: *mut AnyObject, sel: Sel, drawab
 /// One of these methods may call another one, which must not copy again.
 unsafe fn around(buffer: *mut AnyObject, drawable: *mut AnyObject, original: impl FnOnce()) {
     let outer = !INSIDE.with(|i| i.replace(true));
-    if outer && wanted() && !drawable.is_null() { super::guarded(|| { capture(&*buffer, &*drawable); }); }
+    if outer && wanted() && !drawable.is_null() { super::guarded(|| {
+        if directly() { if let Err(why) = enlarge(&*buffer, &*drawable) { fail(&why); show(false); } }
+        else { capture(&*buffer, &*drawable); }
+    }); }
     original();
     if outer { INSIDE.with(|i| i.set(false)); }
 }
@@ -134,6 +137,66 @@ unsafe fn size_of(t: &AnyObject) -> (usize, usize, usize) {
     (msg_send![t, width], msg_send![t, height], msg_send![t, pixelFormat])
 }
 fn known_format(f: usize) -> bool { matches!(f, 70 | 71 | 80 | 81 | 90 | 94) } // 8 and 10 bits per color
+
+/// The upscaler alone needs no copies and no thread: it is one more step of the
+/// game's own work, so nothing waits in line behind the game's next pictures.
+struct Direct { tools: Tools, levels: Option<Levels> }
+static DIRECT: Mutex<Option<Direct>> = Mutex::new(None);
+fn directly() -> bool { SHARP.load(Relaxed) && (!boost_on() || resting()) }
+
+unsafe fn enlarge(buffer: &AnyObject, drawable: &AnyObject) -> Result<(), String> {
+    let layer: *mut AnyObject = msg_send![drawable, layer];
+    if layer != super::LAYER_AT.load(Relaxed) || lock(&BROKEN).is_some() { return Ok(()); }
+    let Some(game) = lock(&LAYER).clone() else { return Ok(()) };
+    let texture: Option<Retained<AnyObject>> = msg_send![drawable, texture];
+    let texture = Obj(texture.ok_or("no texture")?);
+    let closed: bool = msg_send![&*texture, isFramebufferOnly];
+    let size = size_of(&texture);
+    if closed || size.0 < 320 || size.1 < 200 { show(false); return Ok(()); }
+    if !known_format(size.2) { return Err(format!("unknown picture format {}", size.2)); }
+    let picture = plain_view(&texture).ok_or("no view")?;
+    let format = plain(size.2);
+    let mut kept = lock(&DIRECT);
+    if kept.as_ref().is_none_or(|d| d.tools.format != format) {
+        let device: Option<Retained<AnyObject>> = msg_send![&*texture, device];
+        *kept = Some(Direct { tools: Tools::new(&*device.ok_or("no device")?, format)?, levels: None });
+    }
+    let direct = kept.as_mut().ok_or("no tools")?;
+    let output = output_size(&game, (size.0, size.1));
+    FULL.store(output == (size.0, size.1), Relaxed);
+    let device: Option<Retained<AnyObject>> = msg_send![&*texture, device];
+    let device = device.ok_or("no device")?;
+    let top = our_layer(&game, &device, (output.0, output.1, format))?;
+    if direct.levels.as_ref().is_none_or(|l| l.plan.input != (size.0 as u32, size.1 as u32) || l.plan.output != (output.0 as u32, output.1 as u32)) {
+        direct.levels = Some(Levels::small(&device, (size.0, size.1), output, format).ok_or("no memory")?);
+    }
+    // On the game's own thread it must not wait for the screen where the game does not.
+    follow_sync(&top, super::FREE.load(Relaxed));
+    let into: Option<Retained<AnyObject>> = msg_send![&*top, nextDrawable];
+    let Some(into) = into else { return Ok(()) };
+    let target: Option<Retained<AnyObject>> = msg_send![&*into, texture];
+    let target = Obj(target.ok_or("no texture")?);
+    if size_of(&target) != (output.0, output.1, format) { return Ok(()); }
+    let levels = direct.levels.as_ref().ok_or("no levels")?;
+    levels.run(&direct.tools, buffer, &levels.plan.show(false, true), 1.0, |i| match i { Image::Color { .. } => Look::Is(&picture), Image::Output => Look::Is(&target), _ => Look::Usual })?;
+    present_ours(&into, |d| { let _: () = msg_send![buffer, presentDrawable: d]; });
+    if CAPTURED.fetch_add(1, Relaxed) == 0 { note("The upscaler enlarges pictures"); }
+    show(true);
+    Ok(())
+}
+unsafe fn follow_sync(top: &AnyObject, free: bool) {
+    let synced: bool = msg_send![top, displaySyncEnabled];
+    if synced == free { let _: () = msg_send![top, setDisplaySyncEnabled: !free]; }
+}
+/// Hands one of our pictures over, and hears when it was seen.
+unsafe fn present_ours(drawable: &AnyObject, hand_over: impl FnOnce(&AnyObject)) {
+    let seen = RcBlock::new(|d: *mut AnyObject| {
+        let t: f64 = if d.is_null() { 0.0 } else { msg_send![d, presentedTime] };
+        if t > 0.0 { PRESENTED.store(t.to_bits(), Relaxed); super::guarded(|| lock(&SHOWN).get_or_insert_default().tick(t)); }
+    });
+    let _: () = msg_send![drawable, addPresentedHandler: &*seen];
+    hand_over(drawable);
+}
 
 unsafe fn capture(buffer: &AnyObject, drawable: &AnyObject) -> Option<()> {
     let layer: *mut AnyObject = msg_send![drawable, layer];
@@ -242,9 +305,9 @@ struct Levels {
 }
 #[derive(Default)]
 struct Worker {
-    tools: Option<Tools>, levels: Option<Levels>, pacer: Pacer, cost: f64, game: usize,
-    /// What the graphics chip still works on, since when, and from which picture.
-    busy: Vec<(Obj, f64, u64)>,
+    tools: Option<Tools>, levels: Option<Levels>, pacer: Pacer, cost: f64,
+    /// What the graphics chip still works on, since when, and from which copies.
+    busy: Vec<(Obj, f64, Vec<usize>)>,
     /// The refresh that was decided last.
     done: f64,
 }
@@ -274,6 +337,12 @@ impl Worker {
             lock(&RING).get_or_insert_default().clear();
             self.pacer = Pacer::default();
             return 0.1;
+        }
+        if directly() { // the game's own thread does it
+            MAKING.store(false, Relaxed);
+            lock(&RING).get_or_insert_default().clear();
+            self.pacer = Pacer::default();
+            return 0.05;
         }
         let Some(game) = lock(&LAYER).clone() else { return 0.1 };
         let refresh = super::ui::refresh_period();
@@ -311,9 +380,7 @@ impl Worker {
             self.cost = if took > self.cost { took } else { self.cost * 0.95 + took * 0.05 };
             COST.store(self.cost.to_bits(), Relaxed);
         }
-        let number = lock(&RING).get_or_insert_default().latest().0.map_or(0, |f| f.number);
-        // The copies that the chip still reads must not be given back to the game.
-        if self.busy.len() >= 2 || self.busy.iter().any(|b| b.2 != number) {
+        if self.busy.len() >= 2 {
             if now() < at - 0.002 { std::thread::sleep(Duration::from_micros(300)); } else { self.done = at; }
             return 0.0;
         }
@@ -327,26 +394,26 @@ impl Worker {
             let fill = if RESTING.load(Relaxed) { Fill::Off } else { fill_now() };
             let d = self.pacer.decide(newest, previous, at, refresh, lead, fill, SHARP.load(Relaxed));
             MAKING.store(self.pacer.fills(), Relaxed);
-            match d {
-                Show::Real(_) | Show::Made { .. } => r.read(&[newest, previous].iter().flatten().map(|f| f.slot).collect::<Vec<_>>()),
-                _ => r.read(&[]),
-            }
-            (d, newest, previous)
+            let mut using = vec![];
+            if matches!(d, Show::Real(_) | Show::Made { .. }) { using.extend([newest, previous].iter().flatten().map(|f| f.slot)); }
+            // The copies that the chip still reads must not be given back to the game.
+            r.read(&self.busy.iter().flat_map(|b| b.2.iter().copied()).chain(using.iter().copied()).collect::<Vec<_>>());
+            (d, newest, previous, using)
         };
-        let (decision, newest, previous) = decision;
+        let (decision, newest, previous, using) = decision;
         let pair = newest.zip(previous).filter(|_| self.pacer.fills());
         let result = match decision {
             Show::Nothing => { show(false); return 0.0; }
             Show::Same => return 0.0,
-            Show::Real(f) => self.draw(&game, f, pair, None, show_at, number),
-            Show::Made { newest, t, .. } => self.draw(&game, newest, pair, Some(t as f32), show_at, number),
+            Show::Real(f) => self.draw(&game, f, pair, None, show_at, using),
+            Show::Made { newest, t, .. } => self.draw(&game, newest, pair, Some(t as f32), show_at, using),
         };
         if let Err(why) = result { fail(&why); }
         0.0
     }
 
     /// Shows `frame`, or the moment `t` of `pair` (the newest and the one before).
-    unsafe fn draw(&mut self, game: &Obj, frame: Frame, pair: Option<(Frame, Frame)>, t: Option<f32>, show_at: Option<f64>, number: u64) -> Result<(), String> {
+    unsafe fn draw(&mut self, game: &Obj, frame: Frame, pair: Option<(Frame, Frame)>, t: Option<f32>, show_at: Option<f64>, using: Vec<usize>) -> Result<(), String> {
         let copy = |f: Frame| lock(&COPIES)[f.slot].clone().and_then(|t| plain_view(&t));
         let Some(picture) = copy(frame) else { return Ok(()) };
         let size = size_of(&picture);
@@ -358,7 +425,7 @@ impl Worker {
         let sharp = SHARP.load(Relaxed);
         let output = if sharp { output_size(game, (size.0, size.1)) } else { (size.0, size.1) };
         FULL.store(sharp && output == (size.0, size.1), Relaxed);
-        let top = self.layer(game, &device, (output.0, output.1, size.2))?;
+        let top = our_layer(game, &device, (output.0, output.1, size.2))?;
         if self.tools.as_ref().is_none_or(|t| t.format != size.2) { self.tools = Some(Tools::new(&device, size.2)?); self.levels = None; }
         let as_u32 = |s: (usize, usize)| (s.0 as u32, s.1 as u32);
         let light = LIGHT.load(Relaxed);
@@ -367,6 +434,7 @@ impl Worker {
         }
         let (tools, levels) = (self.tools.as_ref().unwrap(), self.levels.as_mut().unwrap());
 
+        follow_sync(&top, false);
         let drawable: Option<Retained<AnyObject>> = msg_send![&*top, nextDrawable];
         let Some(drawable) = drawable else { return Ok(()) };
         let target: Option<Retained<AnyObject>> = msg_send![&*drawable, texture];
@@ -413,55 +481,51 @@ impl Worker {
                 let _: () = msg_send![&*blit, endEncoding];
             }
         }
-        let seen = RcBlock::new(|d: *mut AnyObject| {
-            let t: f64 = if d.is_null() { 0.0 } else { msg_send![d, presentedTime] };
-            if t > 0.0 { PRESENTED.store(t.to_bits(), Relaxed); super::guarded(|| lock(&SHOWN).get_or_insert_default().tick(t)); }
+        present_ours(&drawable, |d| match show_at {
+            Some(at) => { let _: () = msg_send![&*buffer, presentDrawable: d, atTime: at]; }
+            None => { let _: () = msg_send![&*buffer, presentDrawable: d]; }
         });
-        let _: () = msg_send![&*drawable, addPresentedHandler: &*seen];
-        match show_at {
-            Some(at) => { let _: () = msg_send![&*buffer, presentDrawable: &*drawable, atTime: at]; }
-            None => { let _: () = msg_send![&*buffer, presentDrawable: &*drawable]; }
-        }
         let _: () = msg_send![&*buffer, commit];
-        self.busy.push((buffer, began, number));
+        self.busy.push((buffer, began, using));
         show(true);
         Ok(())
     }
+}
 
-    /// The layer above the game's, set up like it.
-    unsafe fn layer(&mut self, game: &Obj, device: &AnyObject, size: (usize, usize, usize)) -> Result<Obj, String> {
-        let here = Retained::as_ptr(&game.0) as usize;
-        let (want, format) = (Size { w: size.0 as f64, h: size.1 as f64 }, size.2);
-        if let Some(top) = lock(&TOP).clone() {
-            let has: Size = msg_send![&*top, drawableSize];
-            let was: usize = msg_send![&*top, pixelFormat];
-            if self.game == here && has == want && was == format { return Ok(top); }
-            VISIBLE.store(false, Relaxed);
-            at_once(|| { let _: () = msg_send![&*top, removeFromSuperlayer]; });
-        }
-        let top: Option<Retained<AnyObject>> = msg_send![class!(CAMetalLayer), layer];
-        let top = Obj(top.ok_or("no layer")?);
-        OURS.store(Retained::as_ptr(&top.0) as *mut AnyObject, Relaxed);
-        let bounds: Rect = msg_send![&**game, bounds];
-        let scale: f64 = msg_send![&**game, contentsScale];
-        let space: *mut Space = msg_send![&**game, colorspace];
-        at_once(|| {
-            let _: () = msg_send![&*top, setDevice: device];
-            let _: () = msg_send![&*top, setPixelFormat: format];
-            let _: () = msg_send![&*top, setFramebufferOnly: false];
-            let _: () = msg_send![&*top, setOpaque: true];
-            let _: () = msg_send![&*top, setHidden: true];
-            let _: () = msg_send![&*top, setContentsScale: scale];
-            let _: () = msg_send![&*top, setDrawableSize: want];
-            let _: () = msg_send![&*top, setFrame: bounds];
-            let _: () = msg_send![&*top, setZPosition: 100.0f64];
-            if !space.is_null() { let _: () = msg_send![&*top, setColorspace: space]; }
-            let _: () = msg_send![&**game, addSublayer: &*top];
-        });
-        self.game = here;
-        *lock(&TOP) = Some(top.clone());
-        Ok(top)
+/// The layer above the game's, set up like it.
+unsafe fn our_layer(game: &Obj, device: &AnyObject, size: (usize, usize, usize)) -> Result<Obj, String> {
+    static OF: AtomicUsize = AtomicUsize::new(0);
+    let here = Retained::as_ptr(&game.0) as usize;
+    let (want, format) = (Size { w: size.0 as f64, h: size.1 as f64 }, size.2);
+    if let Some(top) = lock(&TOP).clone() {
+        let has: Size = msg_send![&*top, drawableSize];
+        let was: usize = msg_send![&*top, pixelFormat];
+        if OF.load(Relaxed) == here && has == want && was == format { return Ok(top); }
+        VISIBLE.store(false, Relaxed);
+        at_once(|| { let _: () = msg_send![&*top, removeFromSuperlayer]; });
     }
+    let top: Option<Retained<AnyObject>> = msg_send![class!(CAMetalLayer), layer];
+    let top = Obj(top.ok_or("no layer")?);
+    OURS.store(Retained::as_ptr(&top.0) as *mut AnyObject, Relaxed);
+    let bounds: Rect = msg_send![&**game, bounds];
+    let scale: f64 = msg_send![&**game, contentsScale];
+    let space: *mut Space = msg_send![&**game, colorspace];
+    at_once(|| {
+        let _: () = msg_send![&*top, setDevice: device];
+        let _: () = msg_send![&*top, setPixelFormat: format];
+        let _: () = msg_send![&*top, setFramebufferOnly: false];
+        let _: () = msg_send![&*top, setOpaque: true];
+        let _: () = msg_send![&*top, setHidden: true];
+        let _: () = msg_send![&*top, setContentsScale: scale];
+        let _: () = msg_send![&*top, setDrawableSize: want];
+        let _: () = msg_send![&*top, setFrame: bounds];
+        let _: () = msg_send![&*top, setZPosition: 100.0f64];
+        if !space.is_null() { let _: () = msg_send![&*top, setColorspace: space]; }
+        let _: () = msg_send![&**game, addSublayer: &*top];
+    });
+    OF.store(here, Relaxed);
+    *lock(&TOP) = Some(top.clone());
+    Ok(top)
 }
 
 const R8: usize = 10; const RG8: usize = 30; const RGBA16F: usize = 115;
@@ -564,6 +628,14 @@ impl Levels {
         let chosen = [one(plan.chosen_size(), RGBA16F)?, one(plan.chosen_size(), RGBA16F)?];
         let (made, large, blank) = (one(plan.input, format)?, one(plan.output, format)?, one((1, 1), R8)?);
         Some(Levels { plan, luma, rest, learned: [0; SLOTS], motion, motion_of: (0, 0), chosen, made, large, blank })
+    }
+
+    /// Only what enlarging one picture takes.
+    unsafe fn small(device: &AnyObject, input: (usize, usize), output: (usize, usize), format: usize) -> Option<Levels> {
+        let plan = Plan::new((input.0 as u32, input.1 as u32), (output.0 as u32, output.1 as u32));
+        let blank = new_texture(device, (1, 1, R8), 1 | 4)?;
+        let large = new_texture(device, (output.0, output.1, format), 1 | 4)?;
+        Some(Levels { plan, luma: vec![], rest: vec![], learned: [0; SLOTS], motion: vec![], motion_of: (0, 0), chosen: [blank.clone(), blank.clone()], made: blank.clone(), large, blank })
     }
 
     unsafe fn run<'a>(&self, tools: &Tools, buffer: &AnyObject, steps: &[Step], t: f32, look: impl Fn(Image) -> Look<'a>) -> Result<(), String> {
