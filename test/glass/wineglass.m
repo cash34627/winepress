@@ -98,11 +98,11 @@ int main(int argc, char **argv) {
       layer.displaySyncEnabled = YES;
       printf("A picture takes the chip %.1f ms (load %.0f)\n\n| Phase | Drawn | Game | On screen | Waiting ms | Our picture ms | of that drawing | Size | Half seconds |\n|---|---|---|---|---|---|---|---|---|\n", lastGPU * 1e3, work);
       if (getenv("DELAY")) {
-        layer.displaySyncEnabled = NO; printf("\n| Quick response | Game's own ms | FPS | Delay ms |\n|---|---|---|---|\n");
+        put(@"sync", @"off"); printf("\n| Quick response | Game's own ms | FPS | Delay ms |\n|---|---|---|---|\n");
         for (int i = 0; i < 2; i++) for (int k = 0; k < 3; k++) { // "on" tries for a while what a shorter line costs: two times 192 frames
           put(@"quick", @[@"off", @"on", @"max"][k]); delay((const char *[]){"off", "on", "max"}[k], i ? wanted * 0.6 : 3, k == 1 ? 4 + 400 * wanted / 1e3 : 1.5, 5);
         }
-        layer.displaySyncEnabled = YES;
+        put(@"sync", @"on"); put(@"quick", @"on");
       }
       phase("alone", 5); put(@"sync", @"off"); phase("not waiting for the screen", 5); put(@"sync", @"on");
       put(@"boost", @"on"); phase("Frame Boost", 20);
@@ -111,6 +111,20 @@ int main(int argc, char **argv) {
       layer.drawableSize = CGSizeMake(800, 500); put(@"sharp", @"on"); phase("upscaler", 6);
       [[NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/sbin/screencapture"] arguments:@[@"-x", [folder stringByAppendingPathComponent:@"sharp.png"]] error:nil terminationHandler:nil] waitUntilExit];
       put(@"sharp", @"off"); phase("small picture alone", 5);
+      // An engine asks not to wait for the screen, which would tear the picture.
+      layer.displaySyncEnabled = NO; frame(CACurrentMediaTime(), YES); BOOL whole = layer.displaySyncEnabled;
+      put(@"sync", @"off"); sleep(1); frame(CACurrentMediaTime(), YES); BOOL free_ = !layer.displaySyncEnabled; put(@"sync", @"on"); sleep(1); frame(CACurrentMediaTime(), YES);
+      printf("\nPictures stay whole: %s, unless the player wants otherwise: %s, and again: %s\n", whole ? "yes" : "NO", free_ ? "yes" : "NO", layer.displaySyncEnabled ? "yes" : "NO");
+      // The picture stands still: once for nothing, once for shaders.
+      for (int i = 0; i < 90; i++) frame(CACurrentMediaTime(), YES);
+      usleep(400000); for (int i = 0; i < 90; i++) frame(CACurrentMediaTime(), YES);
+      double from = CACurrentMediaTime();
+      for (int i = 0; CACurrentMediaTime() - from < 0.5; i++) { // new to macOS as well
+        NSString *more = [shader stringByReplacingOccurrencesOfString:@"1.0001" withString:[NSString stringWithFormat:@"1.%u%d", arc4random(), i]];
+        id<MTLLibrary> l = [device newLibraryWithSource:more options:nil error:nil]; d.vertexFunction = [l newFunctionWithName:@"v"]; d.fragmentFunction = [l newFunctionWithName:@"f"]; [device newRenderPipelineStateWithDescriptor:d error:nil];
+      }
+      put(@"take", @"1"); double t0 = CACurrentMediaTime(); while (CACurrentMediaTime() - t0 < 13) frame(CACurrentMediaTime(), YES);
+      for (NSString *f in @[@"stalls", @"report.txt"]) printf("\n--- %s\n%s\n", f.UTF8String, [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:f] encoding:NSUTF8StringEncoding error:nil].UTF8String ?: "MISSING");
       puts(""); NSString *log = [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:@"overlay.log"] encoding:NSUTF8StringEncoding error:nil];
       printf("%s", log.UTF8String ?: "no notes\n"); fflush(stdout); _exit(0);
     }];

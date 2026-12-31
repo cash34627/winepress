@@ -283,6 +283,7 @@ fn note_boost(game: f64) {
 fn trace(game: f64) {
     static ON: OnceLock<bool> = OnceLock::new();
     if !*ON.get_or_init(|| std::env::var_os("WINEPRESS_TRACE").is_some()) || game < 1.0 { return; }
+    if std::fs::remove_file(setup().folder.join("take")).is_ok() { report::begin(); }
     let w = waited().unwrap_or_default();
     let load = std::fs::read_to_string(setup().folder.join("load")).unwrap_or_default();
     use std::io::Write;

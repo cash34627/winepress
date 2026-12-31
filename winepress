@@ -2398,7 +2398,7 @@ cmd_checkup() { # what else on this Mac would slow a game down
 }
 
 cmd_speedtest() { # play the test scene with every translator and compare
-  local modes="dxmt dxvk" mode line fps pixels objects best=0 name="" standard=0 tuned=0 want="" got="" why n=0
+  local SMOOTH=off modes="dxmt dxvk" mode line fps pixels objects best=0 name="" standard=0 tuned=0 want="" got="" why n=0
   if [ "${1:-}" = --last ]; then cat "$SPEED_DIR/shown" 2>/dev/null; return 0; fi
   shown() { say "$1"; printf '%s\n' "$1" >> "$SPEED_DIR/shown"; }
   need_engine; template_ready || die "Windows is not set up yet. Run: winepress setup"

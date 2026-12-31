@@ -42,6 +42,10 @@ In the menu, use the arrow keys or the mouse, and Esc to close it. It also draws
 
 The frame rate limit, waiting for the screen, the frame rate display, Frame Boost and the upscaler change right away. The other settings apply after **Restart game**, which is in the same menu. Restarting and quitting there do not save your progress.
 
+The top of the menu says whether the upscaler is **on or off**, from which size to which it enlarges, and with what.
+
+**Take a report** watches the game for ten seconds. It writes down every step of the graphics chip and how long it took, how busy each thread was, all settings, the Mac itself, and each time the picture stood still, with the reason: new shaders, short memory, loading, or the game itself. In Winepress, **Health › Report › Copy** then includes it.
+
 If a game stops right away, Winepress tries it once more without this menu.
 
 ## Make a game faster
@@ -56,6 +60,7 @@ The upscaler and Frame Boost go together with Automatic. Only a picture size or 
 **Quality**, **Balanced** and **Fastest** set the same things together, and leave them that way:
 
 - **Picture size** lowers the screen's resolution until the game closes. *Smallest* draws about half as many pixels on a 13-inch MacBook. Play in full screen. An Unreal game with tuning keeps the whole screen instead: it draws fewer pixels and rebuilds the rest from its earlier pictures, which looks sharper for the same work. The menu in the game shows both sizes.
+- **Full native resolution**, under Settings on the game's page, lets the game's own menu offer every pixel of the screen, such as 2880 × 1800 on a 13-inch MacBook, where Windows games otherwise see half of that each way. That is up to four times the work for the graphics chip.
 - **Unreal tuning** turns down costly effects in Unreal Engine games, through the settings file in the player's own folder. *Strong* also draws fewer pixels inside the game. *Maximum* removes most shadows, plants and distant details, for games that the processor holds back. *Off* takes the lines out again. Your own lines in that file are kept.
 
 Also useful:
@@ -64,9 +69,10 @@ Also useful:
 - **Measured Settings** keeps the frame rate of each combination of settings you played for a minute or more. Click *Use* to go back to the best one. It also tells what the last session was waiting for (the graphics chip, the processor, memory, the screen, or a limit in the game itself) and how large the game's pictures really were.
 - **Performance**, in the sidebar, compares the graphics engines on your Mac in about 15 seconds, without showing anything on the screen. The Winepress engine is only used after it drew exactly the same picture there as the standard DXMT, without being clearly slower.
 - **Quick response** shortens the delay between your hands and the screen. Finished frames otherwise wait in line for the graphics chip, up to three of them, and at 40 FPS each adds 25 ms. *Automatic*, the default, tries for a few seconds at the start whether a shorter line costs frames, and uses the shortest one that does not. *Most* always lets just one wait. Some graphics chips work on several frames at once, and then that costs a few FPS.
-- **Wait for the screen**, when off, lets a game run at 45 FPS that would otherwise drop to 30. Automatic turns it off by itself if that is what held a game back.
+- **Wait for the screen** shows every picture whole. Off is a trace quicker, but the picture can look torn while you turn the camera. If a game's own waiting holds it back, Automatic takes only that away.
+- **Smooth loading** keeps the picture moving when something new turns up in the world and its shaders have to be made: that thing appears a few frames later. Off waits for it, as Windows does.
 - Winepress warns about Low Power Mode, full memory and a full disk.
-- The first minutes of a new game stutter while shaders are prepared. Judge the speed after that.
+- The first minutes of a new game are the least smooth, because most of its shaders are made then. Judge the speed after that.
 
 ### Other apps while you play
 
@@ -83,8 +89,7 @@ Winepress never forces an app to close. Pausing needs the menu inside the game t
 These are off unless you turn them on:
 
 - **Frame Boost** shows made pictures between the game's own, so a game that draws 30 can look like 60 on a 60 Hz screen. It starts about four seconds into the game, and only while the game itself runs at 30 FPS or more: below that, made pictures look wrong and add too much delay. Making them takes time on the graphics chip, so the game itself draws a few less, and it does not react faster. *Clean* draws the moment between two real pictures, so everything appears about one frame later. *Low delay* guesses what comes next, and edges of fast objects can shimmer. If the chip has little time to spare, Winepress uses a lighter way, and if even that does not get clearly more on the screen, it pauses and tries again later. **Show frame rate** then shows both numbers, such as *30 › 60 FPS*. A game that already keeps up with the screen gains nothing.
-- **Winepress upscaler** lets the game draw a smaller picture, which is faster, and enlarges it to every pixel the screen has, with Apple's MetalFX, or with AMD's FidelityFX Super Resolution 1 where that is missing. Then it sharpens the result. If you turn it on during a game, restart the game.
-- **Force MetalFX** does the same with Apple's upscaler, also in games without DLSS. It uses DirectX 11, so it is offered for DirectX 10 and 11 games and for Unreal and Unity games.
+- **Winepress upscaler** lets the game draw a smaller picture, which is faster. Winepress cleans and sharpens it in one step while it is still small, then enlarges it to every pixel the screen has, with Apple's MetalFX, or with AMD's FidelityFX Super Resolution 1 where that is missing. It tries for a few seconds whether taking noise out as well costs frames, and leaves that out if it does. If you turn the upscaler on during a game, restart the game.
 
 A native Mac version is usually faster still, because Winepress also has to translate Intel code.
 
