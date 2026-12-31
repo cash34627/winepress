@@ -1,0 +1,61 @@
+#!/bin/bash
+# Runs Winepress's own graphics engine on this Mac without Windows or Wine, once as it was
+# at commit $OLD and once as it is now, and compares speed and pictures.
+#   bash test/native/run.sh OLD
+set -e
+here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd); old=${1:?a commit}
+out=${OUT:-$root/results}; work=${WORK:-/tmp/wpnative}; mkdir -p "$out" "$work/gen"
+arch=$(uname -m); llvm=$work/llvm
+if [ ! -d "$llvm/include/llvm" ]; then
+  mkdir -p "$llvm"
+  curl -sSL "https://github.com/llvm/llvm-project/releases/download/llvmorg-15.0.7/clang%2Bllvm-15.0.7-x86_64-apple-darwin21.0.tar.xz" |
+    tar -xJ -C "$llvm" --strip-components 1 --include '*/lib/libLLVM*.a' --include '*/include/llvm/*' --include '*/include/llvm-c/*' --include '*/bin/llvm-config'
+fi
+unpack() { mkdir -p "$work/$1"; tar -xJf "$2" -C "$work/$1" --strip-components 1
+  # faults that only show without Windows
+  perl -pi -e 's/aligned_alloc\(size, alignment\)/aligned_alloc(alignment, (size + alignment - 1) & ~(alignment - 1))/' "$work/$1/src/util/wsi_platform_darwin.cpp"; }
+git -C "$root" cat-file -e "$old" 2>/dev/null || git -C "$root" fetch -q --depth 1 origin "$old"
+git -C "$root" show "$old:engine/source.tar.xz" > "$work/old.tar.xz"
+unpack old "$work/old.tar.xz"; unpack new "$root/engine/source.tar.xz"
+xcrun -sdk macosx metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+build() ( # build NAME : libraries and the scene from $work/NAME
+  cd "$work/$1"; o=$work/$1/o; mkdir -p "$o/gen"
+  for f in msad samplepos tessellation; do
+    xcrun -sdk macosx metal -std=metal3.1 --target=air64-apple-macos14.0 -c src/airconv/shaders/air_$f.metal -o "$o/air_$f.air"
+    xxd -n air_$f -i "$o/air_$f.air" "$o/gen/air_$f.h"
+  done
+  xcrun -sdk macosx metal -c src/dxmt/dxmt_command.metal -o "$o/c.air"; xcrun -sdk macosx metallib "$o/c.air" -o "$o/c.metallib"; xxd -n dxmt_command -i "$o/c.metallib" "$o/gen/dxmt_command.h"
+  echo '#define DXMT_VERSION "native"' > "$o/gen/version.h"
+  base="-O2 -w -fblocks -DDXMT_NATIVE=1 -DNDEBUG -DNOMINMAX -DDXMT_PAGE_SIZE=4096 -include $here/compat.h -Iinclude/native/windows -Iinclude/native/directx -Iinclude -Ilibs -Isrc/util -Isrc/airconv -Isrc/nativemetal -Isrc/winemetal -Isrc/dxmt -Isrc/dxgi -Isrc/d3d11 -Isrc/d3d10 -I$o/gen"
+  export base o llvm
+  { ls src/dxmt/*.cpp src/dxgi/*.cpp src/d3d11/*.cpp src/d3d10/*.cpp src/util/*.cpp src/util/*/*.cpp src/util/sha1/sha1.c libs/DXBCParser/*.cpp src/airconv/*.cpp src/airconv/nt/*.cpp src/airconv/transforms/*.cpp | grep -v 'win32\|airconv_cli'; echo src/winemetal/winemetal_thunks.c; echo src/winemetal/unix/winemetal_unix.c; echo src/winemetal/unix/cache.c; } |
+    xargs -P "$(sysctl -n hw.ncpu)" -I{} sh -c 'f={}; k="-std=c++20"; case $f in src/airconv/*) k="-std=c++20 -fno-exceptions -fno-rtti -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I$llvm/include";; */sha1.c) k="-x c";; *.c) k="-x objective-c";; esac
+      clang $k $base -c "$f" -o "$o/$(echo "$f" | tr / _).o" 2>"$o/$(echo "$f" | tr / _).err" || { echo "FAIL $f"; grep error: "$o/$(echo "$f" | tr / _).err" | head -4; exit 1; }'
+  fw="-framework Metal -framework MetalFX -framework Foundation -framework CoreGraphics -framework QuartzCore -framework ColorSync -framework Cocoa"
+  parser=$(ls "$o"/libs_*.o)
+  clang++ -dynamiclib -Wl,-dead_strip -install_name @rpath/libwinemetal.dylib -o "$o/libwinemetal.dylib" "$o"/src_winemetal_*.o "$o"/src_airconv_*.o $parser "$llvm"/lib/libLLVM*.a $fw -lsqlite3 -lz -lcurses
+  shared="$(ls "$o"/src_dxmt_*.o "$o"/src_util_*.o)"
+  clang++ -dynamiclib -install_name @rpath/libdxgi.dylib -o "$o/libdxgi.dylib" "$o"/src_dxgi_*.o $shared "$o/libwinemetal.dylib"
+  clang++ -dynamiclib -install_name @rpath/libd3d11.dylib -o "$o/libd3d11.dylib" "$o"/src_d3d11_*.o $(ls "$o"/src_d3d10_*.o | grep -v d3d10core) $parser $shared "$o/libdxgi.dylib" "$o/libwinemetal.dylib"
+  clang++ -std=c++20 -O2 -w -fblocks -DNOMINMAX -DDXMT_NATIVE=1 -Iinclude/native/windows -Iinclude/native/directx -Iinclude -c "$here/scene.cpp" -o "$o/scene.o"
+  clang++ -std=c++20 -O2 -w -fno-objc-arc -c "$here/mac.mm" -o "$o/mac.o"
+  clang++ -o "$o/scene" "$o/scene.o" "$o/mac.o" "$o/libd3d11.dylib" "$o/libdxgi.dylib" "$o/libwinemetal.dylib" -framework Metal -framework Foundation -Wl,-rpath,"$o"
+)
+build old; build new
+{
+echo "## The engine without Windows, on $(sysctl -n machdep.cpu.brand_string)"
+for round in 1 2 3; do for v in old new; do
+  echo "### $v, round $round"; echo '```'
+  ( cd "$work/$v/o" && DXMT_LOG_LEVEL=error MTL_SHADER_VALIDATION=0 perl -e 'alarm 120; exec @ARGV' ./scene "${FRAMES:-240}" "${DRAWS:-1500}" 1440 900 "$out/$v.ppm" 2>&1 | grep -v 'not implemented' | tail -20 ) || echo "ended with an error"
+  echo '```'
+done; done
+for v in old new; do ( cd "$work/$v/o" && echo "$v, checked by Metal:" && MTL_DEBUG_LAYER=1 DXMT_LOG_LEVEL=error perl -e 'alarm 120; exec @ARGV' ./scene 12 300 1440 900 2>&1 | grep -v 'not implemented' | sort | uniq -c | sort -rn | head -12 ) || true; done
+} | tee "$out/native.md"
+for v in old new; do sips -s format png "$out/$v.ppm" --out "$out/$v.png" >/dev/null 2>&1 || true; done
+python3 - "$out/old.ppm" "$out/new.ppm" <<'P' | tee -a "$out/native.md" || true
+import sys
+a,b=(open(p,"rb").read() for p in sys.argv[1:])
+d=[abs(x-y) for x,y in zip(a[-1440*900*3:],b[-1440*900*3:])]
+print("largest difference between the pictures:",max(d),"of 255; bytes that differ:",sum(1 for x in d if x))
+P
+rm -f "$out"/*.ppm
