@@ -5,23 +5,30 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency: # a newer version makes the older one's results worthless
+  group: bench
+  cancel-in-progress: true
 jobs:
   bench:
-    name: ${{ matrix.suite }}
+    name: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        suite: [engines, features]
-    runs-on: macos-26
-    timeout-minutes: 40
+        os: [macos-14, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - run: bash build.sh
-      - run: bash test/bench.sh out/Winepress.app ${{ matrix.suite }}
+      - run: bash test/bench.sh out/Winepress.app engines
       - if: always()
-        run: cat results/bench.md >> "$GITHUB_STEP_SUMMARY"
+        run: bash test/bench.sh out/Winepress.app features
+      - if: always()
+        run: bash test/mac.sh out/Winepress.app
+      - if: always()
+        run: cat results/*.md | tee -a "$GITHUB_STEP_SUMMARY"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bench-${{ matrix.suite }}
+          name: results-${{ matrix.os }}
           path: results

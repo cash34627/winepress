@@ -132,6 +132,8 @@ unsafe fn before_frame(layer: *mut AnyObject) {
     // than the screen can show would be a waste, though.
     let covered = boost::covers() || FREE.load(Relaxed);
     if covered { let hz = HZ.load(Relaxed) as f64; limit = if limit > 0.0 { limit.min(hz) } else { hz }; }
+    let room = boost::cap();
+    if room > 0.0 { limit = if limit > 0.0 { limit.min(room) } else { room }; }
     static FREED: AtomicBool = AtomicBool::new(false);
     if covered != FREED.load(Relaxed) {
         let waits: bool = msg_send![layer, displaySyncEnabled];
@@ -187,6 +189,8 @@ fn apply_settings() -> crate::menu::Live {
     live
 }
 
+fn waited() -> Option<crate::pace::Waited> { lock(&WAITS).as_ref().and_then(|w| w.summary(ui::refresh_period())) }
+
 /// How large the game's pictures really are, whatever its settings claim.
 fn drawn_size() -> String {
     let Some(layer) = lock(&LAYER).clone() else { return "-".into() };
@@ -196,7 +200,7 @@ fn drawn_size() -> String {
 
 /// Keeps the speed that this combination of settings reached, to compare later.
 fn save_results(live: &crate::menu::Live) {
-    if let Some(w) = lock(&WAITS).as_ref().and_then(|w| w.summary(ui::refresh_period())) {
+    if let Some(w) = waited() {
         // In hundredths of a millisecond: whole numbers are easier to read back.
         let _ = std::fs::write(setup().folder.join("waits"), format!("{:.0} {:.0} {:.0} {}\n", w.frame * 1e5, w.wait * 1e5, w.in_step, drawn_size()));
     }
@@ -235,7 +239,7 @@ fn tell_away() {
 fn note_boost(game: f64) {
     static ROUNDS: AtomicUsize = AtomicUsize::new(0);
     let shown = boost::shown();
-    if shown < game + 2.0 { ROUNDS.store(0, Relaxed); }
+    if shown < game * 1.2 { ROUNDS.store(0, Relaxed); }
     else if ROUNDS.fetch_add(1, Relaxed) == 8 { note(&format!("Frame Boost reached {shown:.0} from {game:.0} FPS")); }
 }
 
@@ -243,7 +247,7 @@ fn note_boost(game: f64) {
 fn trace(game: f64) {
     static ON: OnceLock<bool> = OnceLock::new();
     if !*ON.get_or_init(|| std::env::var_os("WINEPRESS_TRACE").is_some()) || game < 1.0 { return; }
-    let w = lock(&WAITS).as_ref().and_then(|w| w.summary(ui::refresh_period())).unwrap_or_default();
+    let w = waited().unwrap_or_default();
     let load = std::fs::read_to_string(setup().folder.join("load")).unwrap_or_default();
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(setup().folder.join("trace")) {

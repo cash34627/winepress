@@ -210,7 +210,8 @@ fn status() -> String {
     let shown = boost::shown();
     let speed = if shown > game + 2.0 { format!("{game:.0} FPS from the game, {shown:.0} on screen") } else { format!("{game:.0} FPS") };
     let mode = match setup().mode.as_str() { "d3dmetal" => "Apple D3DMetal", "dxmt" => "Winepress engine", "dxvk" => "DXVK", "d9vk" => "D9VK", _ => "WineD3D" };
-    format!("{speed}  ·  {mode}")
+    let size = super::drawn_size().replace('x', " × ");
+    if size == "-" { format!("{speed}  ·  {mode}") } else { format!("{speed}  ·  {mode}  ·  {size}") }
 }
 
 fn rates() -> Vec<f32> { lock(&GAME).as_ref().map(|m| m.rates()[m.rates().len().saturating_sub(40)..].to_vec()).unwrap_or_default() }
@@ -220,7 +221,7 @@ fn remark() -> String {
     if !boost.is_empty() { return boost; }
     let game = lock(&GAME).as_ref().map(|m| m.fps(now())).unwrap_or(0.0);
     let load = std::fs::read_to_string(setup().folder.join("load")).unwrap_or_default();
-    crate::menu::advice(&load, game, HZ.load(Relaxed) as f64, f64::from_bits(super::LIMIT.load(Relaxed))).into()
+    crate::menu::advice(&load, game, HZ.load(Relaxed) as f64, f64::from_bits(super::LIMIT.load(Relaxed)), super::waited()).into()
 }
 
 unsafe fn new_layer() -> Option<Obj> {

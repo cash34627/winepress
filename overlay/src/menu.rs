@@ -58,6 +58,7 @@ impl Menu {
             Row::Heading("Right now"),
             Row::Setting { key: "limit", label: "Frame rate limit", choices: choices(&[("0", "Off"), ("30", "30"), ("40", "40"), ("60", "60"), ("90", "90"), ("120", "120")]), live: true },
             Row::Setting { key: "quick", label: "Quick response", choices: on_off(), live: true },
+            Row::Setting { key: "sync", label: "Wait for the screen", choices: choices(&[("on", "On"), ("off", "Off")]), live: true },
             Row::Setting { key: "fps", label: "Show frame rate", choices: on_off(), live: true },
             Row::Setting { key: "button", label: "Menu button", choices: choices(&[("on", "Always"), ("auto", "With the pointer"), ("off", "Hidden")]), live: true },
             Row::Heading("After a restart"),
@@ -74,7 +75,7 @@ impl Menu {
             if modes.split(' ').any(|m| m == mode) { list.push((mode.into(), name.into())); }
         }
         rows.push(Row::Setting { key: "mode", label: "Graphics", choices: list, live: false });
-        rows.push(Row::Heading("Experimental"));
+        rows.push(Row::Heading("Smoother and sharper"));
         rows.push(Row::Setting { key: "boost", label: "Frame Boost", choices: choices(&[("off", "Off"), ("on", "Clean"), ("early", "Low delay")]), live: true });
         rows.push(Row::Setting { key: "sharp", label: "Winepress upscaler", choices: on_off(), live: true });
         rows.push(Row::Heading(""));
@@ -144,7 +145,7 @@ impl Menu {
 /// What holds the frame rate down, in words. `load` is what Winepress measures
 /// while the game runs: how busy the graphics chip is, in percent, how much of one
 /// processor core the game uses, and the gigabytes moved out of a full memory.
-pub fn advice(load: &str, game: f64, hz: f64, limit: f64) -> &'static str {
+pub fn advice(load: &str, game: f64, hz: f64, limit: f64, w: Option<crate::pace::Waited>) -> &'static str {
     let mut n = load.split_whitespace().map(|w| w.parse::<f64>().ok());
     let (Some(Some(gpu)), cpu, swap) = (n.next(), n.next().flatten().unwrap_or(0.0), n.next().flatten().unwrap_or(0.0)) else { return "" };
     if game < 5.0 { return ""; }
@@ -152,6 +153,10 @@ pub fn advice(load: &str, game: f64, hz: f64, limit: f64) -> &'static str {
     if game > hz * 0.95 { return "The game keeps up with the screen."; }
     if swap > 4.0 { return "Memory is full. Closing other apps helps most."; }
     if gpu >= 88.0 { return "The graphics chip is the limit. A smaller picture helps."; }
+    if let Some(w) = w.filter(|w| w.in_step >= 70.0 && cpu < 90.0) {
+        if w.wait * 5.0 >= w.frame { return "The game waits for the screen. Turn off waiting for the screen below."; }
+        return "The game holds itself to this speed. Look for a limit in its own settings.";
+    }
     if cpu >= 85.0 && gpu < 75.0 { return "The processor is the limit. Unreal tuning helps."; }
     ""
 }
@@ -162,12 +167,16 @@ mod tests {
 
     #[test]
     fn says_what_the_limit_is() {
-        assert!(advice("97 180 0.5", 31.0, 60.0, 0.0).contains("graphics chip"));
-        assert!(advice("52 240 0.5", 31.0, 60.0, 0.0).contains("processor"));
-        assert!(advice("97 180 6.5", 31.0, 60.0, 0.0).contains("Memory"));
-        assert!(advice("60 240 0.5", 29.5, 60.0, 30.0).contains("limit"));
-        assert!(advice("60 240 0.5", 59.5, 60.0, 0.0).contains("keeps up"));
-        for odd in ["", "x", "80"] { assert_eq!(advice(odd, 31.0, 60.0, 0.0), ""); }
+        assert!(advice("97 180 0.5", 31.0, 60.0, 0.0, None).contains("graphics chip"));
+        assert!(advice("52 240 0.5", 31.0, 60.0, 0.0, None).contains("processor"));
+        assert!(advice("97 180 6.5", 31.0, 60.0, 0.0, None).contains("Memory"));
+        assert!(advice("60 240 0.5", 29.5, 60.0, 30.0, None).contains("limit"));
+        assert!(advice("60 240 0.5", 59.5, 60.0, 0.0, None).contains("keeps up"));
+        let w = |wait| Some(crate::pace::Waited { frame: 1.0 / 30.0, wait, in_step: 95.0 });
+        assert!(advice("45 60 0.5", 30.0, 60.0, 0.0, w(0.015)).contains("waits for the screen"));
+        assert!(advice("45 60 0.5", 30.0, 60.0, 0.0, w(0.001)).contains("holds itself"));
+        assert!(advice("97 60 0.5", 30.0, 60.0, 0.0, w(0.015)).contains("graphics chip"));
+        for odd in ["", "x", "80"] { assert_eq!(advice(odd, 31.0, 60.0, 0.0, None), ""); }
     }
     fn folder(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("winepress-menu-{}-{name}", std::process::id()));

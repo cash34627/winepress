@@ -50,13 +50,16 @@ const MAX: &[(&str, &str)] = &[
 ];
 /// For Macs with 8 GB, which both chips share: textures take less of it.
 const SMALL: &[(&str, &str)] = &[("r.Streaming.PoolSize", "1000")];
+/// For games that hold themselves to 30 pictures a second, or wait for the screen.
+/// Winepress keeps them to what the screen can show.
+const FREE: &[(&str, &str)] = &[("r.VSync", "00"), ("t.MaxFPS", "00"), ("rhi.SyncInterval", "00")];
 const SECTION: &str = "[SystemSettings]";
 
 fn key(line: &str) -> &str { line.split('=').next().unwrap_or("").trim() }
 
 /// The file's text with the settings of `level` in it, or without any.
 fn edit(text: &str, level: &str) -> String {
-    let ours = |line: &str| line.split_once('=').is_some_and(|(k, v)| LIGHT.iter().chain(STRONG).chain(MAX).chain(SMALL).any(|s| s.0 == k && s.1 == v.trim_end()));
+    let ours = |line: &str| line.split_once('=').is_some_and(|(k, v)| LIGHT.iter().chain(STRONG).chain(MAX).chain(SMALL).chain(FREE).any(|s| s.0 == k && s.1 == v.trim_end()));
     let (mut out, mut inside): (Vec<String>, bool) = (Vec::new(), false);
     for line in text.lines() {
         if line.trim_start().starts_with('[') { inside = line.trim().eq_ignore_ascii_case(SECTION); }
@@ -64,9 +67,11 @@ fn edit(text: &str, level: &str) -> String {
     }
     let at = out.iter().position(|l| l.trim().eq_ignore_ascii_case(SECTION));
     let end = |from: usize, out: &[String]| out[from + 1..].iter().position(|l| l.trim_start().starts_with('[')).map_or(out.len(), |n| from + 1 + n);
+    let (level, free) = level.strip_suffix("+free").map_or((level, false), |l| (l, true));
     let (level, small) = level.strip_suffix("+small").map_or((level, false), |l| (l, true));
     let mut wanted = match level { "light" => LIGHT, "strong" => STRONG, "max" => MAX, _ => &[] }.to_vec();
     if small && !wanted.is_empty() { wanted.retain(|s| s.0 != SMALL[0].0); wanted.extend(SMALL); }
+    if free { wanted.retain(|s| s.0 != "r.VSync"); wanted.extend(FREE); }
     if wanted.is_empty() {
         // A section that only held these goes too.
         if let Some(a) = at {
@@ -113,13 +118,14 @@ pub fn tune(local: &Path, project: &str, level: &str) -> std::io::Result<usize> 
     let config = local.join(project).join("Saved").join("Config");
     let known = ["WindowsNoEditor", "Windows", "WinGDK", "WindowsClient"]; // Unreal 4, 5, Xbox app, some 5
     let mut places: Vec<_> = known.iter().map(|k| config.join(k)).filter(|d| d.is_dir()).collect();
-    if places.is_empty() && !level.starts_with("off") { places = vec![config.join("WindowsNoEditor"), config.join("Windows")]; }
+    let nothing = level.starts_with("off") && !level.ends_with("+free");
+    if places.is_empty() && !nothing { places = vec![config.join("WindowsNoEditor"), config.join("Windows")]; }
     let mut changed = 0;
     for dir in places {
         let file = dir.join("Engine.ini");
         let (old, wide) = match read(&file) {
             Ok(x) => x,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => { if level.starts_with("off") { continue; } (String::new(), false) }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => { if nothing { continue; } (String::new(), false) }
             Err(e) => return Err(e),
         };
         let new = edit(&old, level);
@@ -152,6 +158,10 @@ mod tests {
         assert_eq!(edit(&edit("", "strong"), "off"), "");
         let small = edit(own, "max+small");
         assert!(small.contains("r.Streaming.PoolSize=1000") && !small.contains("PoolSize=1200"));
+        let free = edit(own, "off+small+free");
+        assert!(free.contains("t.MaxFPS=00") && !free.contains("r.VSync=00") && !free.contains("PoolSize"), "the player's own line stays: {free}");
+        assert_eq!(edit(&free, "off"), own);
+        assert!(edit("", "strong+free").contains("rhi.SyncInterval=00") && edit("", "strong+free").matches("r.VSync").count() == 1);
         assert_eq!(edit(&small, "max"), max); assert_eq!(edit(&small, "off+small"), own);
     }
 

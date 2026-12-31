@@ -281,7 +281,9 @@ fn doubt(uv: vec2f) -> f32 {
     if (rests(in.uv)) { return vec4f(after(in.uv), 1.0); }
     var best = textureSampleLevel(motion, smp, cell(in.uv), 0.0);
     var cost = misfit(in.uv, best.xy, 3, 0.7) - 0.006;
-    for (var i = 1; i < 5; i++) {
+    // The light way, told by a size of 0, trusts the motion here as it is.
+    let tries = select(5, 1, p.size.x == 0.0);
+    for (var i = 1; i < tries; i++) {
         let m = textureSampleLevel(motion, smp, cell(in.uv + tap[i] * p.parent), 0.0);
         let c = misfit(in.uv, m.xy, 3, 0.7);
         if (c < cost) { cost = c; best = m; }

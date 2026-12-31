@@ -326,6 +326,7 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
         <label id="tuneRow"><span>Unreal tuning<span class="dim">Turns down shadows, fog and plants that cost the most</span></span><select id="sTune"><option value="off">Off</option><option value="light">Light</option><option value="strong">Strong</option><option value="max">Maximum</option></select></label>
         <label><span>Frame rate limit</span><select id="sLimit"><option value="0">Off</option><option>30</option><option>40</option><option>60</option><option>90</option><option>120</option></select></label>
         <label><span>Quick response<span class="dim">Less delay, sometimes fewer frames</span></span><input id="sQuick" type="checkbox"></label>
+        <label><span>Wait for the screen<span class="dim">Off lets a game run at 45 FPS that would drop to 30</span></span><input id="sSync" type="checkbox"></label>
       </div></div>
 
       <div class="group"><h2>In the Game</h2><div class="list">
@@ -345,9 +346,9 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
       </div></div>
 
       <div class="group"><h2>Experimental</h2><div class="list">
-        <label><span>Frame Boost<span class="dim">Adds in-between frames. It measures its own cost and turns itself off if the game gets slower.</span></span><select id="sBoost"><option value="off">Off</option><option value="on">Clean</option><option value="early">Low delay</option></select></label>
-        <label><span>Winepress upscaler<span class="dim">Sharpens a smaller picture. Costs some speed.</span></span><input id="sSharp" type="checkbox"></label>
-        <label id="upscaleRow"><span>Force MetalFX<span class="dim">For games without DLSS. Uses DirectX 11.</span></span><input id="sUpscale" type="checkbox"></label>
+        <label><span>Frame Boost<span class="dim">Shows made pictures between the game’s own, up to what your screen can show. The game itself draws a few less.</span></span><select id="sBoost"><option value="off">Off</option><option value="on">Clean</option><option value="early">Low delay</option></select></label>
+        <label><span>Winepress upscaler<span class="dim">The game draws a smaller picture, which is faster, and Winepress enlarges it sharply.</span></span><input id="sSharp" type="checkbox"></label>
+        <label id="upscaleRow"><span>Force MetalFX<span class="dim">The same with Apple’s MetalFX, for games without DLSS. Uses DirectX 11.</span></span><input id="sUpscale" type="checkbox"></label>
         <label class="metal"><span>MetalFX in place of DLSS<span class="dim">Only for games with DLSS, macOS 26 or newer</span></span><input id="sMetalfx" type="checkbox"></label>
         <label class="metal"><span>Ray tracing<span class="dim">Already on for M3 and newer</span></span><input id="sDxr" type="checkbox"></label>
       </div></div>
@@ -642,8 +643,8 @@ function draw() {
   const overlay = g.overlay !== 'off';
   $('menuHint').hidden = !overlay; $('sOverlay').checked = overlay;
   $('sBoost').value = overlay && g.boost || 'off'; $('sSharp').checked = overlay && g.sharp === 'on';
-  $('sLimit').value = g.limit || '0'; $('sQuick').checked = g.quick === 'on'; $('sFps').checked = g.fps === 'on';
-  for (const id of ['sBoost', 'sSharp', 'sLimit', 'sQuick', 'sFps']) $(id).disabled = !overlay;
+  $('sLimit').value = g.limit || '0'; $('sQuick').checked = g.quick === 'on'; $('sSync').checked = g.sync !== 'off'; $('sFps').checked = g.fps === 'on';
+  for (const id of ['sBoost', 'sSharp', 'sLimit', 'sQuick', 'sSync', 'sFps']) $(id).disabled = !overlay;
   $('tuneRow').hidden = !g.tunable; $('sTune').value = g.tune || 'off';
   const now = preset(g);
   for (const b of $('presets').children) b.setAttribute('aria-pressed', b.dataset.preset === now);
@@ -666,11 +667,14 @@ const SIZES = {normal: 'full picture', faster: 'smaller picture', fastest: 'smal
 function limitedBy(g) { // what the last session was waiting for
   const [gpu, cpu, swap] = (g.load || '').split(' ').map(Number);
   if (!(gpu > 0)) return '';
+  const [frame, wait, step, size] = (g.waits || '').split(' ').map((n, i) => i < 3 ? +n : n), steady = step >= 70 && frame > 1900 && cpu < 90;
   const why = swap > 4 ? 'Memory was full, which slows everything down. Close other apps before you play.'
     : gpu >= 88 ? 'The graphics chip was the limit. A smaller picture helps most.'
+    : steady && wait * 5 >= frame ? 'The game waited for the screen, so it ran slower than your Mac can. Turn off “Wait for the screen”.'
+    : steady ? 'The game held itself to ' + Math.round(1e5 / frame) + ' FPS. Look for a frame rate limit in its own settings.'
     : cpu >= 85 && gpu < 75 ? 'The processor was the limit.' + (g.tunable ? ' Unreal tuning helps most.' : ' The Winepress engine helps most, where the game can use it.')
     : 'Nothing was at its limit for long.';
-  return 'Last time: graphics chip ' + gpu + '% busy, busiest game thread ' + cpu + '%. ' + why;
+  return 'Last time: graphics chip ' + gpu + '% busy, busiest game thread ' + cpu + '%' + (/^\d+x\d+$/.test(size) ? ', picture ' + size.replace('x', ' × ') : '') + '. ' + why;
 }
 function drawResults(g) { // one line per combination of settings that was played for a while
   const all = (g.results || '').split('\n').filter(Boolean).map(l => {
@@ -945,7 +949,7 @@ $('sArgs').onchange = e => save('args', e.target.value);
 $('sProgram').onchange = e => { icons.delete(selected); save('program', e.target.value); };
 $('sMode').onchange = e => save('mode', e.target.value);
 for (const [id, key] of [['sSpeed', 'speed'], ['sTune', 'tune'], ['sLimit', 'limit'], ['sBoost', 'boost'], ['sButton', 'button']]) $(id).onchange = e => save(key, e.target.value);
-for (const [id, key] of [['sHud', 'hud'], ['sSharp', 'sharp'], ['sQuick', 'quick'], ['sFps', 'fps'], ['sOverlay', 'overlay'], ['sDxr', 'dxr'], ['sMetalfx', 'metalfx'], ['sUpscale', 'upscale']]) $(id).onchange = e => save(key, e.target.checked ? 'on' : 'off');
+for (const [id, key] of [['sHud', 'hud'], ['sSharp', 'sharp'], ['sQuick', 'quick'], ['sSync', 'sync'], ['sFps', 'fps'], ['sOverlay', 'overlay'], ['sDxr', 'dxr'], ['sMetalfx', 'metalfx'], ['sUpscale', 'upscale']]) $(id).onchange = e => save(key, e.target.checked ? 'on' : 'off');
 for (const b of $('presets').children) b.onclick = () => change(['preset', selected, b.dataset.preset]);
 async function checkUp() { // what else slows games down right now
   const r = await run(['checkup']), found = [];

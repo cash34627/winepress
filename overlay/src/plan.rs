@@ -15,7 +15,9 @@ const SHARPEN: usize = 7;
 const REST: usize = 8;
 const SETTLE: usize = 9;
 const JUDGE: usize = 10;
+/// How wide the picture is in which motion is looked for.
 const BASE_WIDTH: u32 = 640;
+const LIGHT_WIDTH: u32 = 352;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Image {
@@ -61,6 +63,8 @@ pub struct Step {
 pub struct Plan {
     pub input: (u32, u32),
     pub output: (u32, u32),
+    /// Coarser, for a chip that has little time to spare.
+    pub light: bool,
     /// Width and height of each brightness level.
     pub levels: Vec<(u32, u32)>,
     /// Once for each of the game's pictures, the first step only if there is one before it.
@@ -73,9 +77,10 @@ fn one((w, h): (u32, u32)) -> [f32; 2] { [1.0 / w as f32, 1.0 / h as f32] }
 const BLANK: Step = Step { shader: 0, cur: Image::None, prev: Image::None, motion: Image::None, back: Image::None, mask: Image::None, into: Image::None, texel: [0.0; 2], parent: [0.0; 2], size: (1, 1) };
 
 impl Plan {
-    pub fn new(input: (u32, u32), output: (u32, u32)) -> Plan {
+    pub fn new(input: (u32, u32), output: (u32, u32)) -> Plan { Plan::with(input, output, false) }
+    pub fn with(input: (u32, u32), output: (u32, u32), light: bool) -> Plan {
         let (width, height) = input;
-        let base = (width / 2).clamp(64, BASE_WIDTH);
+        let base = (width / 2).clamp(64, if light { LIGHT_WIDTH } else { BASE_WIDTH });
         let mut levels = vec![(base, (base as u64 * height as u64 / width.max(1) as u64).max(4) as u32)];
         while levels[levels.len() - 1].0 > 40 {
             let (w, h) = levels[levels.len() - 1];
@@ -98,7 +103,7 @@ impl Plan {
                 compare.push(Step { shader: AGREE, motion: found, into: Image::Motion { level, smooth: true, back }, texel: one(levels[level]), parent: one(Plan::motion_size(&levels, level)), ..BLANK });
             }
         }
-        Plan { input, output, levels, learn, compare }
+        Plan { input, output, light, levels, learn, compare }
     }
 
     /// The finest motion is stored at half that level's size, to save time.
@@ -122,7 +127,7 @@ impl Plan {
                 steps.push(Step { shader, motion: Image::Chosen { smooth: !smooth }, into: Image::Chosen { smooth }, parent: one(self.chosen_size()), ..BLANK });
             }
             let into = after(!large && !sharp);
-            steps.push(Step { shader: DRAW, cur, prev, motion: Image::Chosen { smooth: true }, mask: Image::Rest { newest: true }, into, texel, parent: one(self.chosen_size()), size: self.input, ..BLANK });
+            steps.push(Step { shader: DRAW, cur, prev, motion: Image::Chosen { smooth: true }, mask: Image::Rest { newest: true }, into, texel, parent: one(self.chosen_size()), size: if self.light { (0, 0) } else { self.input }, ..BLANK });
             from = into;
         }
         if large {

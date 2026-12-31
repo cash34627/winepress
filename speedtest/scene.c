@@ -31,17 +31,18 @@ static void draw(Target*t,int objects,double now){
   for(int i=0;i<objects;i++){D3D11_MAPPED_SUBRESOURCE ms;if(FAILED(ID3D11DeviceContext_Map(x,(ID3D11Resource*)cb,0,D3D11_MAP_WRITE_DISCARD,0,&ms)))return;
     unsigned r=i*2654435761u;float*v=ms.pData;v[0]=(float)(i%40-20)*4;v[1]=0;v[2]=(float)((i/40)%60-19)*4;v[3]=0.6f+(r>>24)/70.0f;v[4]=2+(float)sin(now*0.7)*0.6f;v[5]=(float)fmod(now,4)*3-30;v[6]=(float)cos(turn);v[7]=(float)sin(turn);
     ID3D11DeviceContext_Unmap(x,(ID3D11Resource*)cb,0);ID3D11DeviceContext_Draw(x,36,0);}}
-/* Frames per second over LONG seconds, with at most AHEAD frames under way. */
+/* Frames per second with at most AHEAD frames under way: the middle one of three
+   short measurements in a row, so that a hiccup elsewhere on the Mac spoils nothing. */
 static double measure(Target*t,int objects,double warm,double lasting){
-  D3D11_QUERY_DESC qd={D3D11_QUERY_EVENT,0};ID3D11Query*q[AHEAD];int used[AHEAD]={0},frames=0;double began=0,start=seconds(),now;
+  D3D11_QUERY_DESC qd={D3D11_QUERY_EVENT,0};ID3D11Query*q[AHEAD];int used[AHEAD]={0},frames=0,part=0;double rate[3],began=0,start=seconds(),now;
   for(int i=0;i<AHEAD;i++)if(FAILED(ID3D11Device_CreateQuery(dev,&qd,&q[i])))return 0;
   for(int n=0;;n++){int s=n%AHEAD;BOOL done=FALSE;
     while(used[s]){HRESULT h=ID3D11DeviceContext_GetData(x,(ID3D11Asynchronous*)q[s],&done,sizeof done,0);if(FAILED(h))return 0;if(h==S_OK&&done)break;if(seconds()-start>20)return 0;SwitchToThread();}
     now=seconds()-start;if(!began){if(now>=warm&&n>AHEAD)began=now;}else frames++;
-    if(began&&now-began>=lasting)break;
+    if(began&&now-began>=lasting/2){rate[part++]=frames/(now-began);began=now;frames=0;if(part==3)break;}
     draw(t,objects,now);ID3D11DeviceContext_End(x,(ID3D11Asynchronous*)q[s]);ID3D11DeviceContext_Flush(x);used[s]=1;}
   for(int i=0;i<AHEAD;i++)ID3D11Query_Release(q[i]);
-  return frames/(now-began);}
+  double a=rate[0],b=rate[1],c=rate[2];return a>b?(b>c?b:a>c?c:a):(a>c?a:b>c?c:b);}
 static HRESULT picture(unsigned*sum,int*colors){
   Target t;HRESULT h;ID3D11Texture2D*out;D3D11_MAPPED_SUBRESOURCE m;D3D11_TEXTURE2D_DESC d;unsigned last=0;
   if(FAILED(h=target(&t,320,200)))return h;

@@ -5,7 +5,7 @@
 use super::sys::{at_once, now, ns_string, sleep_until, text_of, urgent, Obj, Rect, Size};
 use super::{boost_on, lock, note, wanted, FILL, LAYER, SHARP};
 use crate::metal;
-use crate::pace::{Fill, Frame, Grid, Meter, Pacer, Guard, Ring, Show, SLOTS};
+use crate::pace::{Fill, Frame, Grid, Guard, Meter, Pacer, Ring, Run, Show, SLOTS};
 use crate::plan::{kind, params, Image, Kind, Plan, Step, SHADERS};
 use block2::RcBlock;
 use objc2::rc::{autoreleasepool, Retained};
@@ -29,6 +29,13 @@ static CAPTURED: AtomicU32 = AtomicU32::new(0);
 static GUARD: Mutex<Option<Guard>> = Mutex::new(None);
 /// Frame Boost waits: it is being measured whether it costs the game frames, or it does.
 static RESTING: AtomicBool = AtomicBool::new(true);
+/// The lighter way of making pictures is in use.
+static LIGHT: AtomicBool = AtomicBool::new(false);
+/// How many frames the game may draw, so that Frame Boost has room; an f64's bits.
+static CAP: AtomicU64 = AtomicU64::new(0);
+pub fn cap() -> f64 { f64::from_bits(CAP.load(Relaxed)) }
+/// The upscaler found nothing to enlarge: the game draws all that the screen shows.
+static FULL: AtomicBool = AtomicBool::new(false);
 static COSTS: AtomicBool = AtomicBool::new(false);
 static BROKEN: Mutex<Option<String>> = Mutex::new(None);
 static ASKED: Mutex<Option<f64>> = Mutex::new(None);
@@ -53,10 +60,11 @@ pub fn note_text() -> String {
     if !on && !sharp { return String::new(); }
     let what = if on { "Frame Boost" } else { "The upscaler" };
     if lock(&BROKEN).is_some() { return format!("{what} does not work in this game."); }
-    if on && COSTS.load(Relaxed) { return "Frame Boost slowed this game down, so it turned itself off.".into(); }
+    if on && COSTS.load(Relaxed) { return "The graphics chip has no time left for Frame Boost in this game. A smaller picture gives it some.".into(); }
     if on && resting() && !sharp { return "Measuring the game without Frame Boost first.".into(); }
     let waited = lock(&ASKED).is_some_and(|t| now() - t > 4.0);
     if CAPTURED.load(Relaxed) == 0 { return if waited { format!("{what} needs a restart, or Graphics set to DXMT.") } else { String::new() }; }
+    if sharp && FULL.load(Relaxed) { return "The upscaler works after a restart, once the game draws a smaller picture.".into(); }
     if !on { return String::new(); }
     if MAKING.load(Relaxed) { String::new() }
     else { "Frame Boost is waiting: the game keeps up by itself.".into() }
@@ -186,11 +194,14 @@ pub fn start() {
 pub fn balance(game: f64) {
     let mut guard = lock(&GUARD);
     let guard = guard.get_or_insert_default();
-    if !boost_on() { *guard = Guard::default(); RESTING.store(true, Relaxed); COSTS.store(false, Relaxed); return; }
+    if !boost_on() { *guard = Guard::default(); RESTING.store(true, Relaxed); COSTS.store(false, Relaxed); CAP.store(0, Relaxed); return; }
     if CAPTURED.load(Relaxed) == 0 && lock(&ASKED).is_none_or(|t| now() - t < 1.0) { return; }
-    let allowed = guard.update(game, shown(), VISIBLE.load(Relaxed) && MAKING.load(Relaxed));
-    RESTING.store(!allowed, Relaxed);
-    if guard.off && !COSTS.swap(true, Relaxed) { note("Frame Boost cost the game frames, so it turned itself off"); }
+    let run = guard.update(game, shown(), VISIBLE.load(Relaxed) && MAKING.load(Relaxed), 1.0 / super::ui::refresh_period());
+    LIGHT.store(run == Run::Light, Relaxed);
+    RESTING.store(run == Run::Rest, Relaxed);
+    CAP.store(guard.cap().to_bits(), Relaxed);
+    if run == Run::Light { note("Frame Boost makes lighter pictures"); }
+    if guard.off && !COSTS.swap(true, Relaxed) { note("Frame Boost found no room on the graphics chip and turned itself off"); }
 }
 
 /// Keeps the layer the size of the game's. Called twice a second.
@@ -300,11 +311,13 @@ impl Worker {
         let device = device.ok_or("no device")?;
         let sharp = SHARP.load(Relaxed);
         let output = if sharp { output_size(game, (size.0, size.1)) } else { (size.0, size.1) };
+        FULL.store(sharp && output == (size.0, size.1), Relaxed);
         let top = self.layer(game, &device, (output.0, output.1, size.2))?;
         if self.tools.as_ref().is_none_or(|t| t.format != size.2) { self.tools = Some(Tools::new(&device, size.2)?); self.levels = None; }
         let as_u32 = |s: (usize, usize)| (s.0 as u32, s.1 as u32);
-        if self.levels.as_ref().is_none_or(|l| l.plan.input != as_u32((size.0, size.1)) || l.plan.output != as_u32(output)) {
-            self.levels = Some(Levels::new(&device, (size.0, size.1), output, size.2).ok_or("no memory")?);
+        let light = LIGHT.load(Relaxed);
+        if self.levels.as_ref().is_none_or(|l| l.plan.input != as_u32((size.0, size.1)) || l.plan.output != as_u32(output) || l.plan.light != light) {
+            self.levels = Some(Levels::new(&device, (size.0, size.1), output, size.2, light).ok_or("no memory")?);
         }
         let (tools, levels) = (self.tools.as_ref().unwrap(), self.levels.as_mut().unwrap());
 
@@ -485,9 +498,9 @@ unsafe fn output_size(game: &Obj, input: (usize, usize)) -> (usize, usize) {
 }
 
 impl Levels {
-    unsafe fn new(device: &AnyObject, input: (usize, usize), output: (usize, usize), format: usize) -> Option<Levels> {
+    unsafe fn new(device: &AnyObject, input: (usize, usize), output: (usize, usize), format: usize, light: bool) -> Option<Levels> {
         const DRAWN: usize = 1 | 4;
-        let plan = Plan::new((input.0 as u32, input.1 as u32), (output.0 as u32, output.1 as u32));
+        let plan = Plan::with((input.0 as u32, input.1 as u32), (output.0 as u32, output.1 as u32), light);
         let one = |s: (u32, u32), format| new_texture(device, (s.0 as usize, s.1 as usize, format), DRAWN);
         let (mut luma, mut rest) = (vec![], vec![]);
         for _ in 0..SLOTS {

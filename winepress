@@ -9,7 +9,7 @@
 set -u
 set -o pipefail
 
-VERSION="1.0.0"
+VERSION="1.1.0"
 
 # An app opened from Finder gets no language settings, and without them file
 # names with accents or non-Latin letters come out garbled.
@@ -634,6 +634,7 @@ tune_game() { # write or remove the settings that make an Unreal game lighter
   project=$(unreal_project "$(get "$1" path)"); level=$(get "$1" tune off)
   [ -n "$project" ] || return 0
   if [ "$(get "$1" plan.small)" = on ]; then small=+small; fi
+  if [ "$(get "$1" sync on)" = off ]; then small=$small+free; fi
   for local_dir in "$BOTTLES/$2/drive_c/users"/*/AppData/Local; do
     case "$local_dir" in */Public/*|*'*'*) continue ;; esac
     helper unreal "$local_dir" "$project" "$level$small" || say "Warning: the game's settings could not be changed."
@@ -708,10 +709,10 @@ adapt() { # adapt GAME
   case "$at" in [1-4]) ;; *) return 0 ;; esac
   [ "$(get "$1" speed normal) $(get "$1" tune off) $(get "$1" boost off) $(get "$1" sharp off)" = "$(level "$1" "$at")" ] || return 0
   put "$1" plan.level "$P_LEVEL"
-  if [ -z "$was" ]; then # from an earlier version of Winepress, whose engine was slower
+  if [ -z "$was" ]; then # from an earlier version of Winepress, which kept too large a picture
     take_way "$1"
-    if ls "$GAMES/$1/results"/* >/dev/null 2>&1; then return 0; fi
     now=$P_LEVEL
+    if ls "$GAMES/$1/results"/* >/dev/null 2>&1 && [ "$at" -gt $now ]; then now=$at; fi # learned, not guessed
   else now=$((at + P_LEVEL - was)); fi
   if [ $now -lt 1 ]; then now=1; elif [ $now -gt 4 ]; then now=4; fi
   if [ $now -eq 4 ] && [ -z "$(unreal_project "$(get "$1" path)")" ]; then now=3; fi
@@ -723,8 +724,9 @@ adapt() { # adapt GAME
 }
 
 # What held the game back in the last session: screen (it waited for the next
-# refresh although both chips had time), chip (the graphics chip was busy all the
-# time), processor (one of the game's threads was), or nothing that can be told.
+# refresh although both chips had time), cap (it kept to a rate of its own, such as
+# 30), chip (the graphics chip was busy all the time), processor (one of the game's
+# threads was), or nothing that can be told.
 limited_by() { # limited_by GAME
   local gpu cpu swap frame wait step size
   read -r gpu cpu swap <<EOT
@@ -735,7 +737,8 @@ $(get "$1" waits "0 0 0 -")
 EOT
   : "$swap" "$size"
   if [ "${gpu:-0}" -ge 88 ]; then printf chip
-  elif [ "${step:-0}" -ge 70 ] && [ $((${wait:-0} * 5)) -ge "${frame:-0}" ] && [ "${frame:-0}" -gt 0 ] && [ "${cpu:-0}" -lt 90 ]; then printf screen
+  elif [ "${step:-0}" -ge 70 ] && [ "${frame:-0}" -gt 0 ] && [ "${cpu:-0}" -lt 90 ]; then
+    if [ $((${wait:-0} * 5)) -ge "$frame" ]; then printf screen; else printf cap; fi
   elif [ "${cpu:-0}" -ge 80 ] && [ "${gpu:-0}" -lt 80 ]; then printf processor; fi
 }
 pixel_share() { # how much of the full picture GAME draws at LEVEL, in percent
@@ -783,15 +786,19 @@ EOT
   fi
   if [ "$fps" -lt 50 ]; then
     cause=$(limited_by "$1")
-    if [ "$cause" = screen ] && [ "$(get "$1" sync on)" = on ]; then
-      put "$1" sync off
-      say "PILOT $name ran at $fps FPS because it waited for the screen, not because this Mac was too slow. It no longer waits."; return 0
-    fi
+    case "$cause" in screen|cap)
+      if [ "$(get "$1" sync on)" = on ]; then
+        put "$1" sync off
+        if [ "$cause" = screen ]; then say "PILOT $name ran at $fps FPS because it waited for the screen, not because this Mac was too slow. It no longer waits."
+        else say "PILOT $name held itself to $fps FPS although this Mac could do more. Winepress lifts that limit where it can. If it stays, look for a frame rate limit in the game's own settings."; fi
+      fi
+      return 0 ;; # a lighter picture would change nothing
+    esac
     if [ "$cause" = processor ] && [ $most -eq 4 ]; then
       if [ "$fps" -ge 38 ]; then want=3; else want=4; fi
       if [ "$(get "$1" cause)" != processor ] || [ "$at" -lt $want ]; then
         rm -f "${GAMES:?}/$1/slow"; put "$1" cause processor; put "$1" pilot $want; choices "$1" "$(level "$1" $want)"
-        say "PILOT $name ran at $fps FPS, held back by the processor. Next time it gets fewer things to draw, at the full size, because a smaller picture would not help."; return 0
+        say "PILOT $name ran at $fps FPS, held back by the processor. Next time it gets fewer things to draw, because a smaller screen would not help."; return 0
       fi
     elif [ "$cause" = chip ] && [ "$(get "$1" cause)" = processor ]; then
       rm -f "${GAMES:?}/$1/cause" "${GAMES:?}/$1/slow"; at=1
@@ -1171,13 +1178,15 @@ play_once() { # play_once GAME PLAIN STANDARD
   LAUNCH_DIR=$(get "$id" workdir)
   SPEED=$(get "$id" speed normal); GAME_ENGINE=$(engine_of "$file"); UPSCALE=""; FRAME_BOOST=off
   if upscales "$id"; then UPSCALE=1; fi
+  # An upscaler is only worth something if the game draws less than the screen shows.
+  if [ "$SPEED" = normal ] && { [ -n "$UPSCALE" ] || { [ -z "$2" ] && [ "$(get "$id" sharp off)" = on ] && [ "$(get "$id" overlay on)" = on ] && overlay_ready; }; }; then SPEED=faster; fi
   USE_TUNED=""; if [ "$mode" = dxmt ] && [ -z "${3:-}" ] && use_tuned "$id"; then USE_TUNED=1; fi
   # These two translators know nothing newer than DirectX 11, so ask for that.
   case "$mode:$(get "$id" api)${UPSCALE:+:up}:$GAME_ENGINE" in
     dxmt:dx12*:unreal|dxvk:dx12*:unreal|dxmt:unknown:up:unreal) SPLIT=(${SPLIT[@]+"${SPLIT[@]}"} -dx11) ;;
     dxmt:dx12*:unity|dxvk:dx12*:unity|dxmt:unknown:up:unity) SPLIT=(${SPLIT[@]+"${SPLIT[@]}"} -force-d3d11) ;;
   esac
-  GAME_ID=$id; GAME_FOLDER=""; GAME_CAN=""; GAME_SETUP="$mode.$SPEED.$(get "$id" tune off)"
+  GAME_ID=$id; GAME_FOLDER=""; GAME_CAN=""; GAME_SETUP="$mode.$(get "$id" speed normal).$(get "$id" tune off)"
   if [ -n "$UPSCALE" ]; then GAME_SETUP="$GAME_SETUP.metalfx"; else GAME_SETUP="$GAME_SETUP.plain"; fi
   rm -f "${GAMES:?}/$id/overlay.log"
   if [ -z "$2" ] && [ "$(get "$id" overlay on)" = on ] && overlay_ready; then
@@ -2113,15 +2122,20 @@ cmd_icon() { # the game's own icon, as text for the app
 # Winepress 0.8 turned Frame Boost and its upscaler on by itself, which made games
 # slower. Both are off from now on, for the games that are there already as well.
 migrate() {
-  local g id
+  local g id from
   wake_orphans
-  [ -d "$GAMES" ] && [ ! -f "$ROOT/.migrated" ] || return 0
+  from=$(cat "$ROOT/.migrated" 2>/dev/null)
+  [ -d "$GAMES" ] && [ "$from" != 11 ] || return 0
   for g in "$GAMES"/*/; do
     [ -f "$g/path" ] || continue
-    id=$(basename "$g"); put "$id" boost off; put "$id" sharp off
+    id=$(basename "$g")
+    # Since 1.1, what an automatic game gets is worked out anew at its next start.
+    rm -f "${GAMES:?}/$id/plan.level" "${GAMES:?}/$id/slow"
+    [ -z "$from" ] || continue
+    put "$id" boost off; put "$id" sharp off
     case "$(get "$id" pilot off)" in [1-4]) rm -f "${GAMES:?}/$id/slow"; put "$id" pilot 2; choices "$id" "$(level "$id" 2)" ;; esac
   done
-  printf 9 > "$ROOT/.migrated"
+  printf 11 > "$ROOT/.migrated"
 }
 
 cmd_power() { # is macOS slowing the Mac down to save the battery?
