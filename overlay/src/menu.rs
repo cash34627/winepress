@@ -39,7 +39,7 @@ pub fn live(folder: &Path) -> Live {
         sharp: read(folder, "sharp") == "on",
         limit: read(folder, "limit").parse().unwrap_or(0.0),
         fps: read(folder, "fps") == "on",
-        quick: read(folder, "quick") == "on",
+        quick: read(folder, "quick") != "off",
         free: read(folder, "sync") == "off",
     }
 }
@@ -57,12 +57,12 @@ impl Menu {
             Row::Button { label: "Resume", act: Act::Close },
             Row::Heading("Right now"),
             Row::Setting { key: "limit", label: "Frame rate limit", choices: choices(&[("0", "Off"), ("30", "30"), ("40", "40"), ("60", "60"), ("90", "90"), ("120", "120")]), live: true },
-            Row::Setting { key: "quick", label: "Quick response", choices: on_off(), live: true },
             Row::Setting { key: "sync", label: "Wait for the screen", choices: choices(&[("on", "On"), ("off", "Off")]), live: true },
             Row::Setting { key: "fps", label: "Show frame rate", choices: on_off(), live: true },
             Row::Setting { key: "button", label: "Menu button", choices: choices(&[("on", "Always"), ("auto", "With the pointer"), ("off", "Hidden")]), live: true },
             Row::Heading("After a restart"),
             Row::Setting { key: "speed", label: "Picture size", choices: choices(&[("normal", "Full"), ("faster", "Smaller"), ("fastest", "Smallest")]), live: false },
+            Row::Setting { key: "quick", label: "Quick response", choices: choices(&[("on", "On"), ("off", "Off")]), live: false },
         ];
         if can("tune") {
             rows.push(Row::Setting { key: "tune", label: "Unreal tuning", choices: choices(&[("off", "Off"), ("light", "Light"), ("strong", "Strong"), ("max", "Maximum")]), live: false });
@@ -193,10 +193,11 @@ mod tests {
         std::fs::write(d.join("name"), "Some Game").unwrap();
         let mut m = Menu::new(d.clone(), "d3dmetal dxmt wined3d", "tune");
         assert_eq!(m.title, "Some Game");
-        assert_eq!(live(&d), Live::default());
+        let plain = Live { quick: true, ..Live::default() };
+        assert_eq!(live(&d), plain);
         go(&mut m, "boost"); assert_eq!(m.press(1, false), Act::Changed);
         go(&mut m, "limit"); m.press(-1, true);
-        assert_eq!(live(&d), Live { boost: Fill::Between, limit: 120.0, ..Live::default() });
+        assert_eq!(live(&d), Live { boost: Fill::Between, limit: 120.0, ..plain });
         assert!(!m.pending);
         go(&mut m, "mode"); m.press(1, true);
         assert_eq!(std::fs::read_to_string(d.join("mode")).unwrap(), "d3dmetal");

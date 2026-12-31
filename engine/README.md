@@ -19,6 +19,13 @@ What is different (winepress.patch):
 - When a game rewrites a buffer, only the bindings that use that buffer are sent to
   Metal again, instead of all of them. Vertex offsets that did not change are not
   sent again.
+- Fewer frames wait in line (`dxmt_latency.hpp`, with DXMT_LOW_LATENCY=1). The game
+  goes on once the graphics chip has one frame left to do, instead of three. It
+  watches how much time there is to spare, and lets two wait where one would cost
+  frames.
+- Render targets and shadow maps whose other views only differ in sRGB no longer ask
+  for views in any format. Apple's chips keep textures compressed only without that
+  request, which saves memory traffic.
 - It is built for x86-64-v2 with link-time and profile-guided optimization.
 
 `source.tar.xz` is the complete modified source of these three DLLs. `build.py` builds

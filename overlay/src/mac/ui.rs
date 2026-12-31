@@ -210,7 +210,7 @@ fn status() -> String {
     let shown = boost::shown();
     let speed = if shown > game + 2.0 { format!("{game:.0} FPS from the game, {shown:.0} on screen") } else { format!("{game:.0} FPS") };
     let mode = match setup().mode.as_str() { "d3dmetal" => "Apple D3DMetal", "dxmt" => "Winepress engine", "dxvk" => "DXVK", "d9vk" => "D9VK", _ => "WineD3D" };
-    let size = super::drawn_size().replace('x', " × ");
+    let size = super::way();
     if size == "-" { format!("{speed}  ·  {mode}") } else { format!("{speed}  ·  {mode}  ·  {size}") }
 }
 

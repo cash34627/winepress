@@ -9,7 +9,7 @@
 set -u
 set -o pipefail
 
-VERSION="1.2.0"
+VERSION="1.3.0"
 
 # An app opened from Finder gets no language settings, and without them file
 # names with accents or non-Latin letters come out garbled.
@@ -630,12 +630,31 @@ unreal_project() { # the project name of an Unreal game, which names its setting
   if [ -n "$dir" ]; then basename "${dir%/Binaries/Win*}"; fi
 }
 
+# An Unreal game can draw fewer pixels and rebuild the rest from its earlier pictures.
+# That looks far better than a smaller screen, which throws the detail away for good, so
+# such a game keeps the whole screen. On very large ones the rebuilding costs too much.
+rebuild_share() { # rebuild_share GAME: sets SHARE, the percent of each side that it draws
+  local w h
+  SHARE=""
+  [ -n "$(unreal_project "$(get "$1" path)")" ] || return 0
+  read -r w h _ <<EOT
+$(helper screen now 2>/dev/null)
+EOT
+  case "$w:$h" in *[!0-9:]*|:*|*:) return 0 ;; esac
+  [ $((w * h)) -le 2400000 ] || return 0
+  case "$SPEED:$(get "$1" tune off)" in
+    faster:light) SHARE=84 ;; faster:strong) SHARE=64 ;; faster:max) SHARE=56 ;;
+    fastest:light) SHARE=70 ;; fastest:strong) SHARE=52 ;; fastest:max) SHARE=50 ;;
+  esac
+}
+
 tune_game() { # write or remove the settings that make an Unreal game lighter
   local project level local_dir small=""
   project=$(unreal_project "$(get "$1" path)"); level=$(get "$1" tune off)
   [ -n "$project" ] || return 0
   if [ "$(get "$1" plan.small)" = on ]; then small=+small; fi
   if [ "$(get "$1" sync on)" = off ]; then small=$small+free; fi
+  if [ -n "${SHARE:-}" ]; then small=$small+share$SHARE; fi
   for local_dir in "$BOTTLES/$2/drive_c/users"/*/AppData/Local; do
     case "$local_dir" in */Public/*|*'*'*) continue ;; esac
     helper unreal "$local_dir" "$project" "$level$small" || say "Warning: the game's settings could not be changed."
@@ -940,7 +959,15 @@ overlay_env() { # overlay_env FOLDER MODE: loads the menu, frame counter and Fra
   if can_d9vk; then modes="d9vk $modes"; fi
   if can_d3dmetal; then modes="d3dmetal $modes"; fi
   export DYLD_INSERT_LIBRARIES="$OVERLAY" WINEPRESS_GAME="$1" WINEPRESS_MODE="$2" WINEPRESS_MODES="$modes"
-  export WINEPRESS_CAN="${GAME_CAN:-}" WINEPRESS_SETUP="${GAME_SETUP:-}"
+  export WINEPRESS_CAN="${GAME_CAN:-}" WINEPRESS_SETUP="${GAME_SETUP:-}" WINEPRESS_SHARE="${SHARE:-}"
+}
+
+quick_env() { # keeps finished frames from waiting in line for the graphics chip, which is felt as delay
+  # The Winepress engine. For Apple's D3DMetal, the overlay does it.
+  export DXMT_LOW_LATENCY=1
+  if [ ! -f dxvk.conf ] && printf 'dxgi.maxFrameLatency = 1\nd3d9.maxFrameLatency = 1\n' > "$ROOT/quick.conf"; then
+    export DXVK_CONFIG_FILE="Z:${ROOT//\//\\}\\quick.conf"
+  fi
 }
 
 graphics_env() { # graphics_env MODE DXR METALFX
@@ -1003,7 +1030,9 @@ launch() {
   [ "$bottle" = "$TEMPLATE" ] || make_bottle "$bottle"
   add_runtime "$bottle" # bottles from before Winepress 0.5.1 lack it
   if [ "$mode" != d3dmetal ]; then metalfx=off; fi
+  SHARE=""
   if [ "${SPEED:-normal}" != normal ] || [ -n "${UPSCALE:-}" ]; then
+    if [ "${SPEED:-normal}" != normal ] && [ -n "${GAME_ID:-}" ]; then rebuild_share "$GAME_ID"; fi
     set_screen
     # Unreal remembers its own resolution, which would undo the smaller one.
     if [ "$SPEED" != normal ] && [ "${GAME_ENGINE:-}" = unreal ] && [ -n "$SCREEN_W" ]; then
@@ -1037,6 +1066,7 @@ launch() {
     if [ -n "${LAUNCH_DIR:-}" ] && [ -d "$LAUNCH_DIR" ]; then cd "$LAUNCH_DIR" || exit 1; else cd "$(dirname "$file")" || exit 1; fi
     wine_env "$bottle"
     graphics_env "$mode" "$dxr" "$metalfx"
+    if [ -n "${GAME_ID:-}" ] && [ "$(get "$GAME_ID" quick on)" = on ]; then quick_env; fi
     if [ -n "${UPSCALE:-}" ] && [ "$mode" = dxmt ]; then
       case "$SCREEN_SCALE" in 1.[5-9]*|2*) ;; *) SCREEN_SCALE=1.5 ;; esac
       export DXMT_METALFX_SPATIAL_SWAPCHAIN=1 DXMT_CONFIG="d3d11.metalSpatialUpscaleFactor=$SCREEN_SCALE"
@@ -1058,10 +1088,11 @@ launch() {
 set_screen() { # lower the screen's resolution for this game; sets SCREEN_*
   local file n=0
   SCREEN_W=""; SCREEN_H=""; SCREEN_SCALE=""; SCREEN_PID=""
-  if [ "${SPEED:-normal}" = normal ]; then
+  if [ "${SPEED:-normal}" = normal ] || [ -n "${SHARE:-}" ]; then
     read -r SCREEN_W SCREEN_H SCREEN_SCALE <<EOT
 $(helper screen now 2>/dev/null)
 EOT
+    if [ -n "${SHARE:-}" ]; then say "The game draws $((SCREEN_W * SHARE / 100)) x $((SCREEN_H * SHARE / 100)) and rebuilds $SCREEN_W x $SCREEN_H from that."; fi
     return 0
   fi
   file=$(mktemp "$LOGS/screen.XXXXXX") || return 0

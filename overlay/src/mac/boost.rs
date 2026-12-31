@@ -6,7 +6,7 @@ use super::sys::{at_once, now, ns_string, sleep_until, text_of, urgent, Obj, Rec
 use super::{boost_on, lock, note, wanted, FILL, LAYER, SHARP};
 use crate::metal;
 use crate::pace::{Fill, Frame, Grid, Guard, Meter, Pacer, Ring, Run, Show, SLOTS};
-use crate::plan::{kind, params, Image, Kind, Plan, Step, SHADERS};
+use crate::plan::{kind, params, Image, Kind, Plan, Step, ENLARGE, SHADERS};
 use block2::RcBlock;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
@@ -40,6 +40,15 @@ pub fn cap() -> f64 { f64::from_bits(CAP.load(Relaxed)) }
 /// The upscaler found nothing to enlarge: the game draws all that the screen shows.
 static FULL: AtomicBool = AtomicBool::new(false);
 static IDLE: AtomicBool = AtomicBool::new(false);
+/// The game runs too slowly for Frame Boost.
+static SLOW: AtomicBool = AtomicBool::new(false);
+/// The size that the upscaler makes, as width and height in one number.
+static LARGE: AtomicU64 = AtomicU64::new(0);
+pub fn enlarged() -> Option<(u64, u64)> { let v = LARGE.load(Relaxed); (v != 0 && VISIBLE.load(Relaxed)).then_some((v >> 32, v & 0xffff_ffff)) }
+fn say_size(input: (usize, usize), output: (usize, usize)) {
+    FULL.store(output == input, Relaxed);
+    LARGE.store(if output == input { 0 } else { (output.0 as u64) << 32 | output.1 as u64 }, Relaxed);
+}
 static COSTS: AtomicBool = AtomicBool::new(false);
 static BROKEN: Mutex<Option<String>> = Mutex::new(None);
 static ASKED: Mutex<Option<f64>> = Mutex::new(None);
@@ -68,6 +77,7 @@ pub fn note_text() -> String {
     let what = if on { "Frame Boost" } else { "The upscaler" };
     if lock(&BROKEN).is_some() { return format!("{what} does not work in this game."); }
     if on && COSTS.load(Relaxed) { return "The graphics chip has no time left for Frame Boost in this game. A smaller picture gives it some.".into(); }
+    if on && SLOW.load(Relaxed) { return "Frame Boost starts at 30 FPS. Below that it would do more harm than good, so make the picture lighter first.".into(); }
     if on && IDLE.load(Relaxed) && !sharp { return "Frame Boost is waiting: the game keeps up with the screen by itself.".into(); }
     if on && resting() && !sharp { return "Measuring the game without Frame Boost first.".into(); }
     let waited = lock(&ASKED).is_some_and(|t| now() - t > 4.0);
@@ -92,6 +102,10 @@ pub unsafe fn prepare(layer: *mut AnyObject) {
     if lock(&BROKEN).is_some() { return; }
     let closed: bool = msg_send![layer, framebufferOnly];
     if closed { let _: () = msg_send![layer, setFramebufferOnly: false]; }
+    hook(layer);
+}
+/// Gets to know when the game hands over a picture.
+pub unsafe fn hook(layer: *mut AnyObject) {
     if HOOKED.load(Relaxed) { return; }
     let device: Option<Retained<AnyObject>> = msg_send![layer, device];
     let Some(device) = device else { return };
@@ -125,12 +139,25 @@ unsafe extern "C-unwind" fn present_after(this: *mut AnyObject, sel: Sel, drawab
 /// One of these methods may call another one, which must not copy again.
 unsafe fn around(buffer: *mut AnyObject, drawable: *mut AnyObject, original: impl FnOnce()) {
     let outer = !INSIDE.with(|i| i.replace(true));
+    if outer && super::holds() && !drawable.is_null() { super::guarded(|| count(&*buffer, &*drawable)); }
     if outer && wanted() && !drawable.is_null() { super::guarded(|| {
         if directly() { if let Err(why) = enlarge(&*buffer, &*drawable) { fail(&why); show(false); } }
         else { capture(&*buffer, &*drawable); }
     }); }
     original();
     if outer { INSIDE.with(|i| i.set(false)); }
+}
+
+/// Tells the hold about a picture, and when the graphics chip is done with it.
+unsafe fn count(buffer: &AnyObject, drawable: &AnyObject) {
+    let layer: *mut AnyObject = msg_send![drawable, layer];
+    if layer != super::LAYER_AT.load(Relaxed) { return; }
+    let number = lock(&super::HOLD.0).get_or_insert_default().begin();
+    let done = RcBlock::new(move |_: *mut AnyObject| super::guarded(|| {
+        lock(&super::HOLD.0).get_or_insert_default().finish(number, now());
+        super::HOLD.1.notify_all();
+    }));
+    let _: () = msg_send![buffer, addCompletedHandler: &*done];
 }
 
 unsafe fn size_of(t: &AnyObject) -> (usize, usize, usize) {
@@ -163,7 +190,7 @@ unsafe fn enlarge(buffer: &AnyObject, drawable: &AnyObject) -> Result<(), String
     }
     let direct = kept.as_mut().ok_or("no tools")?;
     let output = output_size(&game, (size.0, size.1));
-    FULL.store(output == (size.0, size.1), Relaxed);
+    say_size((size.0, size.1), output);
     let device: Option<Retained<AnyObject>> = msg_send![&*texture, device];
     let device = device.ok_or("no device")?;
     let top = our_layer(&game, &device, (output.0, output.1, format))?;
@@ -269,12 +296,14 @@ pub fn start() {
 pub fn balance(game: f64) {
     let mut guard = lock(&GUARD);
     let guard = guard.get_or_insert_default();
-    if !boost_on() { *guard = Guard::default(); RESTING.store(true, Relaxed); COSTS.store(false, Relaxed); IDLE.store(false, Relaxed); CAP.store(0, Relaxed); return; }
+    if !boost_on() { *guard = Guard::default(); RESTING.store(true, Relaxed); COSTS.store(false, Relaxed); IDLE.store(false, Relaxed); SLOW.store(false, Relaxed); CAP.store(0, Relaxed); return; }
     if CAPTURED.load(Relaxed) == 0 && lock(&ASKED).is_none_or(|t| now() - t < 1.0) { return; }
     let run = guard.update(game, shown(), VISIBLE.load(Relaxed) && MAKING.load(Relaxed), 1.0 / super::ui::refresh_period());
     LIGHT.store(run == Run::Light, Relaxed);
     RESTING.store(run == Run::Rest, Relaxed);
     IDLE.store(guard.idle, Relaxed);
+    SLOW.store(guard.slow, Relaxed);
+    if guard.slow { note("Frame Boost waits: the game runs below 30 FPS"); }
     CAP.store(guard.cap().to_bits(), Relaxed);
     if run == Run::Light { note("Frame Boost makes lighter pictures"); }
     if guard.off && !COSTS.swap(true, Relaxed) { note("Frame Boost found no room on the graphics chip and turned itself off"); }
@@ -302,6 +331,10 @@ struct Levels {
     luma: Vec<Vec<Obj>>, rest: Vec<Obj>, learned: [u64; SLOTS],
     motion: Vec<[Obj; 4]>, motion_of: (u64, u64),
     chosen: [Obj; 2], made: Obj, large: Obj, blank: Obj,
+    /// The finest motion of the two pictures before.
+    past: [Obj; 2],
+    /// Apple's way to enlarge a picture, where this Mac has it.
+    fx: Option<Obj>,
 }
 #[derive(Default)]
 struct Worker {
@@ -424,7 +457,8 @@ impl Worker {
         let device = device.ok_or("no device")?;
         let sharp = SHARP.load(Relaxed);
         let output = if sharp { output_size(game, (size.0, size.1)) } else { (size.0, size.1) };
-        FULL.store(sharp && output == (size.0, size.1), Relaxed);
+        say_size((size.0, size.1), output);
+        if !sharp { FULL.store(false, Relaxed); }
         let top = our_layer(game, &device, (output.0, output.1, size.2))?;
         if self.tools.as_ref().is_none_or(|t| t.format != size.2) { self.tools = Some(Tools::new(&device, size.2)?); self.levels = None; }
         let as_u32 = |s: (usize, usize)| (s.0 as u32, s.1 as u32);
@@ -466,7 +500,10 @@ impl Worker {
             };
             if t.is_some() && levels.motion_of != (new.number, old.number) {
                 let steps = levels.plan.compare.clone();
-                levels.run(tools, &buffer, &steps, 0.0, look)?;
+                // What was found last time helps, if those pictures were the ones before.
+                let known = if levels.motion_of.0 == old.number { 1.0 } else { 0.0 };
+                for back in 0..2 { std::mem::swap(&mut levels.past[back], &mut levels.motion[0][1 + 2 * back]); }
+                levels.run(tools, &buffer, &steps, known, look)?;
                 levels.motion_of = (new.number, old.number);
             }
             if let Some(t) = t { let steps = levels.plan.show(true, sharp); levels.run(tools, &buffer, &steps, t, look)?; }
@@ -597,17 +634,59 @@ impl Tools {
 /// Which texture stands for one of the plan's images.
 enum Look<'a> { Is(&'a Obj), Slot(usize), Blank, Usual }
 
-/// How many pixels to draw for the screen: all it has under the game, but not so
-/// many that enlarging costs more than it saves.
+/// How many pixels to draw for the screen: all it has under the game. macOS would
+/// only stretch the rest, and blur it. On a 5K screen it stops where enlarging would
+/// cost more than it is worth.
 unsafe fn output_size(game: &Obj, input: (usize, usize)) -> (usize, usize) {
     let bounds: Rect = msg_send![&**game, bounds];
     let scale = f64::from_bits(super::SCALE.load(Relaxed)).clamp(1.0, 3.0);
     let (w, h) = (input.0 as f64, input.1 as f64);
-    let most = (2.6e6 / (w * h)).sqrt().min(2.0);
+    let most = (5.3e6 / (w * h)).sqrt().min(3.0);
     let by = (bounds.size.w * scale / w).min(bounds.size.h * scale / h).min(most);
     // Hardly larger: sharpening alone does it.
     if by.is_nan() || by < 1.1 { return input; }
     ((w * by / 2.0).round() as usize * 2, (h * by / 2.0).round() as usize * 2)
+}
+
+/// Apple's MetalFX, which rebuilds edges better than FidelityFX and in less time.
+unsafe fn metalfx(device: &AnyObject, input: (usize, usize), output: (usize, usize), format: usize) -> Option<Obj> {
+    if input == output || !matches!(format, 70 | 80 | 90) { return None; }
+    static LOAD: Once = Once::new();
+    LOAD.call_once(|| { libc::dlopen(c"/System/Library/Frameworks/MetalFX.framework/MetalFX".as_ptr(), libc::RTLD_LAZY); });
+    let class = AnyClass::get(c"MTLFXSpatialScalerDescriptor")?;
+    let there: bool = msg_send![class, respondsToSelector: sel!(supportsDevice:)];
+    if !there { return None; }
+    let works: bool = msg_send![class, supportsDevice: device];
+    if !works { return None; }
+    let d: Option<Retained<AnyObject>> = msg_send![class, new];
+    let d = d?;
+    for s in [sel!(setColorTextureFormat:), sel!(setOutputTextureFormat:), sel!(setInputWidth:), sel!(setInputHeight:), sel!(setOutputWidth:), sel!(setOutputHeight:), sel!(setColorProcessingMode:), sel!(newSpatialScalerWithDevice:)] {
+        let there: bool = msg_send![&*d, respondsToSelector: s];
+        if !there { return None; }
+    }
+    let _: () = msg_send![&*d, setColorTextureFormat: format];
+    let _: () = msg_send![&*d, setOutputTextureFormat: format];
+    let _: () = msg_send![&*d, setInputWidth: input.0];
+    let _: () = msg_send![&*d, setInputHeight: input.1];
+    let _: () = msg_send![&*d, setOutputWidth: output.0];
+    let _: () = msg_send![&*d, setOutputHeight: output.1];
+    const PERCEPTUAL: isize = 0;
+    let _: () = msg_send![&*d, setColorProcessingMode: PERCEPTUAL];
+    let scaler: Option<Retained<AnyObject>> = msg_send![&*d, newSpatialScalerWithDevice: device];
+    let scaler = scaler?;
+    for s in [sel!(setColorTexture:), sel!(setOutputTexture:), sel!(setInputContentWidth:), sel!(setInputContentHeight:), sel!(outputTextureUsage), sel!(encodeToCommandBuffer:)] {
+        let there: bool = msg_send![&*scaler, respondsToSelector: s];
+        if !there { return None; }
+    }
+    let _: () = msg_send![&*scaler, setInputContentWidth: input.0];
+    let _: () = msg_send![&*scaler, setInputContentHeight: input.1];
+    Some(Obj(scaler))
+}
+/// Where enlarged pictures go before they are sharpened.
+unsafe fn large_for(device: &AnyObject, fx: &Option<Obj>, output: (usize, usize), format: usize) -> Option<Obj> {
+    let needs: usize = match fx { Some(f) => msg_send![&**f, outputTextureUsage], None => 0 };
+    note(if fx.is_some() { "The upscaler uses MetalFX" } else { "The upscaler uses FidelityFX" });
+    new_texture(device, (output.0, output.1, format), 1 | 4 | needs)
 }
 
 impl Levels {
@@ -626,16 +705,21 @@ impl Levels {
             motion.push([m()?, m()?, m()?, m()?]);
         }
         let chosen = [one(plan.chosen_size(), RGBA16F)?, one(plan.chosen_size(), RGBA16F)?];
-        let (made, large, blank) = (one(plan.input, format)?, one(plan.output, format)?, one((1, 1), R8)?);
-        Some(Levels { plan, luma, rest, learned: [0; SLOTS], motion, motion_of: (0, 0), chosen, made, large, blank })
+        let past = [one(plan.chosen_size(), RGBA16F)?, one(plan.chosen_size(), RGBA16F)?];
+        let (made, blank) = (one(plan.input, format)?, one((1, 1), R8)?);
+        let fx = metalfx(device, input, output, format);
+        let large = if input == output { one(plan.output, format)? } else { large_for(device, &fx, output, format)? };
+        Some(Levels { plan, luma, rest, learned: [0; SLOTS], motion, motion_of: (0, 0), chosen, made, large, blank, past, fx })
     }
 
     /// Only what enlarging one picture takes.
     unsafe fn small(device: &AnyObject, input: (usize, usize), output: (usize, usize), format: usize) -> Option<Levels> {
         let plan = Plan::new((input.0 as u32, input.1 as u32), (output.0 as u32, output.1 as u32));
         let blank = new_texture(device, (1, 1, R8), 1 | 4)?;
-        let large = new_texture(device, (output.0, output.1, format), 1 | 4)?;
-        Some(Levels { plan, luma: vec![], rest: vec![], learned: [0; SLOTS], motion: vec![], motion_of: (0, 0), chosen: [blank.clone(), blank.clone()], made: blank.clone(), large, blank })
+        let fx = metalfx(device, input, output, format);
+        let large = large_for(device, &fx, output, format)?;
+        let past = [blank.clone(), blank.clone()];
+        Some(Levels { past, fx, plan, luma: vec![], rest: vec![], learned: [0; SLOTS], motion: vec![], motion_of: (0, 0), chosen: [blank.clone(), blank.clone()], made: blank.clone(), large, blank })
     }
 
     unsafe fn run<'a>(&self, tools: &Tools, buffer: &AnyObject, steps: &[Step], t: f32, look: impl Fn(Image) -> Look<'a>) -> Result<(), String> {
@@ -646,6 +730,7 @@ impl Levels {
                 (Look::Slot(s), Image::Rest { .. }) => self.rest[s].clone(),
                 (Look::Slot(s), Image::Luma { level, .. }) => self.luma[s][level].clone(),
                 (_, Image::Motion { level, smooth, back }) => self.motion[level][smooth as usize + 2 * back as usize].clone(),
+                (_, Image::Past { back }) => self.past[back as usize].clone(),
                 (_, Image::Chosen { smooth }) => self.chosen[smooth as usize].clone(),
                 (_, Image::Made) => self.made.clone(),
                 (_, Image::Large) => self.large.clone(),
@@ -655,8 +740,15 @@ impl Levels {
         for s in steps {
             let from = [get(s.cur), get(s.prev), get(s.motion), get(s.back), get(s.mask)];
             let into = get(s.into).ok_or("no target")?;
-            const SHARPNESS: f32 = 0.55;
-            tools.pass(buffer, s.shader, from.each_ref().map(|f| f.as_ref()), &into, params(s, t, SHARPNESS))?;
+            if let (ENLARGE, Some(fx), Some(picture)) = (s.shader, &self.fx, &from[0]) {
+                let _: () = msg_send![&**fx, setColorTexture: &**picture];
+                let _: () = msg_send![&**fx, setOutputTexture: &*into];
+                let _: () = msg_send![&**fx, encodeToCommandBuffer: buffer];
+                continue;
+            }
+            // MetalFX sharpens a little by itself.
+            let sharpness = if self.fx.is_some() { 0.55f32 } else { 0.75 };
+            tools.pass(buffer, s.shader, from.each_ref().map(|f| f.as_ref()), &into, params(s, t, sharpness))?;
         }
         Ok(())
     }

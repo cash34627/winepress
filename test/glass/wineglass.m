@@ -28,7 +28,7 @@ static NSString *shader = @"#include <metal_stdlib>\nusing namespace metal;\n"
   "  return float4(mix(float3(0.2 + 0.6 * s, 0.3 + 0.4 * fract(s * 7), 0.7 - 0.4 * s), float3(1), line) + n * 1e-9, 1); }\n";
 
 static CAMetalLayer *layer; static id<MTLDevice> device; static id<MTLCommandQueue> queue; static id<MTLRenderPipelineState> drawing;
-static volatile double lastGPU; static int passes = 8; static float work = 50;
+static volatile double lastGPU, behind; static volatile int counted; static int passes = 8; static float work = 50;
 
 static void frame(double t, BOOL show) {
   @autoreleasepool {
@@ -41,7 +41,7 @@ static void frame(double t, BOOL show) {
       float u[4] = {(float)t, work, 0, 0};
       [e setRenderPipelineState:drawing]; [e setFragmentBytes:u length:sizeof u atIndex:0]; [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3]; [e endEncoding];
     }
-    [b addCompletedHandler:^(id<MTLCommandBuffer> x) { lastGPU = x.GPUEndTime - x.GPUStartTime; }];
+    [b addCompletedHandler:^(id<MTLCommandBuffer> x) { lastGPU = x.GPUEndTime - x.GPUStartTime; behind += x.GPUEndTime - t; counted++; }];
     [b presentDrawable:d]; [b commit]; (void)show;
   }
 }
@@ -60,6 +60,17 @@ static void phase(const char *name, double lasting) {
   }
   if (!k) k = 1;
   printf("| %s | %.0f | %.0f | %.0f | %.1f | %.1f | %.1f | %s | `%s` |\n", name, n / lasting, game / k, shown / k, wait / k, cost / k, pure / k, size.UTF8String, way.UTF8String); fflush(stdout);
+}
+
+// How long the game's work waits in line, from the start of a frame to the end of its picture.
+static void delay(const char *name, double cpu, double lasting) {
+  double start = 0; int n = 0;
+  for (double from = CACurrentMediaTime(); CACurrentMediaTime() - from < lasting + 1.5; n++) {
+    double t = CACurrentMediaTime(); if (!start && t - from > 1.5) { start = t; n = 0; behind = 0; counted = 0; }
+    while (CACurrentMediaTime() - t < cpu / 1e3) usleep(200);
+    frame(t, YES);
+  }
+  printf("| %s | %.0f | %.1f | %.1f |\n", name, cpu, n / (CACurrentMediaTime() - start), counted ? behind / counted * 1e3 : 0); fflush(stdout);
 }
 
 int main(int argc, char **argv) {
@@ -86,6 +97,11 @@ int main(int argc, char **argv) {
       for (int i = 0; i < 60; i++) { frame(CACurrentMediaTime(), NO); if (i % 6 == 5 && lastGPU > 0) { double by = wanted / 1e3 / lastGPU; work = fmin(fmax(work * fmin(fmax(by, 0.4), 2.5), 1), 200000); } }
       layer.displaySyncEnabled = YES;
       printf("A picture takes the chip %.1f ms (load %.0f)\n\n| Phase | Drawn | Game | On screen | Waiting ms | Our picture ms | of that drawing | Size | Half seconds |\n|---|---|---|---|---|---|---|---|---|\n", lastGPU * 1e3, work);
+      if (getenv("DELAY")) {
+        layer.displaySyncEnabled = NO; printf("\n| Quick response | Game's own ms | FPS | Delay ms |\n|---|---|---|---|\n");
+        for (int i = 0; i < 2; i++) for (int k = 0; k < 2; k++) { put(@"quick", k ? @"on" : @"off"); delay(k ? "on" : "off", i ? wanted * 0.6 : 3, 6); }
+        layer.displaySyncEnabled = YES;
+      }
       phase("alone", 5); put(@"sync", @"off"); phase("not waiting for the screen", 5); put(@"sync", @"on");
       put(@"boost", @"on"); phase("Frame Boost", 20);
       [[NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/sbin/screencapture"] arguments:@[@"-x", [folder stringByAppendingPathComponent:@"boost.png"]] error:nil terminationHandler:nil] waitUntilExit];

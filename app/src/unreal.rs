@@ -53,13 +53,19 @@ const SMALL: &[(&str, &str)] = &[("r.Streaming.PoolSize", "1000")];
 /// For games that hold themselves to 30 pictures a second, or wait for the screen.
 /// Winepress keeps them to what the screen can show.
 const FREE: &[(&str, &str)] = &[("r.VSync", "00"), ("t.MaxFPS", "00"), ("rhi.SyncInterval", "00")];
+/// The game draws this share of each side, in percent, and rebuilds the rest from its
+/// earlier pictures. Written as 064, which nobody types, so that it can be told from a
+/// player's own line. Rebuilt pictures are a little soft, so they get sharpened.
+const REBUILD: &[(&str, &str)] = &[("r.TemporalAA.Upsampling", "1"), ("r.Tonemapper.Sharpen", "0.50")];
+const SHARE: &str = "r.ScreenPercentage";
+fn share(value: &str) -> bool { value.len() == 3 && value.starts_with('0') && value.bytes().all(|b| b.is_ascii_digit()) }
 const SECTION: &str = "[SystemSettings]";
 
 fn key(line: &str) -> &str { line.split('=').next().unwrap_or("").trim() }
 
 /// The file's text with the settings of `level` in it, or without any.
 fn edit(text: &str, level: &str) -> String {
-    let ours = |line: &str| line.split_once('=').is_some_and(|(k, v)| LIGHT.iter().chain(STRONG).chain(MAX).chain(SMALL).chain(FREE).any(|s| s.0 == k && s.1 == v.trim_end()));
+    let ours = |line: &str| line.split_once('=').is_some_and(|(k, v)| (k == SHARE && share(v.trim_end())) || LIGHT.iter().chain(STRONG).chain(MAX).chain(SMALL).chain(FREE).chain(REBUILD).any(|s| s.0 == k && s.1 == v.trim_end()));
     let (mut out, mut inside): (Vec<String>, bool) = (Vec::new(), false);
     for line in text.lines() {
         if line.trim_start().starts_with('[') { inside = line.trim().eq_ignore_ascii_case(SECTION); }
@@ -67,10 +73,22 @@ fn edit(text: &str, level: &str) -> String {
     }
     let at = out.iter().position(|l| l.trim().eq_ignore_ascii_case(SECTION));
     let end = |from: usize, out: &[String]| out[from + 1..].iter().position(|l| l.trim_start().starts_with('[')).map_or(out.len(), |n| from + 1 + n);
-    let (level, free) = level.strip_suffix("+free").map_or((level, false), |l| (l, true));
-    let (level, small) = level.strip_suffix("+small").map_or((level, false), |l| (l, true));
+    let mut parts = level.split('+');
+    let level = parts.next().unwrap_or("");
+    let (mut small, mut free, mut drawn) = (false, false, String::new());
+    for p in parts {
+        match p {
+            "small" => small = true,
+            "free" => free = true,
+            _ => if let Some(n) = p.strip_prefix("share").and_then(|n| n.parse::<u32>().ok()).filter(|n| (50..100).contains(n)) { drawn = format!("{n:03}"); }
+        }
+    }
     let mut wanted = match level { "light" => LIGHT, "strong" => STRONG, "max" => MAX, _ => &[] }.to_vec();
     if small && !wanted.is_empty() { wanted.retain(|s| s.0 != SMALL[0].0); wanted.extend(SMALL); }
+    if !drawn.is_empty() && !wanted.is_empty() {
+        wanted.retain(|s| s.0 != SHARE && !REBUILD.iter().any(|r| r.0 == s.0));
+        wanted.push((SHARE, &drawn)); wanted.extend(REBUILD);
+    }
     if free { wanted.retain(|s| s.0 != "r.VSync"); wanted.extend(FREE); }
     if wanted.is_empty() {
         // A section that only held these goes too.
@@ -118,7 +136,7 @@ pub fn tune(local: &Path, project: &str, level: &str) -> std::io::Result<usize> 
     let config = local.join(project).join("Saved").join("Config");
     let known = ["WindowsNoEditor", "Windows", "WinGDK", "WindowsClient"]; // Unreal 4, 5, Xbox app, some 5
     let mut places: Vec<_> = known.iter().map(|k| config.join(k)).filter(|d| d.is_dir()).collect();
-    let nothing = level.starts_with("off") && !level.ends_with("+free");
+    let nothing = level.starts_with("off") && !level.contains("+free");
     if places.is_empty() && !nothing { places = vec![config.join("WindowsNoEditor"), config.join("Windows")]; }
     let mut changed = 0;
     for dir in places {
@@ -162,6 +180,12 @@ mod tests {
         assert!(free.contains("t.MaxFPS=00") && !free.contains("r.VSync=00") && !free.contains("PoolSize"), "the player's own line stays: {free}");
         assert_eq!(edit(&free, "off"), own);
         assert!(edit("", "strong+free").contains("rhi.SyncInterval=00") && edit("", "strong+free").matches("r.VSync").count() == 1);
+        let rebuilt = edit(&free, "strong+free+share64");
+        assert!(rebuilt.contains("r.ScreenPercentage=064\r\n") && rebuilt.matches("r.ScreenPercentage").count() == 1 && rebuilt.matches("r.TemporalAA.Upsampling=1").count() == 1 && rebuilt.contains("r.Tonemapper.Sharpen=0.50"));
+        assert!(edit(&rebuilt, "light+small+share84").contains("r.ScreenPercentage=084"));
+        assert_eq!(edit(&rebuilt, "off"), own);
+        assert_eq!(edit("[SystemSettings]\r\nr.ScreenPercentage=64\r\n", "off"), "[SystemSettings]\r\nr.ScreenPercentage=64\r\n", "the player's own");
+        assert!(!edit("", "off+share64").contains("Percentage") && !edit("", "light+share200").contains("Percentage"));
         assert_eq!(edit(&small, "max"), max); assert_eq!(edit(&small, "off+small"), own);
     }
 

@@ -4,16 +4,16 @@ mod boost;
 mod sys;
 mod ui;
 
-use crate::pace::{Fill, Limiter, Meter, Waits};
+use crate::pace::{Fill, Hold, Limiter, Meter, Waits};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{class, msg_send, sel};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicU8, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use sys::{now, Obj};
 
-pub struct Setup { folder: PathBuf, mode: String, setup: String, modes: String, can: String }
+pub struct Setup { folder: PathBuf, mode: String, setup: String, modes: String, can: String, share: String }
 static SETUP: OnceLock<Setup> = OnceLock::new();
 fn setup() -> &'static Setup { SETUP.get().expect("set at the start") }
 
@@ -34,6 +34,12 @@ static QUICK: AtomicBool = AtomicBool::new(false);
 static FREE: AtomicBool = AtomicBool::new(false);
 static LIMIT: AtomicU64 = AtomicU64::new(0);
 static HZ: AtomicU64 = AtomicU64::new(60);
+
+/// Keeps the game's pictures from waiting in line, and says when one is done.
+static HOLD: (Mutex<Option<Hold>>, Condvar) = (Mutex::new(None), Condvar::new());
+/// Apple's translator needs that from here. Winepress's engine does it by itself, and
+/// DXVK has a setting for it.
+fn holds() -> bool { QUICK.load(Relaxed) && SETUP.get().is_some_and(|s| s.mode == "d3dmetal") }
 
 fn boost_on() -> bool { FILL.load(Relaxed) != 0 }
 /// Whether the game's pictures are needed.
@@ -65,7 +71,7 @@ extern "C" fn start() {
     let folder = PathBuf::from(env("WINEPRESS_GAME"));
     let program = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
     if !program.starts_with("wine") || program.starts_with("wineserver") || !folder.is_absolute() || !folder.is_dir() { return; }
-    let _ = SETUP.set(Setup { folder, mode: env("WINEPRESS_MODE"), setup: env("WINEPRESS_SETUP"), modes: env("WINEPRESS_MODES"), can: env("WINEPRESS_CAN") });
+    let _ = SETUP.set(Setup { folder, mode: env("WINEPRESS_MODE"), setup: env("WINEPRESS_SETUP"), modes: env("WINEPRESS_MODES"), can: env("WINEPRESS_CAN"), share: env("WINEPRESS_SHARE") });
     let _ = std::thread::Builder::new().name("winepress".into()).spawn(|| {
         // Wine loads its Mac part only once a program opens a window.
         let app = loop {
@@ -101,6 +107,7 @@ fn install_layer() -> bool {
 unsafe extern "C-unwind" fn next_drawable(this: *mut AnyObject, sel: Sel) -> *mut AnyObject {
     let original = NEXT.get().expect("set before use");
     if boost::is_ours(this) { return original(this, sel); }
+    let came = now();
     guarded(|| before_frame(this));
     let asked = now();
     let got = original(this, sel);
@@ -108,6 +115,7 @@ unsafe extern "C-unwind" fn next_drawable(this: *mut AnyObject, sel: Sel) -> *mu
         guarded(|| {
             lock(&WAITS).get_or_insert_default().tick(asked, now());
             lock(&GAME).get_or_insert_default().tick(now());
+            if holds() { lock(&HOLD.0).get_or_insert_default().went_on(now(), now() - came); }
             // Tells Winepress that the game really runs: past any error window.
             static DRAWN: AtomicUsize = AtomicUsize::new(0);
             if DRAWN.load(Relaxed) < 90 && DRAWN.fetch_add(1, Relaxed) == 89 { let _ = std::fs::write(setup().folder.join("drawn"), "1"); }
@@ -144,16 +152,20 @@ unsafe fn before_frame(layer: *mut AnyObject) {
         let at = lock(&LIMITER).wait_until(now(), limit);
         sys::sleep_until(at);
     }
-    // Two pictures in the works instead of three: the game reacts sooner.
-    static COUNT: AtomicUsize = AtomicUsize::new(0);
-    let quick = QUICK.load(Relaxed);
-    if quick || COUNT.load(Relaxed) == 2 {
-        let want = if quick { 2usize } else { 3 };
-        let has: usize = msg_send![layer, maximumDrawableCount];
-        if has != want { let _: () = msg_send![layer, setMaximumDrawableCount: want]; }
-        COUNT.store(want, Relaxed);
-    }
     if wanted() { boost::prepare(layer); }
+    if holds() { boost::hook(layer); hold_back(); }
+}
+
+/// Waits until the graphics chip is nearly done with the last picture.
+fn hold_back() {
+    let mut hold = lock(&HOLD.0);
+    let until = hold.get_or_insert_default().until(now());
+    if until > 0.0 { static ONCE: AtomicBool = AtomicBool::new(false); if !ONCE.swap(true, Relaxed) { note("Quick response holds frames back"); } }
+    loop {
+        let left = until - now();
+        if left < 0.0002 || hold.as_ref().is_none_or(|h| h.ahead() == 0) { return; }
+        hold = HOLD.1.wait_timeout(hold, std::time::Duration::from_secs_f64(left)).unwrap_or_else(|e| e.into_inner()).0;
+    }
 }
 
 /// Asks macOS to keep its hands off: no napping, no lumping together of timers.
@@ -197,6 +209,17 @@ fn drawn_size() -> String {
     let size: sys::Size = unsafe { msg_send![&*layer, drawableSize] };
     format!("{:.0}x{:.0}", size.w, size.h)
 }
+/// The way of a picture to the screen: what an Unreal game draws, what it makes of
+/// that, and what the upscaler makes of it. For the menu.
+fn way() -> String {
+    let size = drawn_size();
+    let Some((w, h)) = size.split_once('x').and_then(|(w, h)| Some((w.parse::<f64>().ok()?, h.parse::<f64>().ok()?))) else { return size };
+    let mut out = String::new();
+    if let Some(s) = setup().share.parse::<f64>().ok().filter(|s| (25.0..100.0).contains(s)) { out = format!("{:.0} × {:.0} → ", w * s / 100.0, h * s / 100.0); }
+    out += &format!("{w:.0} × {h:.0}");
+    if let Some((w, h)) = boost::enlarged() { out += &format!(" → {w} × {h}"); }
+    out
+}
 
 /// Keeps the speed that this combination of settings reached, to compare later.
 fn save_results(live: &crate::menu::Live) {
@@ -239,7 +262,7 @@ fn tell_away() {
 fn note_boost(game: f64) {
     static ROUNDS: AtomicUsize = AtomicUsize::new(0);
     let shown = boost::shown();
-    if shown < game * 1.2 { ROUNDS.store(0, Relaxed); }
+    if game < 1.0 || shown < game * 1.2 { ROUNDS.store(0, Relaxed); }
     else if ROUNDS.fetch_add(1, Relaxed) == 8 { note(&format!("Frame Boost reached {shown:.0} from {game:.0} FPS")); }
 }
 

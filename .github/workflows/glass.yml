@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: bash test/glass.sh "28 12" "55 12" "55 1"
+      - run: GLASS_MODE=d3dmetal DELAY=1 bash test/glass.sh "22 12" "50 12" "22 1"
       - if: always()
         run: bash test/parts.sh
       - if: always()

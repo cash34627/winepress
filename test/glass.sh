@@ -13,10 +13,10 @@ for a in $arches; do
   rustup target add $t-apple-darwin >/dev/null 2>&1
   (cd overlay && cargo build --release --locked --lib --target $t-apple-darwin) || { rc=1; continue; }
   clang -arch "$a" -O2 -fobjc-arc -Wall test/glass/wineglass.m -o results/glass/wineglass-$a -framework Cocoa -framework Metal -framework QuartzCore || { rc=1; continue; }
-  for how in "${@:-24 12}"; do
+  for how in "${@:-20 12}"; do
     d=$PWD/results/glass/$a-${how// /-}; mkdir -p "$d"; printf '\n### %s, %s\n\n' "$a" "$how" | tee -a results/glass.md
     # shellcheck disable=SC2086 # two numbers
-    WINEPRESS_TRACE=1 WINEPRESS_GAME=$d WINEPRESS_MODE=dxmt WINEPRESS_MODES=dxmt WINEPRESS_CAN='' WINEPRESS_SETUP=dxmt.normal.off.plain \
+    WINEPRESS_TRACE=1 WINEPRESS_GAME=$d WINEPRESS_MODE=${GLASS_MODE:-dxmt} WINEPRESS_MODES=dxmt WINEPRESS_CAN='' WINEPRESS_SETUP=dxmt.normal.off.plain \
       results/glass/wineglass-$a "$PWD/overlay/target/$t-apple-darwin/release/libwinepress_overlay.dylib" "$d" $how 2>&1 | tee -a results/glass.md
     [ "${PIPESTATUS[0]}" -eq 0 ] || rc=1
   done

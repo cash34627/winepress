@@ -325,7 +325,7 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
         <label><span>Picture size</span><select id="sSpeed"><option value="normal">Full</option><option value="faster">Smaller, faster</option><option value="fastest">Smallest, fastest</option></select></label>
         <label id="tuneRow"><span>Unreal tuning<span class="dim">Turns down shadows, fog and plants that cost the most</span></span><select id="sTune"><option value="off">Off</option><option value="light">Light</option><option value="strong">Strong</option><option value="max">Maximum</option></select></label>
         <label><span>Frame rate limit</span><select id="sLimit"><option value="0">Off</option><option>30</option><option>40</option><option>60</option><option>90</option><option>120</option></select></label>
-        <label><span>Quick response<span class="dim">Less delay, sometimes fewer frames</span></span><input id="sQuick" type="checkbox"></label>
+        <label><span>Quick response<span class="dim">Less delay between your hands and the screen. Applies at the next start.</span></span><input id="sQuick" type="checkbox"></label>
         <label><span>Wait for the screen<span class="dim">Off lets a game run at 45 FPS that would drop to 30</span></span><input id="sSync" type="checkbox"></label>
       </div></div>
 
@@ -346,8 +346,8 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
       </div></div>
 
       <div class="group"><h2>Experimental</h2><div class="list">
-        <label><span>Frame Boost<span class="dim">Shows made pictures between the game’s own, up to what your screen can show. The game itself draws a few less.</span></span><select id="sBoost"><option value="off">Off</option><option value="on">Clean</option><option value="early">Low delay</option></select></label>
-        <label><span>Winepress upscaler<span class="dim">The game draws a smaller picture, which is faster, and Winepress enlarges it sharply.</span></span><input id="sSharp" type="checkbox"></label>
+        <label><span>Frame Boost<span class="dim">Shows made pictures between the game’s own, up to what your screen can show. The game itself draws a few less. It starts at 30 FPS; below that it would look and feel worse.</span></span><select id="sBoost"><option value="off">Off</option><option value="on">Clean</option><option value="early">Low delay</option></select></label>
+        <label><span>Winepress upscaler<span class="dim">The game draws a smaller picture, which is faster, and Winepress enlarges it to every pixel your screen has, with Apple’s MetalFX.</span></span><input id="sSharp" type="checkbox"></label>
         <label id="upscaleRow"><span>Force MetalFX<span class="dim">The same with Apple’s MetalFX, for games without DLSS. Uses DirectX 11.</span></span><input id="sUpscale" type="checkbox"></label>
         <label class="metal"><span>MetalFX in place of DLSS<span class="dim">Only for games with DLSS, macOS 26 or newer</span></span><input id="sMetalfx" type="checkbox"></label>
         <label class="metal"><span>Ray tracing<span class="dim">Already on for M3 and newer</span></span><input id="sDxr" type="checkbox"></label>
@@ -643,7 +643,7 @@ function draw() {
   const overlay = g.overlay !== 'off';
   $('menuHint').hidden = !overlay; $('sOverlay').checked = overlay;
   $('sBoost').value = overlay && g.boost || 'off'; $('sSharp').checked = overlay && g.sharp === 'on';
-  $('sLimit').value = g.limit || '0'; $('sQuick').checked = g.quick === 'on'; $('sSync').checked = g.sync !== 'off'; $('sFps').checked = g.fps === 'on';
+  $('sLimit').value = g.limit || '0'; $('sQuick').checked = g.quick !== 'off'; $('sSync').checked = g.sync !== 'off'; $('sFps').checked = g.fps === 'on';
   for (const id of ['sBoost', 'sSharp', 'sLimit', 'sQuick', 'sSync', 'sFps']) $(id).disabled = !overlay;
   $('tuneRow').hidden = !g.tunable; $('sTune').value = g.tune || 'off';
   const now = preset(g);

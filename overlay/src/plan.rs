@@ -10,7 +10,7 @@ const SEARCH: usize = 2;
 const AGREE: usize = 3;
 const CHOOSE: usize = 4;
 const DRAW: usize = 5;
-const ENLARGE: usize = 6;
+pub const ENLARGE: usize = 6;
 const SHARPEN: usize = 7;
 const REST: usize = 8;
 const SETTLE: usize = 9;
@@ -29,6 +29,8 @@ pub enum Image {
     Rest { newest: bool },
     /// Where things in one picture were in the other. `back`: from old to new.
     Motion { level: usize, smooth: bool, back: bool },
+    /// The motion between the two pictures before these. Things rarely turn around.
+    Past { back: bool },
     /// The motion through each place at the moment being drawn.
     Chosen { smooth: bool },
     /// The picture being made, before and after it was enlarged.
@@ -99,7 +101,7 @@ impl Plan {
                 let parent = if level == last { [0.0; 2] } else { one(Plan::motion_size(&levels, level + 1)) };
                 let coarser = if level == last { Image::None } else { Image::Motion { level: level + 1, smooth: true, back } };
                 let found = Image::Motion { level, smooth: false, back };
-                compare.push(Step { shader: SEARCH, cur: luma(level, !back), prev: luma(level, back), motion: coarser, into: found, texel: one(levels[level]), parent, ..BLANK });
+                compare.push(Step { shader: SEARCH, cur: luma(level, !back), prev: luma(level, back), motion: coarser, back: Image::Past { back }, into: found, texel: one(levels[level]), parent, ..BLANK });
                 compare.push(Step { shader: AGREE, motion: found, into: Image::Motion { level, smooth: true, back }, texel: one(levels[level]), parent: one(Plan::motion_size(&levels, level)), ..BLANK });
             }
         }
@@ -154,7 +156,7 @@ mod tests {
         for output in [(1280, 800), (2560, 1600)] {
             let plan = Plan::new((1280, 800), output);
             for (made, sharp) in [(true, true), (true, false), (false, true)] {
-                let mut there = vec![Image::Color { newest: true }, Image::Color { newest: false }, Image::Rest { newest: false }, Image::None];
+                let mut there = vec![Image::Color { newest: true }, Image::Color { newest: false }, Image::Rest { newest: false }, Image::None, Image::Past { back: false }, Image::Past { back: true }];
                 there.extend((0..plan.levels.len()).map(|level| Image::Luma { level, newest: false }));
                 let steps: Vec<_> = plan.learn.iter().chain(&plan.compare).copied().chain(plan.show(made, sharp)).collect();
                 for s in &steps {

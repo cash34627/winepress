@@ -15,7 +15,7 @@ if not os.path.exists(gen+'/dxmt_command.h'):
     e=subprocess.run([T+'llvm-readobj','--coff-exports',R+'winemetal.dll'],capture_output=True,text=True).stdout
     names=re.findall(r'Name: (\S+)',e); open(gen+'/winemetal.def','w').write('LIBRARY winemetal.dll\nEXPORTS\n'+'\n'.join(n for n in names if n!='winemetal.dll')+'\n')
     subprocess.run([T+'llvm-dlltool','-m','i386:x86-64','-d',gen+'/winemetal.def','-l',gen+'/libwinemetal.a'],check=True)
-open(gen+'/version.h','w').write('#pragma once\n\n#define DXMT_VERSION "v0.81-winepress2"\n')
+open(gen+'/version.h','w').write('#pragma once\n\n#define DXMT_VERSION "v0.81-winepress3"\n')
 def meson(p,name):
     s=re.search(name+r"\s*\+?= (?:files\()?\[(.*?)\]",open(f'{src}/src/{p}/meson.build').read(),re.S).group(1)
     return [os.path.normpath(f'{src}/src/{p}/{f}') for f in re.findall(r"^\s*'([^']+)'",s,re.M)]

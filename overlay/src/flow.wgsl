@@ -66,6 +66,7 @@ const TRUE = 0.02;
 const LOST = 0.04;
 const DOUBT = 0.045;
 const NEAR = 0.004;
+const LASTS = 0.003;
 var<private> tap: array<vec2f, 13> = array<vec2f, 13>(
     vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(-1.0, 0.0), vec2f(0.0, 1.0), vec2f(0.0, -1.0),
     vec2f(2.0, 2.0), vec2f(-2.0, 2.0), vec2f(2.0, -2.0), vec2f(-2.0, -2.0),
@@ -114,6 +115,15 @@ fn differs(uv: vec2f, v: vec2f) -> f32 {
         cost += NEAR * min(length((best - whole_) / p.texel), 4.0);
         let still_ = differs(in.uv, vec2f(0.0)) + NEAR * min(length(whole_ / p.texel), 4.0);
         if (still_ < cost) { cost = still_; best = vec2f(0.0); }
+        // What moved here a moment ago most likely still does, so that wins a tie. "t" is
+        // 0 if nothing is known about that.
+        if (p.t > 0.0) {
+            for (var i = 0; i < 5; i++) {
+                let v = textureSampleLevel(back, smp, in.uv + tap[i] * p.parent, 0.0).xy;
+                let c = differs(in.uv, v) - LASTS;
+                if (c < cost) { cost = c; best = v; }
+            }
+        }
         for (var step = 1.0; step > 0.3; step *= 0.5) {
             let start = best;
             for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
