@@ -28,7 +28,7 @@ wp open "$HOME/Bench" || exit 1
 printf '| Test | FPS | Slow moments | Shown | Frame ms | Waiting ms | In step %% | Our picture ms | Drawn |\n|---|---|---|---|---|---|---|---|---|\n' > "$OUT/bench-$suite.md"
 run() { # run NAME SECONDS OBJECTS WIDTH HEIGHT SYNC [SETTING VALUE]...
   local name=$1 args="$2 $3 $4 $5 $6 $1" line; shift 6
-  wp set bench mode dxmt; for k in "boost off" "sharp off" "speed normal" "upscale off" "quick off" "fps off" "overlay on" "limit 0"; do wp set bench ${k% *} ${k#* }; done
+  wp set bench mode dxmt; for k in "boost off" "sharp off" "speed normal" "quick off" "fps off" "overlay on" "limit 0"; do wp set bench ${k% *} ${k#* }; done
   rm -f "$G/engine" "$G/trace"; wp set bench args "$args"
   while [ $# -gt 1 ]; do if [ "$1" = engine ]; then printf standard > "$G/engine"; else wp set bench "$1" "$2"; fi; shift 2; done
   echo "::group::$name"; WINEPRESS_TRACE=1 wp play bench 2>&1 | tail -5; cat "$G/overlay.log" 2>/dev/null; tail -2 "$G/trace" 2>/dev/null
