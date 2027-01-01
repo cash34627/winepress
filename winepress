@@ -9,7 +9,7 @@
 set -u
 set -o pipefail
 
-VERSION="1.6.1"
+VERSION="1.7.0"
 
 # An app opened from Finder gets no language settings, and without them file
 # names with accents or non-Latin letters come out garbled.
@@ -555,7 +555,7 @@ cmd_list() {
     for g in "$GAMES"/*/; do
       [ -f "$g/path" ] || continue
       id=$(basename "$g"); printf '%s{"id":%s' "$sep" "$(json_str "$id")"; sep=,
-      for k in name path bottle arch api auto mode anticheat hud dxr metalfx speed smooth lean boost sharp upscaler pilot limit quick sync hdr fps overlay button favorite args played load waits cause way engine problem plan plan.level sessions time versus versus.result; do
+      for k in name path bottle arch api auto mode anticheat hud dxr metalfx speed smooth lean cores compact boost sharp upscaler pilot limit quick sync hdr fps overlay button favorite args played load waits cause way engine problem plan plan.level sessions time versus versus.result; do
         if [ $k = auto ]; then printf ',"auto":%s' "$(json_str "$(auto_mode "$id")")"
         else printf ',"%s":%s' "$k" "$(json_str "$(get "$id" "$k")")"; fi
       done
@@ -662,11 +662,14 @@ unreal_project() { # the project name of an Unreal game, which names its setting
 }
 
 cmd_preset() { # a set of choices with one name
-  [ $# -eq 2 ] || die "usage: winepress preset GAME auto|quality|balanced|fast"
+  [ $# -eq 2 ] || die "usage: winepress preset GAME auto|quality|balanced|fast|lossless"
+  local c
   need_game "$1"
   case "$2" in
     auto) rm -f "${GAMES:?}/$1/slow" "${GAMES:?}/$1/way" "${GAMES:?}/$1/cause" "${GAMES:?}/$1/sync"; make_plan "$1"; take_way "$1"
       put "$1" plan.level "$P_LEVEL"; put "$1" pilot "$P_LEVEL"; choices "$1" "$(level "$P_LEVEL")"; return ;;
+    lossless) # everything that makes a game faster and leaves its picture alone; the rest stays as it is
+      for c in smooth cores compact; do put "$1" $c on; done; put "$1" quick on; return ;;
     quality) choices "$1" "normal off off" ;;
     balanced) choices "$1" "faster off off" ;;
     fast) choices "$1" "fastest off off" ;;
@@ -889,7 +892,7 @@ EOT
 }
 
 cmd_set() {
-  [ $# -eq 3 ] || die "usage: winepress set GAME name|mode|program|bottle|hud|dxr|metalfx|speed|boost|sharp|limit|quick|smooth|lean|sync|hdr|fps|overlay|button|favorite|args VALUE"
+  [ $# -eq 3 ] || die "usage: winepress set GAME name|mode|program|bottle|hud|dxr|metalfx|speed|boost|sharp|limit|quick|smooth|lean|cores|compact|sync|hdr|fps|overlay|button|favorite|args VALUE"
   need_game "$1"
   case "$2" in
     name) [ -n "$3" ] || die "the name cannot be empty" ;;
@@ -904,10 +907,10 @@ cmd_set() {
         *) die "speed must be normal, faster, fastest, native or a size such as 1680x1050" ;;
       esac ;;
     limit) case "$3" in 0|30|40|60|90|120) ;; *) die "limit must be 0, 30, 40, 60, 90 or 120" ;; esac ;;
-        button) case "$3" in on|auto|off) ;; *) die "button must be on, auto or off" ;; esac ;;
+    button) case "$3" in on|auto|off) ;; *) die "button must be on, auto or off" ;; esac ;;
     quick) case "$3" in on|max|off) ;; *) die "quick must be on, max or off" ;; esac ;;
     hdr) case "$3" in on|all|off) ;; *) die "hdr must be on, all or off" ;; esac ;;
-    hud|dxr|metalfx|boost|sharp|smooth|lean|sync|fps|overlay|favorite) case "$3" in on|off) ;; *) die "$2 must be on or off" ;; esac ;;
+    hud|dxr|metalfx|boost|sharp|smooth|lean|cores|compact|sync|fps|overlay|favorite) case "$3" in on|off) ;; *) die "$2 must be on or off" ;; esac ;;
     *) die "unknown setting '$2'" ;;
   esac
   put "$1" "$2" "$3"
@@ -985,6 +988,16 @@ quick_env() { # quick_env on|max : keeps finished frames from waiting in line fo
   fi
 }
 
+# A game that draws fewer pixels than the screen has also reads smaller versions of its textures.
+# When the upscaler enlarges its picture, this asks for the larger ones: real detail instead of
+# guessed. Prints by how many steps, a negative number; the full step would flicker more without
+# coming closer to the picture at full size.
+texture_detail() {
+  printf '%s\n' ${SIZES:-} | LC_ALL=C awk -F= -v want="${SPEED:-normal}" '
+    { split($2, a, "x"); if ($1 == want) drawn = a[1]; if ($1 == "native") full = a[1] }
+    END { if (drawn > 0 && full > drawn) printf "%.2f", 0.7 * log(drawn / full) / log(2) }'
+}
+
 graphics_env() { # graphics_env MODE DXR METALFX
   case "$1" in
     d3dmetal)
@@ -998,6 +1011,9 @@ graphics_env() { # graphics_env MODE DXR METALFX
       # What is new in the world comes a few frames late, instead of the picture standing still for it.
       if [ "${SMOOTH:-on}" = off ]; then export DXMT_WAIT_FOR_PIPELINES=1; fi
       if [ "${HDR:-on}" = off ]; then export DXMT_CONFIG="dxgi.forceSDR=True"; fi # games see a plain screen
+      if [ "${SHARP:-off}" = on ] && [ -n "$(texture_detail)" ]; then DXMT_TEXTURE_DETAIL=$(texture_detail); export DXMT_TEXTURE_DETAIL; fi
+      if [ "${CORES:-on}" = off ]; then export DXMT_PASS_PARTS=1; fi # one core writes down all drawing
+      if [ "${COMPACT:-on}" = off ]; then export DXMT_DELAY_SHADER_WRITE=0; fi # pictures that the chip cannot pack
       if [ "${LEAN:-off}" = on ]; then export DXMT_KEEP_LOADS=0; fi # a trial: see the engine's README
       if [ -n "${USE_TUNED:-}" ]; then export WINEDLLPATH_DXMT="$TUNED/wine"; else export WINEDLLPATH_DXMT="$RENDERERS/dxmt/wine"; fi ;;
     dxvk) export WINEDLLPATH_DXVK="$RENDERERS/dxvk/wine" DXVK_LOG_PATH=none
@@ -1316,7 +1332,7 @@ play_once() { # play_once GAME PLAIN STANDARD
   put "$id" played "$(date +%s)"
   say "Starting $(get "$id" name) ($mode)..."
   LAUNCH_DIR=$(get "$id" workdir)
-  SPEED=$(get "$id" speed normal); GAME_ENGINE=$(engine_of "$file"); FRAME_BOOST=off; NATIVE=off; SIZES=$(helper screen sizes 2>/dev/null); SMOOTH=$(get "$id" smooth on); LEAN=$(get "$id" lean off); HDR=$(get "$id" hdr on)
+  SPEED=$(get "$id" speed normal); GAME_ENGINE=$(engine_of "$file"); FRAME_BOOST=off; NATIVE=off; SIZES=$(helper screen sizes 2>/dev/null); SMOOTH=$(get "$id" smooth on); LEAN=$(get "$id" lean off); CORES=$(get "$id" cores on); COMPACT=$(get "$id" compact on); HDR=$(get "$id" hdr on); SHARP=$(get "$id" sharp off)
   USE_TUNED=""; if [ "$mode" = dxmt ] && [ -z "${3:-}" ] && use_tuned "$id"; then USE_TUNED=1; fi
   # DXVK knows nothing newer than DirectX 11, and where a game has both, that one costs
   # the processor less in Winepress's engine as well. So ask for it.
@@ -2035,6 +2051,11 @@ cmd_report() { # report [--copy] [TEXT]: everything needed to understand a failu
     say "Winepress $VERSION report, $(date '+%Y-%m-%d %H:%M')"
     f=$(ls -t "$GAMES"/*/report.txt 2>/dev/null | head -1)
     if [ -n "$f" ]; then printf '\n--- Taken in the game "%s", %s\n' "$(get "$(basename "$(dirname "$f")")" name)" "$(clock_of "$(file_time "$f")")"; cat "$f"; fi
+    k=$(cmd_reports | head -12)
+    if [ -n "$k" ]; then
+      printf '\n--- Reports so far\n'
+      printf '%s\n' "$k" | while IFS= read -r at; do say "$(clock_of "${at%%"$TAB"*}") $(printf '%s' "$at" | cut -f3-5 | tr '\t' ' ')"; done
+    fi
     printf '\n--- This Mac\n%s, %s, %s graphics cores, screen %s\n' "$(sysctl -n machdep.cpu.brand_string 2>/dev/null)" "$(sysctl -n hw.model 2>/dev/null)" \
       "$(ioreg -r -d 1 -w 0 -c AGXAccelerator 2>/dev/null | LC_ALL=C sed -n 's/.*"gpu-core-count" = \([0-9]*\).*/\1/p' | head -1)" "$(helper screen now 2>/dev/null)"
     printf '\n--- What is wrong\n'
@@ -2060,7 +2081,7 @@ cmd_report() { # report [--copy] [TEXT]: everything needed to understand a failu
     if [ -n "$f" ]; then
       printf '\n--- In-game menu, last game\n'; cat "$f"
       cd "$(dirname "$f")" && {
-        for k in api mode auto way only12 engine plan.level speed smooth lean boost sharp upscaler limit quick sync hdr pilot cause load waits; do [ ! -f $k ] || printf '%s=%s ' $k "$(cat $k)"; done
+        for k in api mode auto way only12 engine plan.level speed smooth lean cores compact boost sharp upscaler limit quick sync hdr pilot cause load waits; do [ ! -f $k ] || printf '%s=%s ' $k "$(cat $k)"; done
         printf '\n'; if [ -s stalls ]; then cat stalls; fi; tail -n 1 facts 2>/dev/null; grep -H . results/* 2>/dev/null
       }
     fi
@@ -2073,6 +2094,38 @@ cmd_report() { # report [--copy] [TEXT]: everything needed to understand a failu
   text=${text//"$HOME"/$short} # leaves out the account name
   if [ $copy -eq 1 ] && command -v pbcopy >/dev/null 2>&1; then printf '%s\n' "$text" | pbcopy; fi
   printf '%s\n' "$text"
+}
+
+# The reports taken with the menu inside games, the newest first: WHEN, TIME (its name), GAME,
+# NUMBERS and VERSION with tabs in between. With GAME and TIME, that one. "copy" puts it on the
+# clipboard, "forget" deletes it.
+cmd_reports() { # reports [[copy|forget] GAME TIME]
+  local f id
+  if [ $# -eq 3 ] && [ "$1" = forget ]; then
+    shift; report_file ${1+"$@"}
+    if [ "$(ls "$GAMES/$1/reports" 2>/dev/null | sort -n | tail -1)" = "$2" ]; then rm -f "${GAMES:?}/$1/report.txt"; fi
+    rm -f "${REPORT:?}"; return
+  fi
+  if [ $# -eq 3 ] && [ "$1" = copy ]; then shift; report_file ${1+"$@"}; hide_home < "$REPORT" | pbcopy; return; fi
+  if [ $# -gt 0 ]; then report_file ${1+"$@"}; hide_home < "$REPORT"; return; fi
+  for f in "$GAMES"/*/reports/*[0-9] "$GAMES"/*/report.txt; do
+    [ -f "$f" ] || continue
+    id=${f#"$GAMES/"}; id=${id%%/*}
+    case "$f" in
+      */report.txt) [ ! -d "$GAMES/$id/reports" ] || continue; printf '%s\t0\t%s\t\t%s\n' "$(file_time "$f")" "$id" "$(sed -n '1s/.* //p' "$f")" ;;
+      *) printf '%s\t%s\t%s\t%s\t%s\n' "${f##*/}" "${f##*/}" "$id" "$(sed -n 's/^numbers: //p;5q' "$f")" "$(sed -n '1s/.* //p' "$f")" ;;
+    esac
+  done | sort -rn
+}
+hide_home() { # leaves out the account name
+  local text short='~'
+  text=$(cat); printf '%s\n' "${text//"$HOME"/$short}"
+}
+report_file() { # report_file GAME TIME; sets REPORT. A time of 0 is the one from before 1.7.0.
+  [ $# -eq 2 ] || die "usage: winepress reports [forget] GAME TIME"
+  need_game "$1"
+  case "$2" in 0) REPORT=$GAMES/$1/report.txt ;; *[!0-9]*|'') die "no such report" ;; *) REPORT=$GAMES/$1/reports/$2 ;; esac
+  [ -f "$REPORT" ] || die "no such report"
 }
 
 # Takes everything away but the games: those move, with their saves, to a folder in
@@ -2657,8 +2710,12 @@ Winepress $VERSION - run Windows games on a Mac
                                       lean (a trial: the Winepress engine
                                       fetches less),
                                       overlay (the menu inside games),
+                                      cores (several processor cores write down
+                                      what a game draws), compact (the graphics
+                                      chip may pack pictures without loss),
                                       button (its button: on, auto, off), favorite
-  winepress preset GAME PRESET        auto, quality, balanced or fast
+  winepress preset GAME PRESET        auto, quality, balanced, fast, or lossless:
+                                      all that is faster with the same picture
   winepress use GAME RESULT           return to settings measured earlier
   winepress speedtest                 compare the translators on this Mac
   winepress checkup                   see what else slows games down
@@ -2674,6 +2731,7 @@ Winepress $VERSION - run Windows games on a Mac
   winepress winecfg|regedit|winetricks BOTTLE
   winepress doctor                    check the installation
   winepress report                    collect details about a problem
+  winepress reports [GAME TIME]       reports taken inside games, or one of them
   winepress health                    look for anything that is wrong
   winepress repair                    set the engine up again; games stay
   winepress history                   what happened lately
@@ -2690,7 +2748,7 @@ main() {
   local c=${1:-help}; [ $# -gt 0 ] && shift
   migrate
   case "$c" in
-    setup|open|programs|steam|install|add|list|play|fix|run|detect|set|remove|log|kill|bottles|status|power|checkup|preset|use|speedtest|health|history|repair|icon|cover|saves|apps|doctor|report|uninstall) "cmd_$c" ${1+"$@"} ;;
+    setup|open|programs|steam|install|add|list|play|fix|run|detect|set|remove|log|kill|bottles|status|power|checkup|preset|use|speedtest|health|history|repair|icon|cover|saves|apps|doctor|report|reports|uninstall) "cmd_$c" ${1+"$@"} ;;
     delete-bottle) cmd_delete_bottle ${1+"$@"} ;;
     close-app) cmd_close_app ${1+"$@"} ;;
     winecfg|regedit|winetricks) cmd_tool "$c" ${1+"$@"} ;;

@@ -2,7 +2,7 @@ name: Mac half of the engine
 on:
   push:
     branches: [bench]
-    paths: ['engine/unix.sh', 'engine/source.tar.xz', '.github/workflows/unix.yml']
+    paths: ['engine/unix.sh', 'engine/source.tar.xz', 'test/native/passes.m', '.github/workflows/unix.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -17,6 +17,12 @@ jobs:
           path: /tmp/wpnative/llvm
           key: llvm-15.0.7-x86_64
       - run: bash engine/unix.sh engine/source.tar.xz "$PWD/unix" 2>&1 | tee unix.log; exit ${PIPESTATUS[0]}
+      - name: Long passes in parts, on real Metal
+        run: |
+          w=/tmp/wpnative/u; cp unix/winemetal.so $w/o/w.so; cd $w/o
+          clang -arch x86_64 -O2 -w -fobjc-arc -I$w/src/winemetal -o passes "$GITHUB_WORKSPACE/test/native/passes.m" -framework Metal -framework Foundation
+          for n in 1 2 3 4; do MTL_DEBUG_LAYER=1 DXMT_PASS_PARTS=$n DXMT_PASS_PART_SIZE=500 ./passes w.so > p$n.txt 2> e$n.txt || { cat e$n.txt; exit 1; }; cat p$n.txt; grep -i "error\|assert\|invalid" e$n.txt && exit 1; cmp p1.txt p$n.txt; done
+          for i in 1 2; do for n in 1 2 3; do DXMT_PASS_PARTS=$n ./passes w.so | cmp p1.txt -; done; done
       - name: Keep the result on a branch of its own, without history
         run: |
           cd unix; rm -rf .git; git init -q; git checkout -q -b built

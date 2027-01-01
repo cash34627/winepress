@@ -54,7 +54,7 @@ main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
 .scrolled #barTitle{opacity:1}
 .scrolled #bar{box-shadow:0 .5px 0 var(--line)}
 .space{flex:1}
-#scroll{flex:1;overflow-y:auto;padding:4px 32px 96px}
+#scroll{flex:1;overflow-y:auto;padding:4px 32px 48px}
 #scroll>section{max-width:760px;margin:0 auto}
 #scroll>#library{max-width:none}
 .round{height:30px;min-width:30px;padding:0 7px;border:0;border-radius:15px;background:var(--hover);display:inline-flex;align-items:center;justify-content:center;gap:5px}
@@ -99,12 +99,12 @@ progress:indeterminate::-webkit-progress-bar{background:transparent}
 .list{background:var(--card);border-radius:14px}
 .list>*{display:flex;align-items:center;gap:12px;min-height:44px;padding:7px 14px;position:relative}
 .list>*+*::before{content:"";position:absolute;top:0;left:14px;right:14px;height:.5px;background:var(--line)}
-.list>*>:first-child:not(svg){flex:1;min-width:0}
+.list>*>:first-child:not(svg):not(.ic):not(.tile),.list>*>.ic+*{flex:1;min-width:0}
 .list .dim{font-size:12px;display:block;overflow-wrap:anywhere}.list .dim b{display:block;font-weight:600;color:var(--ink)}.list .dim b:empty{display:none}
 .list input[type=text]{width:min(300px,55%);text-align:left}
 .note{display:flex;gap:11px;align-items:flex-start;background:var(--card);border-radius:14px;padding:12px 14px;margin-top:18px}
 .note>svg{color:var(--warn);margin-top:1px;width:18px;height:18px}
-.note.bad>svg{color:var(--bad)}
+.note.bad{color:inherit}.note.bad>svg{color:var(--bad)}
 .note>div{flex:1;min-width:0;overflow-wrap:anywhere}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .note .row{margin-top:9px}
@@ -125,7 +125,7 @@ progress:indeterminate::-webkit-progress-bar{background:transparent}
 #hero>div:last-child{min-width:0;flex:1}
 #gInfo{font-size:15px;margin:5px 0 15px;display:block}
 .game .tile img.cover{width:100%;height:100%;object-fit:cover;filter:none}
-#hero .tile img.cover,.item .tile img.cover,#cont .tile img.cover{width:100%;height:100%;object-fit:cover;filter:none}
+#hero .tile img.cover,.item .tile img.cover,#cont .tile img.cover,#rHead .tile img.cover,.list .tile img.cover{width:100%;height:100%;object-fit:cover;filter:none}
 .star{position:absolute;right:9px;top:9px;width:24px;height:24px;border-radius:12px;display:grid;place-items:center;background:rgb(0 0 0/.36);color:#ffd60a}
 .star svg{width:13px;height:13px;fill:currentColor}
 .go{position:absolute;right:10px;bottom:10px;width:38px;height:38px;border-radius:19px;border:0;background:rgb(255 255 255/.92);color:#1d1d1f;display:grid;place-items:center;opacity:0;transform:translateY(5px);transition:opacity .16s,transform .16s;box-shadow:0 3px 12px rgb(0 0 0/.3)}
@@ -173,8 +173,8 @@ progress:indeterminate::-webkit-progress-bar{background:transparent}
 #chartText{display:flex;justify-content:space-between;gap:12px;padding:0 14px;min-height:18px;font-size:12px;color:var(--dim)}
 #chartText b{color:var(--ink);font-weight:600}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:20px}
-.stats>div{background:var(--card);border-radius:14px;padding:11px 14px}
-.stats b{display:block;font-size:20px;letter-spacing:-.015em;font-weight:600}
+.stats>div{background:var(--card);border-radius:14px;padding:12px 14px}
+.stats b{display:block;font-size:22px;letter-spacing:-.015em;font-weight:600}
 .stats span{font-size:12px;color:var(--dim)}
 body dialog{background:color-mix(in srgb,var(--sheet) 40%,var(--page))}
 #roomBox{width:min(500px,90vw)}
@@ -199,12 +199,67 @@ body dialog{background:color-mix(in srgb,var(--sheet) 40%,var(--page))}
 .tag{font-size:11px;font-weight:600;color:var(--dim);background:var(--track);border-radius:8px;padding:1px 7px;white-space:nowrap}
 #results b{font-variant-numeric:tabular-nums}
 
-/* what is going on, as a bar that floats over the page */
-#foot{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);max-width:calc(100% - 40px);min-height:44px;display:flex;align-items:center;gap:12px;padding:8px 10px 8px 18px;border-radius:22px;background:var(--sheet);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);box-shadow:0 0 0 .5px var(--edge),0 8px 28px rgb(0 0 0/.18);transition:opacity .25s,transform .25s;z-index:3}
-#foot.idle{opacity:0;pointer-events:none;transform:translate(-50%,12px)}
-#foot #status{padding-right:8px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-#foot progress{width:140px;flex:none}
-#foot.trouble #status::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--bad);margin-right:8px}
+/* what is going on: at the foot of the sidebar, where it covers nothing */
+#foot{margin:0 10px 10px;padding:10px 12px;border-radius:12px;background:var(--hover);font-size:12px;line-height:1.35;display:flex;flex-wrap:wrap;gap:8px;flex:none;animation:rise .22s ease-out}
+#foot.idle{display:none}
+#foot #status{flex:1 1 100%;display:-webkit-box;-webkit-line-clamp:7;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+#foot progress{flex:1 1 100%;min-width:0}
+#foot .push{flex:1;min-height:26px;padding:2px 10px;font-size:12px}
+#foot.trouble{background:color-mix(in srgb,var(--bad) 12%,transparent)}
+#foot.trouble #status::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--bad);margin-right:6px}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}}
+
+/* small colored squares in front of a row, as in System Settings */
+.ic{width:28px;height:28px;border-radius:7.5px;display:grid;place-items:center;color:#fff;flex:none;background:linear-gradient(#9a9aa2,#74747c);box-shadow:inset 0 .5px 0 rgb(255 255 255/.25)}
+.ic svg{width:16px;height:16px}
+.ic.blue{background:linear-gradient(#3b9bff,#0a6cf0)}.ic.green{background:linear-gradient(#45cf6b,#1f9d45)}.ic.orange{background:linear-gradient(#ffab3d,#ec7a00)}.ic.pink{background:linear-gradient(#f0618f,#c42a5f)}.ic.violet{background:linear-gradient(#a57bf2,#7445d6)}.ic.teal{background:linear-gradient(#41c3cf,#14889a)}.ic.red{background:linear-gradient(#ff6a5e,#d92f26)}
+.group>h2{display:flex;align-items:center;gap:8px;min-height:24px}
+.group>h2 .space{flex:1}
+.group>h2 .push{min-height:24px;padding:1px 12px;font-size:12px}
+.list .ic+*{min-width:0}
+.lead{margin-top:6px;color:var(--dim);font-size:14px;max-width:62ch}
+
+/* the four ways to play */
+#presets{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+#presets button{border:0;border-radius:16px;background:var(--card);padding:13px 14px 12px;text-align:left;display:flex;flex-direction:column;align-items:flex-start;gap:1px;box-shadow:inset 0 0 0 .5px var(--line);transition:background .15s,box-shadow .15s}
+#presets button:hover{background:var(--hover)}
+#presets button svg{width:20px;height:20px;color:var(--dim);margin-bottom:7px}
+#presets button b{font-weight:600}
+#presets button span{font-size:12px;color:var(--dim)}
+#presets button[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--accent);background:color-mix(in srgb,var(--accent) 9%,transparent)}
+#presets button[aria-pressed=true] svg{color:var(--accent)}
+@media(max-width:860px){#presets{grid-template-columns:repeat(2,1fr)}}
+
+/* findings and costs in reports */
+.found>*{align-items:flex-start!important;padding:10px 14px!important;min-height:0!important}
+.found svg{width:18px;height:18px;margin-top:0}
+.cost{display:block!important;padding:9px 14px 11px!important}
+.cost .top{display:flex;gap:10px;align-items:baseline}
+.cost .top span:first-child{flex:1;min-width:0}
+.cost .top .dim{display:inline!important}
+.cost .top b{font-variant-numeric:tabular-nums;font-weight:600}
+.cost i{display:block;height:6px;border-radius:3px;background:var(--track);margin-top:6px;overflow:hidden}
+.cost i::before{content:"";display:block;height:100%;width:var(--w);background:var(--accent);border-radius:3px}
+.gain{font-size:12px;font-weight:600;border-radius:8px;padding:1px 7px;background:var(--track);color:var(--ink);white-space:nowrap}
+.gain.up{color:var(--good)}.gain.down{color:var(--bad)}
+#rHead{display:flex;gap:16px;align-items:center}
+#rHead .tile{width:64px;height:64px;border-radius:15px;font-size:24px}
+#rHead h1{font-size:24px}
+button.line{width:100%;border:0;background:none;text-align:left;border-radius:14px}
+button.line:hover{background:var(--hover)}
+.list .tile{width:36px;height:36px;border-radius:9px;font-size:14px}
+.list .tile+*{flex:1;min-width:0}
+.list .num{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
+.chev{color:var(--dim);opacity:.6;transform:rotate(180deg)}
+details.raw{margin-top:26px}
+details.raw summary{font-weight:600;padding:0 12px;color:var(--dim)}
+details.raw pre{font:11px/1.55 ui-monospace,Menlo,monospace;white-space:pre;overflow:auto;-webkit-user-select:text;user-select:text;margin:10px 0 0;background:var(--card);border-radius:14px;padding:14px;max-height:60vh}
+
+/* a page's one-line verdict */
+.verdict{display:flex;align-items:center;gap:14px;border-radius:18px;background:var(--card);padding:16px 18px;margin-top:16px}
+.verdict .ic{width:40px;height:40px;border-radius:20px}
+.verdict .ic svg{width:22px;height:22px}
+.verdict b{display:block;font-size:17px;font-weight:600;letter-spacing:-.01em}
 
 dialog{border:0;border-radius:24px;background:var(--sheet);-webkit-backdrop-filter:blur(40px) saturate(1.8);backdrop-filter:blur(40px) saturate(1.8);color:var(--ink);width:min(420px,88vw);max-height:86vh;padding:22px;box-shadow:0 0 0 .5px var(--edge),0 24px 70px rgb(0 0 0/.35)}
 dialog[open]{animation:pop .18s ease-out}
@@ -227,7 +282,7 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
 #history time{color:var(--dim);font-size:12px;white-space:nowrap}
 @media(max-width:900px){#hero .tile{width:112px;height:112px;border-radius:22px;font-size:40px}#scroll{padding-left:22px;padding-right:22px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:.01s!important}}
-@media(prefers-reduced-transparency:reduce){body.native{background:var(--page)}.native nav,.glass nav{background:var(--side)}.native main{background:var(--page)}#foot,dialog,#drop{background:var(--page);-webkit-backdrop-filter:none;backdrop-filter:none}}
+@media(prefers-reduced-transparency:reduce){body.native{background:var(--page)}.native nav,.glass nav{background:var(--side)}.native main{background:var(--page)}dialog,#drop{background:var(--page);-webkit-backdrop-filter:none;backdrop-filter:none}}
 </style>
 <svg hidden>
   <symbol id="i-grid" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1.4"/><rect x="9" y="2" width="5" height="5" rx="1.4"/><rect x="2" y="9" width="5" height="5" rx="1.4"/><rect x="9" y="9" width="5" height="5" rx="1.4"/></symbol>
@@ -249,6 +304,21 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
   <symbol id="i-game" viewBox="0 0 16 16"><path d="M5 4.6h6a3.6 3.6 0 0 1 3.5 3l.4 2.5a1.8 1.8 0 0 1-3.2 1.4l-.9-1.2H5.2l-.9 1.2a1.8 1.8 0 0 1-3.2-1.4l.4-2.5a3.6 3.6 0 0 1 3.5-3zM5.6 6.6v2M4.6 7.6h2M10.6 7.6v.1"/></symbol>
   <symbol id="i-chip" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.6"/><path d="M6.3 1.8V4M9.7 1.8V4M6.3 12v2.2M9.7 12v2.2M1.8 6.3H4M1.8 9.7H4M12 6.3h2.2M12 9.7h2.2"/></symbol>
   <symbol id="i-picture" viewBox="0 0 16 16"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2"/><path d="M2.2 11l3.3-3.3 2.6 2.6 2-2 3.6 3.4"/><circle cx="10.6" cy="5.8" r=".9"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 16 16"><path d="M9.2 1.6L3.4 9h4l-.7 5.4L12.6 7h-4z"/></symbol>
+  <symbol id="i-stack" viewBox="0 0 16 16"><path d="M8 2.2l6 3-6 3-6-3zM2.4 8.2L8 11l5.6-2.8M2.4 11.2L8 14l5.6-2.8"/></symbol>
+  <symbol id="i-flow" viewBox="0 0 16 16"><path d="M1.8 5.2c2-2 4-2 6.2 0s4.200 2 6.200 0M1.800 10.400c2-2 4-2 6.200 0s4.200 2 6.200 0"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 16 16"><path d="M5 14.200L3.400 9.600M8 1.800a3.600 3.600 0 0 1 3.600 3.600M8 4.600a.9.9 0 0 1 1 .9v4l2.400.6a1.600 1.600 0 0 1 1.200 1.800l-.4 2.300M7.100 9.800V5.500a.9.9 0 0 1 .9-.9M7.100 8.400L4.800 7.800a1.100 1.100 0 0 0-1.400 1.800"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 16 16"><path d="M13.400 9.600A5.800 5.800 0 0 1 6.400 2.600a5.800 5.800 0 1 0 7 7z"/></symbol>
+  <symbol id="i-sparkle" viewBox="0 0 16 16"><path d="M6.600 2.600l1.300 3.500 3.500 1.300-3.500 1.300-1.300 3.500-1.300-3.500L1.800 7.400l3.500-1.300zM12.200 10l.7 1.700 1.700.7-1.700.7-.7 1.700-.7-1.700-1.700-.7 1.700-.7z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.900"/><path d="M8 1.500v1.300M8 13.200v1.300M1.500 8h1.300M13.200 8h1.300M3.400 3.400l.9.9M11.700 11.700l.9.9M12.600 3.400l-.9.9M4.300 11.700l-.9.9"/></symbol>
+  <symbol id="i-frames" viewBox="0 0 16 16"><rect x="1.600" y="4.400" width="8" height="7.200" rx="1.600"/><path d="M11.800 4.800v6.400M14.300 5.800v4.400"/></symbol>
+  <symbol id="i-report" viewBox="0 0 16 16"><path d="M4.600 1.800h4.700l3.300 3.300v7.300a1.800 1.800 0 0 1-1.800 1.800H4.600a1.800 1.800 0 0 1-1.800-1.800V3.600a1.800 1.800 0 0 1 1.800-1.800zM5.600 11.200V9.400M7.700 11.200V7.200M9.800 11.200V8.400"/></symbol>
+  <symbol id="i-wand" viewBox="0 0 16 16"><path d="M2.400 13.600l7.200-7.200M10.800 1.800l.5 1.500 1.500.5-1.500.5-.5 1.500-.5-1.500-1.500-.5 1.500-.5zM13 7.600l.35 1 1 .35-1 .35-.35 1-.35-1-1-.35 1-.35zM5.200 2.400l.35 1 1 .35-1 .35-.35 1-.35-1-1-.35 1-.35z"/></symbol>
+  <symbol id="i-gem" viewBox="0 0 16 16"><path d="M4.600 2.600h6.800l2.800 3.800L8 13.800 1.800 6.400zM1.800 6.400h12.400M6 6.400l2 7.400 2-7.400"/></symbol>
+  <symbol id="i-scale" viewBox="0 0 16 16"><path d="M8 2.200v11.600M5 13.800h6M3 4.400h10M3 4.400L1.200 8.800h3.600zM13 4.400l-1.800 4.400h3.600z"/></symbol>
+  <symbol id="i-key" viewBox="0 0 16 16"><rect x="1.600" y="4" width="12.800" height="8" rx="1.800"/><path d="M4.400 7v.1M7 7v.1M9.400 7v.1M11.800 7v.1M5.400 9.600h5.200"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 16 16"><path d="M2.400 4.800h11.200M2.400 8h11.200M2.400 11.200h6.400"/></symbol>
+  <symbol id="i-flask" viewBox="0 0 16 16"><path d="M6.200 1.800h3.600M6.800 1.800v4.400L3 12.400a1.200 1.200 0 0 0 1 1.800h8a1.200 1.200 0 0 0 1-1.800L9.200 6.200V1.800M4.600 10h6.800"/></symbol>
   <symbol id="i-glass" viewBox="0 0 16 16"><path d="M4.6 1.8h6.8c.6 3.8-.4 6.8-3.4 6.8S4 5.6 4.6 1.8zM8 8.6v5.6M5.4 14.2h5.2M4.4 5h7.2"/></symbol>
 </svg>
 <nav>
@@ -260,11 +330,13 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
     <h3 id="gamesHead">Games</h3>
     <div id="shelf"></div>
     <h3>Winepress</h3>
-    <button class="item" data-view="apps"><svg><use href="#i-apps"/></svg><span>Other Apps</span></button>
     <button class="item" data-view="speed"><svg><use href="#i-speed"/></svg><span>Performance</span></button>
+    <button class="item" data-view="reports"><svg><use href="#i-report"/></svg><span>Reports</span></button>
+    <button class="item" data-view="apps"><svg><use href="#i-apps"/></svg><span>Other Apps</span></button>
     <button class="item" data-view="health"><svg><use href="#i-health"/></svg><span>Health</span><span class="badge" id="badge" hidden></span></button>
     <button class="item" data-view="settings"><svg><use href="#i-gear"/></svg><span>Settings</span></button>
   </div>
+  <footer id="foot" class="idle"><span id="status" role="status">Starting…</span><progress id="work" max="100" hidden></progress><button id="stop" class="push" hidden>Force Quit Games</button><button id="details" class="push" hidden>Details</button></footer>
 </nav>
 <main>
   <div id="backdrop" hidden><div class="art"></div></div>
@@ -308,35 +380,44 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
       <div class="seg" id="tabs" role="tablist"><button role="tab" data-tab="over">Overview</button><button role="tab" data-tab="tune">Settings</button><button role="tab" data-tab="saves">Saves</button></div>
 
       <div data-page="over" role="tabpanel">
-        <div class="group" role="group" aria-label="Performance" style="margin-top:20px">
-          <div class="seg" id="presets"><button data-preset="auto">Automatic</button><button data-preset="quality">Quality</button><button data-preset="balanced">Balanced</button><button data-preset="fast">Fastest</button></div>
+        <div class="group" role="group" aria-label="How to play" style="margin-top:20px">
+          <div id="presets"><button data-preset="auto"><svg><use href="#i-wand"/></svg><b>Automatic</b><span>Learns as you play</span></button><button data-preset="quality"><svg><use href="#i-gem"/></svg><b>Quality</b><span></span></button><button data-preset="balanced"><svg><use href="#i-scale"/></svg><b>Balanced</b><span></span></button><button data-preset="fast"><svg><use href="#i-bolt"/></svg><b>Fastest</b><span></span></button></div>
           <p id="presetHint" class="foot"></p></div>
-        <div class="group" id="planGroup"><h2>Before You Play</h2><div class="list why" id="plan"></div><p class="foot">Checked again before every start, and corrected by how the game really runs.</p></div>
-        <div class="group" id="measured"><h2>Your Sessions</h2>
+        <div class="group" id="measured"><h2>How It Runs</h2>
           <div class="stats" id="stats" style="margin:0 0 10px"></div>
           <div class="list" id="chartList"><div id="chartBox"><div id="chartText"><span id="chartSay"></span><span id="chartWhen"></span></div><div id="chart"></div></div></div>
           <p id="noResults" class="foot">Play for two minutes and your frame rate appears here.</p>
           <p id="limitedBy" class="foot" hidden></p></div>
+        <div class="group" id="lastReport" hidden><h2>Latest Report<span class="space"></span><button id="openReport" class="push">Open</button></h2><div class="list found" id="lastFound"></div><p class="foot" id="lastWhen"></p></div>
+        <div class="group" id="planGroup"><h2>Before You Play</h2><div class="list why" id="plan"></div><p class="foot">Checked again before every start, and corrected by how the game really runs.</p></div>
         <div class="group" id="versusGroup" hidden><h2>Engines Compared</h2><div class="list" id="versus"></div><p class="foot" id="versusSay"></p></div>
         <div class="group" id="comboGroup"><h2>Measured Settings</h2><div class="list" id="results"></div></div>
       </div>
 
       <div data-page="tune" role="tabpanel" hidden>
-      <div class="group" style="margin-top:20px"><h2>Picture and Speed</h2><div class="list">
-        <label><span>Picture size<span class="dim" id="sizeSay"></span></span><select id="sSpeed"></select></label>
-        <label><span>Winepress upscaler<span class="dim">Redraws the game’s picture for every pixel of your screen, with a small neural network that learned from photographs what fine detail looks like. It also takes noise out, if that costs no frames. Works with every picture size that is smaller than your screen.<b id="upState"></b></span></span><input id="sSharp" type="checkbox"></label>
-        <label><span>Frame Boost<span class="dim">Shows made pictures between the game’s own, up to what your screen can show, at any frame rate. Movement looks smoother. The price is delay: your hands feel it one to two of the game’s own pictures later, so leave it off where every moment counts.</span></span><input id="sBoost" type="checkbox"></label>
-        <label><span>HDR<span class="dim">Lights, fire and sky brighter than white, as far as your screen can go. Games with HDR of their own need the Winepress engine for it. In every game, Winepress raises the brightest parts itself.</span></span><select id="sHdr"><option value="on">If the game has it</option><option value="all">In every game</option><option value="off">Off</option></select></label>
-        <label><span>Frame rate limit</span><select id="sLimit"><option value="0">Off</option><option>30</option><option>40</option><option>60</option><option>90</option><option>120</option></select></label>
-        <label><span>Quick response<span class="dim">Less delay between your hands and the screen. Most can cost a few FPS. Applies at the next start.</span></span><select id="sQuick"><option value="off">Off</option><option value="on">Automatic</option><option value="max">Most</option></select></label>
-        <label><span>Wait for the screen<span class="dim">Every picture is shown whole. Off is a trace quicker, but the picture looks torn when you turn the camera.</span></span><input id="sSync" type="checkbox"></label>
-        <label><span>Smooth loading<span class="dim">Something new in the world may show up a few frames late, so that the picture need not stand still while its shaders are made. For the Winepress engine and DXVK.</span></span><input id="sSmooth" type="checkbox"></label>
-        <label><span>Lean drawing (trial, DirectX 10 and 11)<span class="dim">Spares the graphics chip from fetching pictures that are painted over right away. Not yet seen on a real Apple chip: turn it off if parts of the picture flash black. For the Winepress engine.</span></span><input id="sLean" type="checkbox"></label>
+      <div class="group" style="margin-top:20px"><h2>Faster, Same Picture<span class="space"></span><span id="losslessOn" class="tag">All on</span><button id="lossless" class="push main">Turn All On</button></h2><div class="list">
+        <label class="own"><span class="ic blue"><svg><use href="#i-chip"/></svg></span><span>Several cores for drawing<span class="dim">Shares the writing down of large scenes between processor cores.</span></span><input id="sCores" type="checkbox"></label>
+        <label class="own"><span class="ic violet"><svg><use href="#i-stack"/></svg></span><span>Packed pictures<span class="dim">The graphics chip packs the game’s pictures without loss, so it moves less memory. DirectX 10 and 11.</span></span><input id="sCompact" type="checkbox"></label>
+        <label><span class="ic teal"><svg><use href="#i-flow"/></svg></span><span>Smooth loading<span class="dim">New things may appear a few frames late instead of stopping the picture.</span></span><input id="sSmooth" type="checkbox"></label>
+        <label><span class="ic green"><svg><use href="#i-hand"/></svg></span><span>Quick response<span class="dim">Less delay between your hands and the screen. Most can cost a few FPS.</span></span><select id="sQuick"><option value="off">Off</option><option value="on">Automatic</option><option value="max">Most</option></select></label>
+        <div><span class="ic "><svg><use href="#i-moon"/></svg></span><span>Pause other apps<span class="dim">Frees processor and memory while you play. Winepress asks once for each app.</span></span><button id="toApps" class="push">Choose…</button></div>
+      </div><p id="losslessHint" class="foot"></p></div>
+
+      <div class="group"><h2>Picture</h2><div class="list">
+        <label><span class="ic blue"><svg><use href="#i-picture"/></svg></span><span>Picture size<span class="dim" id="sizeSay"></span></span><select id="sSpeed"></select></label>
+        <label><span class="ic pink"><svg><use href="#i-sparkle"/></svg></span><span>Winepress upscaler<span class="dim">Redraws the picture for every pixel of your screen with two small neural networks, and asks the game for sharper textures. <b id="upState"></b></span></span><input id="sSharp" type="checkbox"></label>
+        <label><span class="ic orange"><svg><use href="#i-sun"/></svg></span><span>HDR<span class="dim">Lights, fire and sky brighter than white. Games with HDR of their own need the Winepress engine for it.</span></span><select id="sHdr"><option value="on">If the game has it</option><option value="all">In every game</option><option value="off">Off</option></select></label>
+      </div></div>
+
+      <div class="group"><h2>Movement</h2><div class="list">
+        <label><span class="ic violet"><svg><use href="#i-frames"/></svg></span><span>Frame Boost<span class="dim">Shows made pictures between the game’s own. Smoother to look at, but your hands feel one to two pictures of delay.</span></span><input id="sBoost" type="checkbox"></label>
+        <label><span class="ic teal"><svg><use href="#i-speed"/></svg></span><span>Frame rate limit<span class="dim">A steady 40 can feel better than an unsteady 50, and keeps the Mac cool.</span></span><select id="sLimit"><option value="0">Off</option><option>30</option><option>40</option><option>60</option><option>90</option><option>120</option></select></label>
+        <label><span class="ic "><svg><use href="#i-mac"/></svg></span><span>Wait for the screen<span class="dim">Shows every picture whole. Off is a trace quicker, but tears when you turn.</span></span><input id="sSync" type="checkbox"></label>
       </div></div>
 
       <div class="group"><h2>In the Game</h2><div class="list">
-        <label><span>Winepress menu<span class="dim">Change settings while you play. Turn off if a game does not start.</span></span><input id="sOverlay" type="checkbox"></label>
-        <label><span>Menu button<span class="dim">Sits at the edge of the screen. Drag it wherever it suits you.</span></span><select id="sButton"><option value="on">Always there</option><option value="auto">Only with the pointer</option><option value="off">Hidden</option></select></label>
+        <label><span class="ic pink"><svg><use href="#i-glass"/></svg></span><span>Winepress menu<span class="dim">Change settings while you play. Turn off if a game does not start.</span></span><input id="sOverlay" type="checkbox"></label>
+        <label><span>Menu button<span class="dim">Drag it wherever it suits you.</span></span><select id="sButton"><option value="on">Always there</option><option value="auto">Only with the pointer</option><option value="off">Hidden</option></select></label>
         <label><span>Show frame rate</span><input id="sFps" type="checkbox"></label>
         <label><span>Apple’s detailed graphics display</span><input id="sHud" type="checkbox"></label>
       </div><p id="menuHint" class="foot"><kbd>Option</kbd> <kbd>Esc</kbd> opens the menu as well. Esc alone always belongs to the game.</p></div>
@@ -344,16 +425,17 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
       <div class="group"><h2>Game</h2><div class="list">
         <label><span>Name</span><input id="sName" type="text"></label>
         <div><span>Picture in the library</span><button id="noCover" class="push">Remove</button><button id="cover" class="push">Choose…</button></div>
-        <label><span>Graphics</span><select id="sMode"><option value="auto">Automatic</option><option value="d3dmetal">Apple D3DMetal (DirectX 11, 12)</option><option value="dxmt">Winepress engine (DirectX 10, 11, 12)</option><option value="dxvk">DXVK (DirectX 10, 11)</option><option value="d9vk">D9VK (DirectX 8, 9)</option><option value="wined3d">WineD3D (older)</option></select></label>
-        <div id="versusHint"><span>Which engine is faster?<span class="dim">Ask the game itself. In the Winepress menu, choose Compare engines here: it measures ten seconds, starts the game with the other engine, and measures the same place again. The faster one stays.</span></span></div>
+        <label><span>Graphics engine</span><select id="sMode"><option value="auto">Automatic</option><option value="d3dmetal">Apple D3DMetal (DirectX 11, 12)</option><option value="dxmt">Winepress engine (DirectX 10, 11, 12)</option><option value="dxvk">DXVK (DirectX 10, 11)</option><option value="d9vk">D9VK (DirectX 8, 9)</option><option value="wined3d">WineD3D (older)</option></select></label>
+        <div id="versusHint"><span>Which engine is faster?<span class="dim">In the game, open the Winepress menu and choose Compare engines here. The faster one stays.</span></span></div>
         <label id="programRow" hidden><span>Program to start</span><select id="sProgram"></select></label>
         <label><span>Launch options</span><input id="sArgs" type="text" spellcheck="false" placeholder="-windowed"></label>
         <div><span>Last launch log</span><button id="log" class="push">Show</button></div>
       </div></div>
 
-      <div class="group"><h2>Experimental</h2><div class="list">
-        <label class="metal"><span>MetalFX in place of DLSS<span class="dim">Only for games with DLSS, macOS 26 or newer</span></span><input id="sMetalfx" type="checkbox"></label>
-        <label class="metal"><span>Ray tracing<span class="dim">Already on for M3 and newer</span></span><input id="sDxr" type="checkbox"></label>
+      <div class="group" id="trials"><h2>Experimental</h2><div class="list">
+        <label class="own"><span class="ic "><svg><use href="#i-flask"/></svg></span><span>Lean drawing<span class="dim">Spares the graphics chip from fetching what is painted over right away. Turn it off if parts of the picture flash black. DirectX 10 and 11.</span></span><input id="sLean" type="checkbox"></label>
+        <label class="metal"><span class="ic "><svg><use href="#i-flask"/></svg></span><span>MetalFX in place of DLSS<span class="dim">Only for games with DLSS, macOS 26 or newer</span></span><input id="sMetalfx" type="checkbox"></label>
+        <label class="metal"><span class="ic "><svg><use href="#i-flask"/></svg></span><span>Ray tracing<span class="dim">Already on for M3 and newer</span></span><input id="sDxr" type="checkbox"></label>
       </div></div>
       <div class="group"><button id="remove" class="push red">Remove from Library…</button></div>
       </div>
@@ -368,42 +450,62 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
 
     <section id="apps" hidden>
       <h1>Other Apps</h1>
-      <p class="dim" style="margin-top:6px">What happens to other apps while you play. Paused apps use no processor time, and macOS can move their memory out of the way. They wake up the moment you switch to them, and when the game ends.</p>
+      <p class="lead">Paused apps use no processor time while you play, and macOS can move their memory out of the way. They wake up the moment you switch to them, and when the game ends.</p>
       <div class="group"><h2>Open Right Now</h2><div class="list" id="appList"></div><p class="foot" id="appNote"></p></div>
       <p class="foot dim" style="margin:14px 12px;font-size:12px">Quit asks an app to close as its own Quit command does, so it can save first, and opens it again after the game. Winepress never forces an app to close.</p>
     </section>
 
     <section id="speed" hidden>
-      <h1>Performance</h1>
-      <p class="dim" style="margin-top:6px">How fast each graphics engine draws the same scene on this Mac. The test runs in the background for about 25 seconds, and nothing appears on the screen.</p>
-      <div class="row" style="margin-top:16px"><button id="test" class="push main">Test Again</button><progress id="testBar" max="100" style="width:180px" hidden></progress><span id="testText" class="dim" role="status"></span></div>
-      <div class="group"><div class="list" id="bars"></div><p class="foot" id="speedNote"></p></div>
+      <div class="head"><h1>Performance</h1><progress id="testBar" max="100" style="width:140px" hidden></progress><button id="test" class="push main">Test Again</button></div>
+      <p class="lead">How fast each graphics engine draws the same scene on this Mac. The test takes about 25 seconds in the background, and nothing appears on the screen. <span id="testText" role="status"></span></p>
+      <div class="stats" id="speedTop"></div>
+      <div id="bars"></div><p class="foot dim" id="speedNote" style="margin:10px 12px 0;font-size:12px"></p>
+      <div class="group" id="macGroup"><h2>This Mac</h2><div class="list"><div><span class="ic "><svg><use href="#i-mac"/></svg></span><span id="macText"></span></div></div></div>
+    </section>
+
+    <section id="reports" hidden>
+      <h1>Reports</h1>
+      <p class="lead">What held a game back, in plain words. In the game, open the Winepress menu and choose <b>Take a report</b>: it watches ten seconds.</p>
+      <div class="group"><h2>Taken in Games</h2><div class="list" id="reportList"></div><p id="noReports" class="foot">None yet. Open the Winepress menu in a game with the round button, or with <kbd>Option</kbd> <kbd>Esc</kbd>.</p></div>
+      <div class="group"><h2>To Get Help</h2><div class="list">
+        <div><span class="ic blue"><svg><use href="#i-report"/></svg></span><span>Everything in one text<span class="dim">What is wrong, what works, the newest report and the latest logs, without your name. <span id="inGame"></span></span></span><button id="report" class="push main">Copy</button><button id="saveReport" class="push">Save…</button></div>
+      </div></div>
+    </section>
+
+    <section id="one" hidden>
+      <div id="rHead"><div class="tile" id="rTile"></div><div style="flex:1;min-width:0"><h1 id="rName"></h1><span id="rWhen" class="dim"></span></div><button id="rCopy" class="push main">Copy</button><button id="rForget" class="push">Delete</button></div>
+      <div class="stats" id="rStats"></div>
+      <div class="group" id="rFoundGroup"><h2>In Short</h2><div class="list found" id="rFound"></div></div>
+      <div class="group" id="rCostGroup"><h2>Where the Graphics Chip’s Time Goes</h2><div class="list" id="rCosts"></div><p class="foot">In one picture of the game. Some steps run side by side, so together they can take longer than the picture itself.</p></div>
+      <div class="group" id="rThreadGroup"><h2>Busiest Threads</h2><div class="list" id="rThreads"></div></div>
+      <details class="raw"><summary>Everything that was measured</summary><pre id="rText"></pre></details>
     </section>
 
     <section id="health" hidden>
       <h1>Health</h1>
-      <p class="dim" id="healthText" style="margin-top:6px" role="status"></p>
+      <div class="verdict"><span class="ic" id="healthMark"><svg><use href="#i-ok"/></svg></span><div><b id="healthText" role="status"></b><span class="dim" id="healthMore"></span></div></div>
       <div class="group"><div class="list" id="checks"></div></div>
-      <div class="group"><h2>If a game still does not work</h2><div class="list">
-        <div><span>Report<span class="dim">What is wrong, what works, and the latest logs, without your name<b id="inGame"></b></span></span><button id="report" class="push">Copy</button><button id="saveReport" class="push">Save…</button></div>
-        <div><span>Repair the engine<span class="dim">Sets Windows and the graphics engines up again. Your games and saves stay.</span></span><button id="repair" class="push">Repair…</button></div>
+      <div class="group"><h2>If a Game Still Does Not Work</h2><div class="list">
+        <div><span class="ic blue"><svg><use href="#i-report"/></svg></span><span>Make a report<span class="dim">One text with everything needed to find the cause</span></span><button id="toReports" class="push">Open Reports</button></div>
+        <div><span class="ic orange"><svg><use href="#i-health"/></svg></span><span>Repair the engine<span class="dim">Sets Windows and the graphics engines up again. Your games and saves stay.</span></span><button id="repair" class="push">Repair…</button></div>
       </div></div>
       <div class="group" id="historyGroup" hidden><h2>Lately</h2><div class="list" id="history"></div></div>
     </section>
 
     <section id="settings" hidden>
       <h1>Settings</h1>
-      <div class="group"><div class="list">
-        <div><span>Version</span><span class="dim" id="version" style="font-size:13px"></span></div>
-        <div><span>Winepress engine<span class="dim" id="engineText"></span></span></div>
+      <div class="verdict"><span class="ic pink" style="border-radius:11px"><svg><use href="#i-glass"/></svg></span><div><b>Winepress <span id="version"></span></b><span class="dim" id="engineText"></span></div></div>
+      <div class="group"><h2>New in This Version</h2><div class="list">
+        <div><span class="ic pink"><svg><use href="#i-sparkle"/></svg></span><span>A sharper upscaler<span class="dim">A second neural network for soft pictures, and sharper textures from the game itself.</span></span></div>
+        <div><span class="ic blue"><svg><use href="#i-chip"/></svg></span><span>A faster engine<span class="dim">Several processor cores write down large scenes together, and the graphics chip may pack more pictures.</span></span></div>
+        <div><span class="ic violet"><svg><use href="#i-report"/></svg></span><span>Reports that explain<span class="dim">What held the game back, what would help, and whether it got faster since the last one.</span></span></div>
       </div></div>
       <div class="group"><div class="list">
-        <div><span>Uninstall Winepress<span class="dim">Removes Winepress, Steam for Windows and everything they downloaded. Your games stay.</span></span><button id="uninstall" class="push red">Uninstall…</button></div>
+        <div><span class="ic red"><svg><use href="#i-bad"/></svg></span><span>Uninstall Winepress<span class="dim">Removes Winepress, Steam for Windows and everything they downloaded. Your games stay.</span></span><button id="uninstall" class="push red">Uninstall…</button></div>
       </div></div>
       <p class="foot dim" style="margin:14px 12px;font-size:12px">Built on open-source work: Wine, DXMT (in Winepress’s own tuned build), DXVK and 7-Zip, plus Apple’s D3DMetal. Their licenses and the changes made to them are inside the app. Winepress is not made by Apple.</p>
     </section>
   </div>
-  <footer id="foot" class="idle"><span id="status" role="status">Starting…</span><progress id="work" max="100" hidden></progress><button id="stop" class="push" hidden>Force Quit Games</button><button id="details" class="push" hidden>Details</button></footer>
 </main>
 <div id="drop" hidden>Drop to add</div>
 <dialog id="ask"><h2 id="askTitle"></h2><p id="askText"></p><input id="askInput" type="password" aria-label="Password" hidden><div class="row" id="askButtons"></div></dialog>
@@ -494,7 +596,7 @@ function ask(title, text, choices, input) {
 function sheet(title, text) { $('logTitle').textContent = title; $('logText').textContent = text; $('logBox').showModal(); }
 
 // ---- getting around
-const TITLES = {library: 'All Games', speed: 'Performance', health: 'Health', settings: 'Settings', apps: 'Other Apps'};
+const TITLES = {library: 'All Games', speed: 'Performance', health: 'Health', reports: 'Reports', settings: 'Settings', apps: 'Other Apps'};
 function show(next, id) {
   if (!ready) return;
   if (next !== view && $('foot').classList.contains('trouble')) $('foot').classList.add('idle'); // seen
@@ -504,13 +606,14 @@ function show(next, id) {
   if (moved) { $('scroll').scrollTop = 0; scrolled(); }
   if (next === 'game') { showPrograms(); checkUp(); }
   if (next === 'health') health();
+  if (next === 'reports') loadReports();
   if (next === 'speed') lastTest();
   if (next === 'apps') listApps();
 }
 function scrolled() { document.querySelector('main').classList.toggle('scrolled', $('scroll').scrollTop > (view === 'game' ? 40 : 24)); }
 $('scroll').addEventListener('scroll', scrolled, {passive: true});
 for (const b of document.querySelectorAll('.item[data-view]')) b.onclick = () => { selected = null; show(b.dataset.view); };
-$('back').onclick = () => { selected = null; show('library'); };
+$('back').onclick = () => { if (view === 'one') return show('reports'); selected = null; show('library'); };
 
 // ---- library
 async function refresh(selectId) {
@@ -521,7 +624,7 @@ async function refresh(selectId) {
   if (!games.some(g => g.id === selected)) { selected = null; if (view === 'game') view = 'library'; }
   draw();
   showPrograms();
-  loadIcons(); loadCovers();
+  loadIcons(); loadCovers(); loadReports();
 }
 async function loadCovers() { // a picture that the game brings or the player chose
   for (const g of games) {
@@ -600,11 +703,11 @@ const modeOf = g => g.mode && g.mode !== 'auto' ? g.mode : g.auto;
 const bestFps = g => { const f = (g.results || '').split('\n').filter(Boolean).map(l => +l.split(' ')[1]); return f.length ? Math.max(...f) : 0; };
 function draw() {
   const find = $('find').value.trim().toLowerCase(), shown = sorted(games.filter(g => g.name.toLowerCase().includes(find)));
-  for (const id of ['library', 'speed', 'health', 'settings', 'apps']) $(id).hidden = !ready || view !== id;
+  for (const id of ['library', 'speed', 'health', 'settings', 'apps', 'reports', 'one']) $(id).hidden = !ready || view !== id;
   $('empty').hidden = games.length > 0; $('gridHead').hidden = !games.length;
   $('noMatch').hidden = !games.length || shown.length > 0;
   $('gamesHead').hidden = !games.length;
-  for (const b of document.querySelectorAll('.item[data-view]')) b.setAttribute('aria-current', ready && view === b.dataset.view);
+  for (const b of document.querySelectorAll('.item[data-view]')) b.setAttribute('aria-current', ready && (view === 'one' ? 'reports' : view) === b.dataset.view);
   const listed = shown.filter(g => g.id !== 'steam');
   $('shelf').replaceChildren(...listed.map(g => {
     const b = make('button', {className: 'item', title: g.name}, tile(g), make('span', {textContent: g.name}));
@@ -625,10 +728,10 @@ function draw() {
   }));
   if (view === 'library') { drawContinue(find); measureTiles(); }
   const g = view === 'game' && games.find(x => x.id === selected);
-  $('side').hidden = !g; $('back').hidden = !g;
+  $('side').hidden = !g; $('back').hidden = !g && view !== 'one';
   $('stop').hidden = running.size === 0;
   $('backdrop').hidden = !g;
-  $('barTitle').textContent = g ? g.name : ready ? TITLES[view] || '' : '';
+  $('barTitle').textContent = g ? g.name : view === 'one' ? $('rName').textContent : ready ? TITLES[view] || '' : '';
   if (!g) return;
   const metal = modeOf(g) === 'd3dmetal', art = artOf(g);
   $('backdrop').replaceChildren(art);
@@ -637,7 +740,7 @@ function draw() {
   const loved = g.favorite === 'on';
   $('favorite').setAttribute('aria-pressed', loved); $('favorite').style.color = loved ? '#e6a700' : ''; $('favorite').firstElementChild.style.fill = loved ? 'currentColor' : '';
   $('noCover').hidden = !(covers.get(g.id) || {}).src; $('sButton').value = g.button || 'on'; $('sButton').disabled = g.overlay === 'off';
-  drawPlan(g); drawSessions(g);
+  drawPlan(g); drawSessions(g); drawLatest(g);
   $('gTile').replaceWith(Object.assign(tile(g), {id: 'gTile'}));
   $('gName').textContent = g.name;
   $('gInfo').textContent = [API[g.api] || 'Graphics not detected', {x64: '64-bit', x86: '32-bit'}[g.arch], MODES[modeOf(g)], upscalerOf(g)[0]].filter(Boolean).join(' · ');
@@ -650,12 +753,20 @@ function draw() {
   const overlay = g.overlay !== 'off';
   $('menuHint').hidden = !overlay; $('sOverlay').checked = overlay;
   $('sBoost').checked = overlay && /^(on|early)$/.test(g.boost); $('sSharp').checked = overlay && g.sharp === 'on';
-  $('sLimit').value = g.limit || '0'; $('sQuick').value = g.quick || 'on'; $('sHdr').value = g.hdr || 'on'; $('sSync').checked = g.sync !== 'off'; $('sSmooth').checked = g.smooth !== 'off'; $('sLean').checked = g.lean === 'on'; $('sFps').checked = g.fps === 'on';
+  $('sLimit').value = g.limit || '0'; $('sQuick').value = g.quick || 'on'; $('sHdr').value = g.hdr || 'on'; $('sSync').checked = g.sync !== 'off'; $('sSmooth').checked = g.smooth !== 'off'; $('sLean').checked = g.lean === 'on'; $('sCores').checked = g.cores !== 'off'; $('sCompact').checked = g.compact !== 'off'; $('sFps').checked = g.fps === 'on';
   for (const id of ['sBoost', 'sSharp', 'sLimit', 'sQuick', 'sSync', 'sFps']) $(id).disabled = !overlay;
+  const own = modeOf(g) === 'dxmt', all = g.smooth !== 'off' && (g.quick || 'on') !== 'off' && (!own || g.cores !== 'off' && g.compact !== 'off');
+  document.querySelectorAll('.own').forEach(e => e.hidden = !own); $('trials').hidden = !own && !metal;
+  $('losslessOn').hidden = !all; $('lossless').hidden = all;
+  $('losslessHint').textContent = 'None of these changes how the game looks. ' + (own ? 'They apply from the next start.' : 'The Winepress engine has two more of them.');
   drawSizes(g); $('versusHint').hidden = !overlay || !/^dx1[012]$/.test(g.api);
   const now = preset(g);
-  for (const b of $('presets').children) b.setAttribute('aria-pressed', b.dataset.preset === now);
-  $('presetHint').textContent = now !== 'auto' ? (now ? 'These settings stay as they are.' : 'You chose your own settings.')
+  for (const b of $('presets').children) {
+    b.setAttribute('aria-pressed', b.dataset.preset === now);
+    const size = {quality: 'normal', balanced: 'faster', fast: 'fastest'}[b.dataset.preset];
+    if (size) b.lastElementChild.textContent = sizeOf(size);
+  }
+  $('presetHint').textContent = now !== 'auto' ? (now ? 'The game draws ' + sizeOf(g.speed || 'normal') + ', and it stays that way.' : 'You chose your own settings.')
     : g.way === 'try' ? 'Next time Winepress tries its own engine with this game, and keeps it if it is faster.'
     : g.way === 'try12' ? 'Next time Apple’s engine gets its turn with this game, and Winepress keeps whichever is faster.'
     : 'Winepress looks at your Mac and the game before the start, then learns from every session. It aims for 60 FPS.';
@@ -680,7 +791,7 @@ function drawSizes(g) {
   const box = $('sSpeed'), text = s => s.size + (s.name === 'normal' && s.size !== WORDS.normal ? ' (as the screen)' : s.name === 'native' && s.size !== WORDS.native ? ' (every pixel)' : '');
   if ([...box.options].map(o => o.value + o.textContent).join() !== list.map(s => s.name + text(s)).join()) box.replaceChildren(...list.map(s => make('option', {value: s.name, textContent: text(s)})));
   box.value = now;
-  $('sizeSay').textContent = preset(g) === 'auto' ? 'Automatic picks it, and learns from every session. Choose one yourself and it stays.' : 'How much the game itself draws. Fewer pixels are faster, more are sharper. With the upscaler on, the picture still fills every pixel of the screen.';
+  $('sizeSay').textContent = preset(g) === 'auto' ? 'Automatic picks it, and learns from every session. Choose one yourself and it stays.' : 'What the game itself draws. Fewer pixels are faster. The upscaler fills the rest of the screen.';
 }
 function limitedBy(g) { // what the last session was waiting for
   const [gpu, cpu, swap] = (g.load || '').split(' ').map(Number);
@@ -770,16 +881,23 @@ async function change(args) { const r = await run(args); if (r.code !== 0) probl
 function drawTest(out) {
   const all = [...out.matchAll(/^RESULT (\S+) (\d+) (\d+) (\d+) ?(.*)$/gm)].map(([, mode, fps, pixels, objects, why]) => ({mode: mode.replace('.12', ''), new: mode.endsWith('.12'), fps: +fps, pixels, objects, why}));
   const engine = (out.match(/^ENGINE (\S+)$/m) || [])[1], twelve = (out.match(/^ENGINE12 (\S+)$/m) || [])[1], most = Math.max(1, ...all.map(r => r.fps));
-  $('bars').hidden = !all.length;
-  $('bars').replaceChildren(...all.sort((a, b) => a.new - b.new || b.fps - a.fps).map(r => {
-    const top = make('div', {className: 'top'}, make('b', {textContent: (TESTED[r.mode] || r.mode) + (r.new ? ', DirectX 12' : '')}));
-    const used = r.new ? twelve && r.mode === (twelve === 'yes' ? 'tuned' : 'd3dmetal') : engine === 'tuned' && r.mode === 'tuned' || engine === 'standard' && r.mode === 'dxmt';
-    if (used) top.append(make('span', {className: 'tag', textContent: r.new ? 'Starts DirectX 12 games' : 'In use for DirectX 10 and 11'}));
+  const used = r => r.new ? twelve && r.mode === (twelve === 'yes' ? 'tuned' : 'd3dmetal') : engine === 'tuned' && r.mode === 'tuned' || engine === 'standard' && r.mode === 'dxmt';
+  const row = r => {
+    const top = make('div', {className: 'top'}, make('b', {textContent: TESTED[r.mode] || r.mode}));
+    if (used(r)) top.append(make('span', {className: 'tag', textContent: r.new ? 'Starts DirectX 12 games' : 'In use'}));
     top.append(make('span', {className: 'fps', textContent: r.fps ? r.fps + ' FPS' : 'Did not run'}));
     const line = make('i'); line.style.setProperty('--w', r.fps / most * 100 + '%');
-    return make('div', {className: 'bar' + (used ? ' best' : '')}, top, line, make('span', {className: 'dim', textContent: r.fps ? r.pixels + ' FPS with many pixels, ' + r.objects + ' FPS with many objects' : 'It reported: ' + r.why}));
-  }));
-  $('speedNote').textContent = !all.length ? 'Not tested yet.' : 'The same scene, once with DirectX 11 and once with DirectX 12. ' + (twelve === 'yes' ? 'In a slow DirectX 12 game, Winepress tries Apple’s engine as well and keeps the faster one.' : twelve ? 'DirectX 12 games start with D3DMetal.' : '');
+    return make('div', {className: 'bar' + (used(r) ? ' best' : '')}, top, line, make('span', {className: 'dim', textContent: r.fps ? r.pixels + ' FPS with many pixels, ' + r.objects + ' FPS with many objects' : 'It reported: ' + r.why}));
+  };
+  $('bars').hidden = !all.length;
+  $('bars').replaceChildren(...[true, false].map(n => [n, all.filter(r => r.new === n).sort((a, b) => b.fps - a.fps)]).filter(l => l[1].length)
+    .map(([n, list]) => make('div', {className: 'group'}, make('h2', {textContent: n ? 'DirectX 12' : 'DirectX 10 and 11'}), make('div', {className: 'list'}, ...list.map(row)))));
+  const tops = [true, false].map(n => [n, all.find(r => r.new === n && used(r) && r.fps)]).filter(l => l[1]);
+  $('speedTop').hidden = !tops.length;
+  $('speedTop').replaceChildren(...tops.map(([n, r]) => make('div', {}, make('b', {textContent: r.fps + ' FPS'}), make('span', {textContent: (n ? 'DirectX 12' : 'DirectX 10 and 11') + ', ' + (TESTED[r.mode] || r.mode)}))));
+  const mac = games.map(g => (g.plan || '').match(/^Your Mac\t(.+)$/m)).find(Boolean);
+  $('macGroup').hidden = !mac; $('macText').textContent = mac ? mac[1] : '';
+  $('speedNote').textContent = !all.length ? 'Not tested yet.' : (twelve === 'yes' ? 'In a slow DirectX 12 game, Winepress tries Apple’s engine as well and keeps the faster one.' : twelve ? 'DirectX 12 games start with D3DMetal.' : '');
 }
 async function lastTest() { if (testing) return; const r = await run(['speedtest', '--last']); if (r.code === 0 && !testing) drawTest(r.out); }
 function speedTest(first) {
@@ -975,7 +1093,7 @@ $('sArgs').onchange = e => save('args', e.target.value);
 $('sProgram').onchange = e => { icons.delete(selected); save('program', e.target.value); };
 $('sMode').onchange = e => save('mode', e.target.value);
 for (const [id, key] of [['sSpeed', 'speed'], ['sLimit', 'limit'], ['sQuick', 'quick'], ['sButton', 'button'], ['sHdr', 'hdr']]) $(id).onchange = e => save(key, e.target.value);
-for (const [id, key] of [['sHud', 'hud'], ['sSharp', 'sharp'], ['sBoost', 'boost'], ['sSync', 'sync'], ['sSmooth', 'smooth'], ['sLean', 'lean'], ['sFps', 'fps'], ['sOverlay', 'overlay'], ['sDxr', 'dxr'], ['sMetalfx', 'metalfx']]) $(id).onchange = e => save(key, e.target.checked ? 'on' : 'off');
+for (const [id, key] of [['sHud', 'hud'], ['sSharp', 'sharp'], ['sBoost', 'boost'], ['sSync', 'sync'], ['sSmooth', 'smooth'], ['sLean', 'lean'], ['sCores', 'cores'], ['sCompact', 'compact'], ['sFps', 'fps'], ['sOverlay', 'overlay'], ['sDxr', 'dxr'], ['sMetalfx', 'metalfx']]) $(id).onchange = e => save(key, e.target.checked ? 'on' : 'off');
 for (const b of $('presets').children) b.onclick = () => change(['preset', selected, b.dataset.preset]);
 async function checkUp() { // what else slows games down right now
   const r = await run(['checkup']), found = [];
@@ -986,9 +1104,110 @@ async function checkUp() { // what else slows games down right now
   if (disk) found.push('Only ' + disk[1] + ' GB of disk space is left.');
   $('slow').hidden = !found.length; $('slowText').textContent = found.join(' '); $('battery').hidden = !low; $('closeApps').hidden = !full;
 }
-$('closeApps').onclick = () => show('apps');
+$('closeApps').onclick = $('toApps').onclick = () => show('apps');
+$('lossless').onclick = () => change(['preset', selected, 'lossless']);
+$('toReports').onclick = () => show('reports');
 $('battery').onclick = () => run(['power', 'open']);
 addEventListener('focus', () => { if (ready && view === 'game') checkUp(); if (ready && view === 'apps') listApps(); });
+
+// ---- reports
+let reports = [], opened = null;
+const MARKS = {'!': ['warn', 'warn', 'Costs speed'], '+': ['ok', 'ok', 'Fine'], i: ['note', 'plain', 'Good to know']};
+function readReport(text) { // the same text that the Copy button gives away, in parts
+  const parts = {}; let at = '';
+  for (const l of text.split('\n')) { const m = l.match(/^-- (.+)$/); if (m) at = m[1]; else if (l.trim()) (parts[at] ||= []).push(l); }
+  const numbers = {...readNumbers(((parts[''] || []).find(l => l.startsWith('numbers: ')) || '').slice(9))};
+  if (!numbers.fps) { // from before 1.7.0
+    const speed = (parts.Speed || []).join('\n'), f = speed.match(/^([\d.]+) FPS over/m), c = speed.match(/busy ([\d.]+) %.*?([\d.]+) ms a frame/), slow = speed.match(/slow tenth ([\d.]+) ms/);
+    if (f) Object.assign(numbers, {fps: f[1], ...(c ? {chip: c[1], chip_ms: c[2]} : {}), ...(slow ? {slow: '' + 1000 / slow[1]} : {})});
+  }
+  const costs = (parts.Engine || []).map(l => l.match(/^ *([\d.]+) +([\d.]+) +([\d.]+)  (\S.*)$/)).filter(Boolean).map(([, n, a, b, what]) => ({n: +n, shapes: +a, pixels: +b, what}));
+  const threads = (parts.Processor || []).map(l => l.match(/^ *(\d+) %  (.+)$/)).filter(Boolean).map(([, share, name]) => ({share: +share, name}));
+  return {numbers, costs, threads, found: (parts['In short'] || []).map(l => ({mark: l[0], text: l.slice(2).replace(/'/g, '’').replace(/(\d) %/g, '$1%')}))};
+}
+const readNumbers = l => Object.fromEntries((l || '').split(' ').map(w => w.split('=')).filter(w => w.length === 2));
+function stepName(what) { // what one step of the graphics chip is for, as far as its pictures tell
+  if (/^(computing|copying)/.test(what)) return what.startsWith('comp') ? 'Light and effects, computed' : 'Copying';
+  if (!/^\d/.test(what)) return 'Other steps';
+  const [pictures] = what.split('  '), size = pictures.split(' ')[0], all = pictures.slice(size.length).split(',').filter(p => p.trim()), depth = all.filter(p => /\bD(16|24|32)/.test(p)).length;
+  return (!depth ? 'Light and effects' : all.length === depth ? 'Depth and shadows' : all.length - depth > 1 ? 'The scene itself' : 'Glass, smoke and the like') + ', ' + size.replace('×', ' × ');
+}
+function findings(list) { return list.map(({mark, text}) => { const [name, color, say] = MARKS[mark] || MARKS.i, v = symbol(name); v.setAttribute('class', color); v.removeAttribute('aria-hidden'); v.setAttribute('role', 'img'); v.setAttribute('aria-label', say); return make('div', {}, v, make('span', {textContent: text, style: 'flex:1'})); }); }
+// How a report compares with the one before it in the same game.
+function gainOf(r) {
+  const before = reports.find(o => o.id === r.id && o.when < r.when && +o.n.fps > 0), now = +r.n.fps;
+  if (!before || !(now > 0)) return null;
+  const by = Math.round((now / before.n.fps - 1) * 100);
+  const other = ['size', 'engine', 'boost', 'upscaler'].filter(k => r.n[k] !== before.n[k]);
+  return {by, before, other, tag: make('span', {className: 'gain' + (by >= 3 ? ' up' : by <= -3 ? ' down' : ''), textContent: Math.abs(by) < 3 ? 'same speed' : Math.abs(by) + '% ' + (by > 0 ? 'faster' : 'slower')})};
+}
+const gameOf = id => games.find(g => g.id === id);
+async function loadReports() {
+  const r = await run(['reports']);
+  if (r.code !== 0) return;
+  reports = r.out.split('\n').map(l => l.split('\t')).filter(l => l.length === 5 && gameOf(l[2])).map(([when, file, id, n, version]) => ({when: +when, file, id, n: readNumbers(n), version}));
+  $('noReports').hidden = reports.length > 0; $('reportList').hidden = !reports.length;
+  $('inGame').textContent = reports.length ? 'Includes the one from ' + gameOf(reports[0].id).name + ', ' + ago(reports[0].when) + '.' : '';
+  $('reportList').replaceChildren(...reports.map(r => {
+    const g = gameOf(r.id), gain = gainOf(r), chev = symbol('back'); chev.setAttribute('class', 'chev');
+    const b = make('button', {className: 'line'}, tile(g), make('span', {}, g.name, make('span', {className: 'dim', textContent: ago(r.when) + (MODES[r.n.engine] ? ', ' + MODES[r.n.engine] : '') + (+r.n.size?.split('x')[0] ? ', ' + r.n.size.replace('x', ' × ') : '') + ', version ' + r.version})));
+    if (gain) b.append(gain.tag);
+    if (+r.n.fps) b.append(make('span', {className: 'num', textContent: Math.round(r.n.fps) + ' FPS'}));
+    b.append(chev); b.onclick = () => openReport(r);
+    return b;
+  }));
+  const g = view === 'game' && gameOf(selected);
+  if (g) drawLatest(g);
+}
+async function drawLatest(g) { // on the game's own page: what its newest report found
+  const r = reports.find(r => r.id === g.id), box = $('lastReport'), key = r ? r.id + r.file : '';
+  if (!r) { box.hidden = true; box.dataset.of = ''; return; }
+  $('openReport').onclick = () => openReport(r);
+  $('lastWhen').textContent = 'Taken ' + ago(r.when) + (r.version === info.version ? '.' : ', with version ' + r.version + '.');
+  if (box.dataset.of === key) return;
+  box.dataset.of = key; box.hidden = true;
+  const t = await run(['reports', r.id, r.file]), found = t.code === 0 ? readReport(t.out).found : [];
+  if (selected !== g.id || box.dataset.of !== key) return;
+  box.hidden = !found.length; $('lastFound').replaceChildren(...findings(found.slice(0, 3)));
+}
+async function openReport(r) {
+  const t = await run(['reports', r.id, r.file]);
+  if (t.code !== 0) return problem(t.out);
+  const {numbers: n, costs, threads, found} = readReport(t.out), g = gameOf(r.id), gain = gainOf({...r, n: {...r.n, ...n}});
+  if (!g) return;
+  opened = {...r, text: t.out.trim()};
+  $('rTile').replaceWith(Object.assign(tile(g), {id: 'rTile'})); $('rName').textContent = g.name;
+  $('rWhen').textContent = new Date(r.when * 1000).toLocaleString('en', {weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'}) + ', version ' + r.version;
+  const stat = (value, label) => make('div', {}, make('b', {textContent: value}), make('span', {textContent: label}));
+  const stats = [[n.fps, v => Math.round(v) + ' FPS', 'on average'], [n.slow, v => Math.round(v) + ' FPS', 'in slow moments'], [n.chip, v => Math.min(100, Math.round(v)) + '%', 'graphics chip busy'], [n.thread ?? threads[0]?.share, v => Math.round(v) + '%', 'busiest thread']].filter(s => +s[0] > 0).map(([v, f, l]) => stat(f(+v), l));
+  $('rStats').replaceChildren(...stats); $('rStats').hidden = !stats.length;
+  const list = findings(found);
+  if (gain) {
+    const more = gain.other.length ? ' Between them changed: ' + gain.other.map(k => ({size: 'the picture size', engine: 'the engine', boost: 'Frame Boost', upscaler: 'the upscaler'})[k]).join(', ') + '.' : ' With the same settings.';
+    const row = make('div', {}, symbol('speed'), make('span', {style: 'flex:1', textContent: 'The report before, ' + ago(gain.before.when) + ' with version ' + gain.before.version + ', had ' + Math.round(gain.before.n.fps) + ' FPS.' + more + ' Only the same place in the game compares well.'}), gain.tag);
+    row.firstElementChild.setAttribute('class', 'plain'); list.splice(1, 0, row);
+  }
+  $('rFoundGroup').hidden = !list.length; $('rFound').replaceChildren(...list);
+  const sum = new Map();
+  for (const c of costs) { const k = stepName(c.what), o = sum.get(k) || {n: 0, shapes: 0, pixels: 0}; o.n += c.n; o.shapes += c.shapes; o.pixels += c.pixels; sum.set(k, o); }
+  const order = [...sum].map(([name, o]) => ({name, ...o, all: o.shapes + o.pixels})).sort((a, b) => b.all - a.all), rest = order.slice(7), total = order.reduce((n, o) => n + o.all, 0);
+  if (rest.length) order.splice(7, rest.length, {name: 'Everything else', n: rest.reduce((n, o) => n + o.n, 0), shapes: 0, pixels: 0, all: rest.reduce((n, o) => n + o.all, 0)});
+  $('rCostGroup').hidden = !(total > 0);
+  $('rCosts').replaceChildren(...order.filter(o => o.all >= .05).map(o => {
+    const line = make('i'), side = o.shapes > .1 && o.pixels > .1 ? o.shapes.toFixed(1) + ' for shapes, ' + o.pixels.toFixed(1) + ' for pixels' : ''; line.style.setProperty('--w', o.all / Math.max(...order.map(x => x.all)) * 100 + '%');
+    return make('div', {className: 'cost'}, make('div', {className: 'top'}, make('span', {textContent: o.name}), make('span', {className: 'dim', textContent: side}), make('b', {textContent: o.all.toFixed(1) + ' ms'})), line);
+  }));
+  $('rThreadGroup').hidden = !threads.length;
+  $('rThreads').replaceChildren(...threads.slice(0, 5).map(o => { const line = make('i'); line.style.setProperty('--w', Math.min(100, o.share) + '%'); return make('div', {className: 'cost'}, make('div', {className: 'top'}, make('span', {textContent: o.name}), make('b', {textContent: o.share + '%'})), line); }));
+  $('rText').textContent = opened.text; document.querySelector('details.raw').open = false;
+  selected = null; show('one'); $('scroll').scrollTop = 0;
+}
+$('rCopy').onclick = async () => { const r = await run(['reports', 'copy', opened.id, opened.file]); if (r.code !== 0) problem(r.out); else status('Report copied. Paste it where you asked for help.'); };
+$('rForget').onclick = async () => {
+  if (!await ask('Delete this report?', 'The game and its settings stay as they are.', [['Delete', true, true], ['Cancel', false]])) return;
+  const r = await run(['reports', 'forget', opened.id, opened.file]); if (r.code !== 0) return problem(r.out);
+  show('reports');
+};
 
 // ---- health
 const FIXES = {setup: 'Install', repair: 'Repair…', speedtest: 'Test', battery: 'Open Settings', game: 'Show'};
@@ -998,14 +1217,14 @@ const countProblems = () => count(games.filter(g => g.problem).length);
 let checking = false;
 async function health() {
   if (checking) return;
-  checking = true; $('healthText').textContent = 'Checking…';
+  checking = true; $('healthText').textContent = 'Checking…'; $('healthMore').textContent = '';
   const [r, h] = await Promise.all([run(['health']), run(['history'])]);
   checking = false;
   const rows = r.out.split('\n').map(l => l.split('\t')).filter(l => l.length > 2), open = rows.filter(l => l[0] === 'bad' || l[0] === 'warn');
   count(open.length);
   $('healthText').textContent = !rows.length ? 'The check did not work. Try again.' : open.length ? (open.length === 1 ? 'One thing needs' : open.length + ' things need') + ' a look.' : 'Everything works.';
-  const taken = games.filter(g => g.reported).sort((a, b) => b.reported - a.reported)[0];
-  $('inGame').textContent = taken ? 'With the one taken in ' + taken.name + ', ' + ago(taken.reported) + '.' : 'Tip: “Take a report” in the menu inside a game adds how your Mac and the engine did there.';
+  $('healthMark').className = 'ic ' + (!rows.length || rows.some(l => l[0] === 'bad') ? 'red' : open.length ? 'orange' : 'green'); $('healthMark').firstElementChild.firstElementChild.setAttribute('href', rows.length && !open.length ? '#i-ok' : '#i-warn');
+  $('healthMore').textContent = rows.length ? rows.length + ' things checked, just now' : '';
   const rank = {bad: 0, warn: 1, note: 2, ok: 3};
   $('checks').replaceChildren(...rows.sort((a, b) => rank[a[0]] - rank[b[0]]).map(([state, title, detail, action]) => {
     const s = symbol(state), row = make('div', {}, s, make('span', {}, title, make('span', {className: 'dim', textContent: detail})));
@@ -1104,7 +1323,7 @@ async function setUp(how) {
 $('doSetup').onclick = () => setUp();
 $('firstSteam').onclick = () => $('steam').click();
 
-const nameEngine = () => $('engineText').textContent = {tuned: 'Winepress’s own tuned build of DXMT', standard: 'The standard DXMT, chosen by the test on this Mac'}[info.engine] || 'Not tested yet';
+const nameEngine = () => $('engineText').textContent = {tuned: 'With its own engine for DirectX 10, 11 and 12', standard: 'With the standard DXMT, chosen by the test on this Mac'}[info.engine] || 'Graphics engine not tested yet';
 async function start() {
   const r = await run(['status']);
   if (r.code !== 0) return problem(r.out);

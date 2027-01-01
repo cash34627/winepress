@@ -28,14 +28,18 @@ fn edge(a: f32, b: f32, c: f32) -> vec2f {
     let all_ = abs(c - a);
     return select(vec2f(0.0), vec2f(max(abs(b - a), abs(c - b)), all_), all_ > 0.06);
 }
-// Crisp, but without bright and dark seams: what is added may take a spot a little beyond
-// the four pixels around it, in proportion to how different those are, and no further.
+// Crisp, but without bright and dark seams. What is added may take a spot beyond the four pixels
+// around it, in proportion to how different those are. In a soft picture even the pixels along an
+// edge hardly differ, and with so little room slanting edges would turn into stairs: there it
+// gets plenty, but less the harder an edge already is. So writing stays clean, which games put
+// on top of soft scenes.
 fn kept(c: vec3f, added: f32, uv: vec2f) -> vec4f {
     let more = added * p.sharp;
     let four = textureGather(1, cur, smp, uv);
     let least = min(min(four.x, four.y), min(four.z, four.w));
     let most = max(max(four.x, four.y), max(four.z, four.w));
-    let room = (most - least) * 0.3 + 0.004;
+    let apart = most - least;
+    let room = apart * select(0.3, 2.5 * max(1.0 - apart * 2.5, 0.0), p.t < 0.0) + 0.004;
     return vec4f(c + clamp(more, least - room - c.g, most + room - c.g), 1.0);
 }
 @fragment fn enlarge(in: Out) -> @location(0) vec4f {
@@ -43,7 +47,7 @@ fn kept(c: vec3f, added: f32, uv: vec2f) -> vec4f {
     // Twice the size is the usual case: each of the screen's pixels is one of those quarters.
     let at = in.uv * p.size * 2.0 - 0.5;
     let whole_ = floor(at + 0.5);
-    if (p.t > 1.5) { return kept(c, quarter(vec2i(whole_)), in.uv); }
+    if (abs(p.t) > 1.5) { return kept(c, quarter(vec2i(whole_)), in.uv); }
     let o = floor(at); let f = at - o; let k = vec2i(o);
     let more = mix(mix(quarter(k), quarter(k + vec2i(1, 0)), f.x), mix(quarter(k + vec2i(0, 1)), quarter(k + 1), f.x), f.y);
     return kept(c, more, in.uv);

@@ -44,6 +44,15 @@ What is different (winepress.patch):
   picture is neither read before the next pass nor written out after the last one.
 - When the chip has nothing left to do, the finished part of a frame is handed over at
   once, where it used to wait for the end of the frame.
+- A pass with many draws is written down by up to four threads at once, as parts of one
+  Metal parallel encoder (`render_split.h`). Every part begins with the whole state that
+  the draws before it left behind. DXMT_PASS_PARTS sets the number, 1 turns it off.
+- A render target that a game *may* write to from shaders gets the right for that only
+  when a shader is about to do it (`makeShaderWritable` in `dxmt_context.cpp`): new
+  memory, and a copy. Until then Apple's chips can keep it compressed.
+  DXMT_DELAY_SHADER_WRITE=0 turns it off. DirectX 11 and 10 only.
+- DXMT_TEXTURE_DETAIL shifts the level of detail of every texture with levels, for
+  pictures that are enlarged afterwards.
 - Asking for the time no longer splits a pass in two.
 - Fixed: after a buffer was bound a second time with another offset, a draw could read its
   constants from the old place. Version 0.81 itself has this fault.

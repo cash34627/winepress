@@ -1,9 +1,9 @@
 //! The drawing steps that make a picture. Kept apart from Metal so that the same
 //! steps can be run and measured elsewhere.
 
-pub const SOURCE: &str = concat!(include_str!("flow.wgsl"), include_str!("scale.wgsl"), include_str!("look.wgsl"));
+pub const SOURCE: &str = concat!(include_str!("flow.wgsl"), include_str!("scale.wgsl"), include_str!("look.wgsl"), include_str!("soft.wgsl"));
 /// The steps' shaders, in the order of `Step::shader`.
-pub const SHADERS: [&str; 18] = ["shrink", "halve", "search", "agree", "choose", "draw", "enlarge", "look1", "rest", "settle", "outline", "refine", "smooth_", "camera", "lift", "look2", "look3", "gauge"];
+pub const SHADERS: [&str; 21] = ["shrink", "halve", "search", "agree", "choose", "draw", "enlarge", "look1", "rest", "settle", "outline", "refine", "smooth_", "camera", "lift", "look2", "look3", "gauge", "soft1", "soft2", "soft3"];
 const SHRINK: usize = 0;
 const HALVE: usize = 1;
 const SEARCH: usize = 2;
@@ -22,6 +22,11 @@ const LOOK2: usize = 15;
 const LOOK3: usize = 16;
 pub const GAUGE: usize = 17;
 pub const REFINE: usize = 11;
+/// The step that does the same for a picture that is very soft: there is a second network for those.
+pub fn for_soft(shader: usize) -> usize { match shader { LOOK1 => SOFT1, LOOK2 => SOFT2, LOOK3 => SOFT3, other => other } }
+const SOFT1: usize = 18;
+const SOFT2: usize = 19;
+const SOFT3: usize = 20;
 /// The picture in which motion is looked for is so many times smaller, and no wider than this.
 /// Larger ones cost far more and find no more: small things mislead more often.
 const SMALLER: u32 = 4;
@@ -68,7 +73,7 @@ pub fn placed_by(shader: usize) -> &'static str { if shader == CHOOSE { "scene" 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind { Rest, Luma, Motion, Thought, Gauge, Color }
 pub fn kind(shader: usize) -> Kind {
-    match shader { REST => Kind::Rest, GAUGE => Kind::Gauge, LOOK1 | LOOK2 => Kind::Thought, LOOK3 => Kind::Motion, SHRINK | HALVE => Kind::Luma, SEARCH | AGREE | CHOOSE | SETTLE | OUTLINE | SMOOTH | CAMERA => Kind::Motion, _ => Kind::Color }
+    match shader { REST => Kind::Rest, GAUGE => Kind::Gauge, LOOK1 | LOOK2 | SOFT1 | SOFT2 => Kind::Thought, LOOK3 | SOFT3 => Kind::Motion, SHRINK | HALVE => Kind::Luma, SEARCH | AGREE | CHOOSE | SETTLE | OUTLINE | SMOOTH | CAMERA => Kind::Motion, _ => Kind::Color }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -182,8 +187,11 @@ impl Plan {
         steps
     }
 
-    /// What `enlarge` wants to know: whether the result is exactly twice as large.
-    pub fn doubles(&self) -> f32 { if self.output == (self.input.0 * 2, self.input.1 * 2) { 2.0 } else { 1.0 } }
+    /// What `enlarge` wants to know: 2 if the result is exactly twice as large, 1 otherwise,
+    /// and less than 0 if the network for soft pictures did the looking.
+    pub fn enlarging(&self, soft: bool) -> f32 {
+        (if self.output == (self.input.0 * 2, self.input.1 * 2) { 2.0 } else { 1.0 }) * if soft { -1.0 } else { 1.0 }
+    }
 
     /// The steps that make a picture of a moment between two. What moved where is looked at
     /// in the game's own pictures; the result is put together from the enlarged ones,
@@ -202,14 +210,26 @@ impl Plan {
 
 /// Width and height of what `gauge` draws.
 pub const CELLS: usize = 16;
-/// How much of what the network adds suits a picture, from what `gauge` found, four numbers a
-/// cell. Chosen so that hard edges stay what they are and soft pictures get crisp. It follows
-/// slowly, or the picture would pulse. None if there is too little to see, as on a black screen.
-pub fn strength(cells: &[f32], was: Option<f32>) -> Option<f32> {
+/// What suits a picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fit {
+    /// How much of what the network adds.
+    pub strength: f32,
+    /// It is very soft, so the network for those does better.
+    pub soft: bool,
+}
+/// From what `gauge` found, four numbers a cell. Chosen so that hard edges stay what they are
+/// and soft pictures get crisp. It follows slowly, or the picture would pulse. None if there is
+/// too little to see, as on a black screen.
+pub fn fit(cells: &[f32], was: Option<Fit>) -> Option<Fit> {
     let (most, all) = cells.chunks_exact(4).fold((0.0, 0.0), |s, c| (s.0 + c[0], s.1 + c[1]));
     if !(all > 20.0 && f32::is_finite(most) && f32::is_finite(all)) { return None; }
-    let fits = (1.0 - (most / all - 0.815) * 4.6).clamp(0.45, 1.4);
-    Some(was.map_or(fits, |w| w + (fits - w) * 0.15))
+    let hard = most / all;
+    // The other network takes over where both do equally well, and not back and forth.
+    let soft = hard < if was.is_some_and(|w| w.soft) { 0.765 } else { 0.745 };
+    let fits = if soft { (0.55 + (0.756 - hard) * 5.0).clamp(0.5, 1.1) } else { (1.0 - (hard - 0.815) * 4.6).clamp(0.45, 1.4) };
+    let strength = match was { Some(w) if w.soft == soft => w.strength + (fits - w.strength) * 0.15, _ => fits };
+    Some(Fit { strength, soft })
 }
 
 /// The shaders' `Params`.
@@ -222,13 +242,19 @@ mod tests {
     use super::*;
     #[test]
     fn soft_pictures_get_more_and_it_never_jumps() {
+        for s in 0..SHADERS.len() { assert_eq!(kind(for_soft(s)), kind(s), "{}", SHADERS[s]); }
+        assert!([LOOK1, LOOK2, LOOK3].iter().all(|s| SHADERS[for_soft(*s)] == SHADERS[*s].replace("look", "soft")));
         let cells = |most: f32| [most, 1.0, 0.0, 1.0].repeat(CELLS * CELLS);
-        assert_eq!(strength(&cells(1.0), None), Some(0.45));
-        assert!((strength(&cells(0.815), None).unwrap() - 1.0).abs() < 1e-3);
-        assert_eq!(strength(&cells(0.5), None), Some(1.4));
-        assert!((strength(&cells(0.5), Some(0.45)).unwrap() - 0.5925).abs() < 1e-3);
-        assert_eq!(strength(&[0.0; 4 * CELLS * CELLS], Some(0.7)), None);
-        assert_eq!(strength(&[f32::NAN; 4 * CELLS * CELLS], None), None);
+        let crisp = |strength| Some(Fit { strength, soft: false });
+        assert_eq!(fit(&cells(1.0), None), crisp(0.45));
+        assert!((fit(&cells(0.815), None).unwrap().strength - 1.0).abs() < 1e-3);
+        assert!((fit(&cells(0.815), crisp(0.45)).unwrap().strength - 0.5325).abs() < 1e-3);
+        assert_eq!(fit(&cells(0.6), crisp(1.4)), Some(Fit { strength: 1.1, soft: true }));
+        // a little softer or harder does not change the network each time
+        assert!(!fit(&cells(0.755), crisp(1.2)).unwrap().soft);
+        assert!(fit(&cells(0.755), Some(Fit { strength: 1.0, soft: true })).unwrap().soft);
+        assert_eq!(fit(&[0.0; 4 * CELLS * CELLS], crisp(0.7)), None);
+        assert_eq!(fit(&[f32::NAN; 4 * CELLS * CELLS], None), None);
     }
 
     #[test]

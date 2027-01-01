@@ -70,6 +70,7 @@ pub fn tick() {
     };
     let _ = std::fs::write(setup().folder.join("stalls"), text);
 }
+pub fn all() -> Vec<Stall> { lock(&SEEN).0.clone() }
 pub fn lines() -> Vec<String> { stalls(&lock(&SEEN).0) }
 
 type Made = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut *mut AnyObject) -> *mut AnyObject;

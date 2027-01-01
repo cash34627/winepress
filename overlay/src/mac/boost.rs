@@ -6,7 +6,7 @@ use super::sys::{at_once, now, ns_string, sleep_until, text_of, urgent, Obj, Rec
 use super::{boost_on, lock, note, wanted, LAYER, SHARP};
 use crate::metal;
 use crate::pace::{Beat, Frame, Guard, Meter, Pacer, Ring, Show, Worth, SLOTS};
-use crate::plan::{CELLS, ENLARGE, GAUGE, LIFT, strength, kind, params, placed_by, Image, Kind, Plan, Step, REFINE, SHADERS};
+use crate::plan::{CELLS, ENLARGE, GAUGE, LIFT, Fit, fit, for_soft, kind, params, placed_by, Image, Kind, Plan, Step, REFINE, SHADERS};
 use block2::RcBlock;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
@@ -692,7 +692,15 @@ const R8: usize = 10; const RGBA8: usize = 70; const RG8: usize = 30; const RGBA
 
 /// How much of what the upscaler's network adds goes into the picture, as bits; 0: not known yet.
 static STRENGTH: AtomicU32 = AtomicU32::new(0);
-fn strong() -> f32 { match STRENGTH.load(Relaxed) { 0 => 0.8, b => f32::from_bits(b) } }
+/// The game's picture is so soft that the other network does better.
+static SOFT: AtomicBool = AtomicBool::new(false);
+fn fits() -> Option<Fit> { match STRENGTH.load(Relaxed) { 0 => None, b => Some(Fit { strength: f32::from_bits(b), soft: SOFT.load(Relaxed) }) } }
+/// For tests: with WINEPRESS_TRACE set, a file "look" that says "soft" picks that network.
+fn asked_soft() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("WINEPRESS_TRACE").is_some()) && std::fs::read_to_string(super::setup().folder.join("look")).is_ok_and(|t| t.trim() == "soft")
+}
+fn strong() -> f32 { fits().map_or(0.8, |f| f.strength) }
 /// Now and then is enough, but soon after the start.
 fn gauges() -> bool { static N: AtomicU32 = AtomicU32::new(0); let n = N.fetch_add(1, Relaxed); n < 2 || n % 12 == 0 }
 /// Reads what `gauge` drew, once the graphics chip is done with it.
@@ -714,8 +722,7 @@ unsafe fn read_gauge(buffer: &AnyObject, cells: &Obj) -> Option<()> {
         if status != COMPLETED || at.is_null() { return; }
         super::guarded(|| {
             let cells = std::slice::from_raw_parts(at.cast::<f32>(), CELLS * CELLS * 4);
-            let was = match STRENGTH.load(Relaxed) { 0 => None, b => Some(f32::from_bits(b)) };
-            if let Some(s) = strength(cells, was) { STRENGTH.store(s.to_bits(), Relaxed); }
+            if let Some(f) = fit(cells, fits()).map(|f| Fit { soft: f.soft || asked_soft(), ..f }) { SOFT.store(f.soft, Relaxed); STRENGTH.store(f.strength.to_bits(), Relaxed); }
         });
     });
     let _: () = msg_send![buffer, addCompletedHandler: &*done];
@@ -903,14 +910,15 @@ impl Levels {
                 _ => self.blank.clone(),
             })
         };
+        let soft = SOFT.load(Relaxed);
         for s in steps {
             if s.shader == GAUGE && !gauges() { continue; }
             let from = [get(s.cur), get(s.prev), get(s.motion), get(s.back), get(s.mask)];
             let (into, also) = (get(s.into).ok_or("no target")?, get(s.also));
-            let t = if s.shader == REFINE { CLEAN.load(Relaxed) as u8 as f32 } else if s.shader == LIFT { self.light.0 } else if s.shader == ENLARGE { self.plan.doubles() } else { t };
+            let t = if s.shader == REFINE { CLEAN.load(Relaxed) as u8 as f32 } else if s.shader == LIFT { self.light.0 } else if s.shader == ENLARGE { self.plan.enlarging(soft) } else { t };
             // Enlarging brings its own sharpness: before it, only noise goes.
             let sharpness = if s.shader == LIFT { self.light.1 } else if s.shader == ENLARGE { strong() } else if s.into == Image::Clean { 0.0 } else { 0.5 };
-            tools.pass(buffer, s.shader, from.each_ref().map(|f| f.as_ref()), [Some(&into), also.as_ref()], params(s, t, sharpness))?;
+            tools.pass(buffer, if soft { for_soft(s.shader) } else { s.shader }, from.each_ref().map(|f| f.as_ref()), [Some(&into), also.as_ref()], params(s, t, sharpness))?;
             if s.shader == GAUGE { read_gauge(buffer, &into); }
         }
         Ok(())
@@ -930,6 +938,11 @@ impl Upscaler {
             Upscaler::On { from, to, clean } => format!("Upscaler on: {}×{} › {}×{}, denoiser {}", from.0, from.1, to.0, to.1, match clean { Some(true) => "on", Some(false) => "off", None => "testing" }),
         }
     }
+}
+
+/// Which of the two networks looks at the game's picture, and how much of what it says is taken.
+pub fn look_text() -> String {
+    fits().filter(|_| enlarged().is_some()).map_or(String::new(), |f| format!(", network for {} pictures at {:.0} %", if f.soft { "soft" } else { "crisp" }, f.strength * 100.0))
 }
 
 /// Leaves a line for the Winepress app about what the upscaler does.

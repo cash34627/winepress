@@ -143,6 +143,8 @@ int main(int argc, char **argv) {
       put(@"boost", @"off");
       layer.drawableSize = CGSizeMake(800, 500); put(@"sharp", @"on"); phase("upscaler", 6);
       [[NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/sbin/screencapture"] arguments:@[@"-x", [folder stringByAppendingPathComponent:@"sharp.png"]] error:nil terminationHandler:nil] waitUntilExit];
+      put(@"look", @"soft"); phase("upscaler, soft pictures", 6); put(@"look", @"");
+      [[NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/sbin/screencapture"] arguments:@[@"-x", [folder stringByAppendingPathComponent:@"soft.png"]] error:nil terminationHandler:nil] waitUntilExit];
       put(@"sharp", @"off"); phase("small picture alone", 5);
       // Slow games whose processor is the limit: Frame Boost has to fill a screen of any rate.
       { int had = passes; float much = work; passes = 1; work = 1; layer.drawableSize = CGSizeMake(640, 400); put(@"boost", @"on");

@@ -10,15 +10,22 @@ pub struct Pass {
     pub took: Option<(f64, f64)>,
 }
 
-/// Frame times, sorted out: typical, the slow tenth, the slowest hundredth, and hitches.
-pub fn frames(times: &[f64]) -> String {
-    if times.len() < 10 { return "Too few frames to tell.".into(); }
+/// Frame times, sorted out, in milliseconds.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Pace { pub fps: f64, pub typical: f64, pub slow: f64, pub worst: f64, pub hitches: usize }
+pub fn pace(times: &[f64]) -> Option<Pace> {
+    if times.len() < 10 { return None; }
     let mut sorted = times.to_vec();
     sorted.sort_by(f64::total_cmp);
     let at = |share: f64| sorted[((sorted.len() - 1) as f64 * share).round() as usize] * 1e3;
     let mean = sorted.iter().sum::<f64>() / sorted.len() as f64;
     let hitches = times.windows(2).filter(|w| w[1] > w[0] * 2.0 && w[1] > mean * 2.0).count();
-    format!("{:.1} FPS over {} frames. Frame time: typical {:.1} ms, slow tenth {:.1} ms, slowest hundredth {:.1} ms, hitches {hitches}", 1.0 / mean, times.len(), at(0.5), at(0.9), at(0.99))
+    Some(Pace { fps: 1.0 / mean, typical: at(0.5), slow: at(0.9), worst: at(0.99), hitches })
+}
+/// Typical, the slow tenth, the slowest hundredth, and hitches.
+pub fn frames(times: &[f64]) -> String {
+    let Some(p) = pace(times) else { return "Too few frames to tell.".into() };
+    format!("{:.1} FPS over {} frames. Frame time: typical {:.1} ms, slow tenth {:.1} ms, slowest hundredth {:.1} ms, hitches {}", p.fps, times.len(), p.typical, p.slow, p.worst, p.hitches)
 }
 
 /// How long the graphics chip worked. Steps that overlap count once.
@@ -47,14 +54,19 @@ impl Stall {
         else { "the game itself" }
     }
 }
-/// What made the picture stand still, most often first, and the longest cases.
-pub fn stalls(all: &[Stall]) -> Vec<String> {
-    if all.is_empty() { return vec!["The picture never stood still.".into()]; }
+/// What made the picture stand still, how often, and the seconds that took in all.
+pub fn causes(all: &[Stall]) -> Vec<(&'static str, usize, f64)> {
     let mut causes: Vec<(&str, usize, f64)> = vec![];
     for s in all {
         match causes.iter_mut().find(|c| c.0 == s.cause()) { Some(c) => { c.1 += 1; c.2 += s.took; } None => causes.push((s.cause(), 1, s.took)) }
     }
     causes.sort_by(|a, b| b.2.total_cmp(&a.2));
+    causes
+}
+/// The same as text, the worst first, and the longest cases.
+pub fn stalls(all: &[Stall]) -> Vec<String> {
+    if all.is_empty() { return vec!["The picture never stood still.".into()]; }
+    let causes = causes(all);
     let mut out = vec![format!("The picture stood still {} times: {}", all.len(), causes.iter().map(|c| format!("{} × {} ({:.1} s)", c.1, c.0, c.2)).collect::<Vec<_>>().join(", "))];
     let mut longest = all.to_vec();
     longest.sort_by(|a, b| b.took.total_cmp(&a.took));
@@ -92,6 +104,98 @@ pub fn passes(all: &[Pass]) -> Vec<String> {
     out
 }
 
+/// One kind of step in a typical frame: what it is, and its milliseconds for shapes and for pixels.
+pub type Cost = (String, f64, f64);
+pub fn costs(all: &[Pass]) -> Vec<Cost> {
+    // passes() has done the arithmetic already
+    passes(all).iter().skip(2).filter(|l| !l.starts_with("and ")).filter_map(|l| {
+        let mut w = l.split_whitespace().skip(1);
+        let (a, b) = (w.next()?.parse().ok()?, w.next()?.parse().ok()?);
+        Some((l.get(27..)?.trim().to_string(), a, b))
+    }).collect()
+}
+
+/// What a report found out, for saying in plain words how the game ran.
+#[derive(Clone, Debug, Default)]
+pub struct Facts {
+    pub pace: Option<Pace>,
+    /// How busy the chip was in percent, and its milliseconds for a frame.
+    pub chip: f64, pub chip_ms: f64,
+    pub costs: Vec<Cost>,
+    /// The busiest thread, in percent of a core.
+    pub thread: f64,
+    /// Milliseconds that the game waits for the screen in each frame, and how regularly in percent.
+    pub wait: f64, pub in_step: f64,
+    pub hz: f64, pub limit: f64,
+    pub causes: Vec<(&'static str, usize, f64)>,
+    /// Gigabytes that had to move out of memory.
+    pub swap: f64,
+    pub heat: usize, pub low_power: bool,
+    /// Frame Boost: made and late pictures, if it is on.
+    pub boost: Option<(u64, u64)>,
+    /// The upscaler: whether it works, and what it says.
+    pub upscaler: Option<(bool, String)>,
+    /// The game's picture, and the next smaller choice.
+    pub drawn: (u64, u64), pub smaller: Option<(u64, u64)>,
+    pub own_engine: bool,
+}
+/// Each line starts with its mark: "!" for what costs speed, "+" for what is fine, "i" for the rest.
+pub fn findings(f: &Facts) -> Vec<String> {
+    let Some(p) = f.pace else { return vec!["! The game drew too few pictures in those ten seconds to say anything. Take the report while you play, not in a loading screen.".into()] };
+    let mut out = vec![];
+    let fps = format!("{:.0} FPS", p.fps);
+    let free = (f.hz - p.fps).abs() < f.hz * 0.04;
+    let limited = f.limit > 0.0 && (f.limit - p.fps).abs() < f.limit * 0.05;
+    if limited { out.push(format!("+ {fps}. The frame rate limit of {:.0} holds it there, so your Mac has power left.", f.limit)); }
+    else if free { out.push(format!("+ {fps}, as many as your screen can show.")); }
+    else if f.chip >= 88.0 { out.push(format!("! {fps}. The graphics chip is the limit: it works without a break and needs {:.0} ms for each picture.", f.chip_ms)); }
+    else if f.thread >= 85.0 { out.push(format!("! {fps}. One thread of the game is the limit. The graphics chip is idle {:.0} % of the time, so a smaller picture would not help.", 100.0 - f.chip)); }
+    else if f.in_step >= 70.0 && f.wait * 5.0 >= p.typical { out.push(format!("! {fps}. The game waits for the screen. Turn V-Sync off in its own settings: Winepress keeps the picture whole by itself.")); }
+    else { out.push(format!("i {fps}. Neither the graphics chip ({:.0} %) nor the busiest thread ({:.0} %) was at its limit.", f.chip, f.thread)); }
+
+    let (shapes, pixels) = f.costs.iter().fold((0.0, 0.0), |s, c| (s.0 + c.1, s.1 + c.2));
+    let sum = shapes + pixels;
+    if f.chip >= 88.0 && !limited && sum > 1.0 {
+        if let Some(top) = f.costs.iter().max_by(|a, b| (a.1 + a.2).total_cmp(&(b.1 + b.2))) {
+            let most = (top.1 + top.2) / sum;
+            if most >= 0.15 {
+                let what = if top.0.starts_with("computing") { "Computing (light, effects) is".to_string() } else if top.0.starts_with("copying") { "Copying is".into() } else {
+                    let size = top.0.split_whitespace().next().unwrap_or("?");
+                    format!("Drawing the {} at {size} is", if top.0.contains("D32") || top.0.contains("D16") || top.0.contains("D24") { if top.0.matches(',').count() >= 2 { "main scene" } else { "scene's depth or shadows" } } else { "effects" })
+                };
+                let side = if top.0.starts_with("comp") || top.0.starts_with("copy") { String::new() } else if top.1 > top.2 * 1.5 { ", mostly for its shapes. Fewer details in the distance and shorter shadows in the game's settings help there".into() } else if top.2 > top.1 * 1.5 { ", mostly for its pixels".into() } else { String::new() };
+                out.push(format!("i {what} the dearest step, with {:.0} % of the chip's time{side}.", most * 100.0));
+            }
+        }
+        // Only the pixels get fewer. What else shrinks with the picture would be a guess.
+        if let (Some(s), true) = (f.smaller, f.drawn.0 > 0) {
+            let ratio = (s.0 * s.1) as f64 / (f.drawn.0 * f.drawn.1) as f64;
+            let gain = 1.0 / (1.0 - pixels / sum * (1.0 - ratio)) - 1.0;
+            if (0.03..2.0).contains(&gain) { out.push(format!("i One picture size smaller, {}×{}, should give at least {:.0} FPS.", s.0, s.1, p.fps * (1.0 + gain))); }
+        }
+    }
+    for (why, times, took) in &f.causes {
+        if *took < 0.5 { continue; }
+        out.push(match *why {
+            "new shaders" => format!("i The picture stood still {times} × for new shaders, {took:.1} s in all. macOS keeps them, so the same places run without that next time."),
+            "memory ran short" => format!("! Memory ran short {times} ×, and the picture stood still for {took:.1} s in all. Close other apps, or choose lower textures in the game."),
+            "loading" => format!("i The game loaded {times} × while it stood still, {took:.1} s in all."),
+            _ => format!("i The game itself paused {times} ×, {took:.1} s in all."),
+        });
+    }
+    if p.hitches > 3 && p.slow > p.typical * 1.7 { out.push(format!("! The pace is uneven: one picture in ten takes {:.0} ms or longer instead of {:.0}.", p.slow, p.typical)); }
+    if f.swap >= 2.0 { out.push(format!("! macOS moved {:.1} GB out of memory to the disk. Every app you close before playing makes the game smoother.", f.swap)); }
+    if f.heat >= 2 { out.push("! Your Mac is hot and slows itself down. Give it air from below, or set a frame rate limit.".into()); }
+    if f.low_power { out.push("! Low Power Mode is on, so everything runs much slower.".into()); }
+    if let Some((made, late)) = f.boost {
+        if made + late > 50 && late * 2 > made { out.push(format!("i Frame Boost: {late} of {} made pictures came too late to be shown, because the graphics chip was full.", made + late)); }
+        else if made > 0 { out.push("+ Frame Boost works.".into()); }
+    }
+    if let Some((works, text)) = &f.upscaler { out.push(format!("{} {text}.", if *works { '+' } else { '!' })); }
+    if p.hitches == 0 && p.slow < p.typical * 1.3 { out.push("+ The pace is even.".into()); }
+    out
+}
+
 /// The names that Metal's picture formats go by.
 pub fn format(f: usize) -> String {
     match f {
@@ -126,6 +230,26 @@ mod tests {
         let text = stalls(&vec![s(1.0, 2.0, 0.0, 0.0); 30]);
         assert_eq!(text.len(), 13);
         assert!(text[0].contains("30 times: 30 × new shaders (30.0 s)"), "{}", text[0]);
+    }
+    #[test]
+    fn says_in_plain_words_what_it_found() {
+        // Stray on an M1, as a player's report had it
+        let all: Vec<Pass> = (0..10u64).flat_map(|frame| [("1440×900 RG11B10F, RGB10A2, BGRA8, D32FS8  load CCCL  store SSSS", 8.8e-3, 3.3e-3), ("computing", 10e-3, 0.0), ("1440×900 RGBA16F  load -  store S", 0.0, 17e-3)].map(|(w, a, b)| Pass { what: w.into(), frame, took: Some((a, b)) })).collect();
+        let c = costs(&all);
+        assert!(c.len() == 3 && c[0].0.starts_with("1440×900 RG11B10F") && c[1] == ("computing".into(), 10.0, 0.0), "{c:?}");
+        let mut f = Facts { pace: Some(Pace { fps: 25.7, typical: 29.0, slow: 79.8, worst: 107.0, hitches: 10 }), chip: 101.0, chip_ms: 39.2, costs: c, thread: 79.0, wait: 0.75, in_step: 23.0, hz: 60.0,
+            causes: vec![("loading", 5, 5.1), ("new shaders", 6, 3.9), ("the game itself", 1, 0.2)], swap: 4.8, boost: Some((1086, 1554)), upscaler: Some((true, "Upscaler on".into())), drawn: (1440, 900), smaller: Some((1280, 800)), ..Default::default() };
+        let t = findings(&f).join("\n");
+        for want in ["! 26 FPS. The graphics chip is the limit", "39 ms", "at least 29 FPS", "6 × for new shaders", "loaded 5 ×", "The pace is uneven", "moved 4.8 GB", "1554 of 2640", "+ Upscaler on."] { assert!(t.contains(want), "{want}\n{t}"); }
+        assert!(!t.contains("game itself paused"), "{t}");
+        (f.chip, f.thread, f.swap) = (40.0, 97.0, 0.0);
+        assert!(findings(&f)[0].contains("idle 60 %"), "{}", findings(&f)[0]);
+        (f.pace, f.boost, f.causes) = (Some(Pace { fps: 59.8, typical: 16.7, slow: 17.0, worst: 18.0, hitches: 0 }), None, vec![]);
+        assert!(findings(&f).iter().all(|l| l.starts_with("+ ")), "{:?}", findings(&f));
+        f.pace = None;
+        assert!(findings(&f).len() == 1 && findings(&f)[0].starts_with("! "));
+        // every line has its mark, whatever is missing
+        assert!(findings(&Facts { pace: Some(Pace::default()), ..Default::default() }).iter().all(|l| l.starts_with(['!', '+', 'i'])));
     }
     #[test]
     fn sums_up_whole_frames_only() {

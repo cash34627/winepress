@@ -4,7 +4,7 @@
 //! Nothing here runs before the button was pressed.
 use super::sys::{now, text_of, Obj, Size};
 use super::{boost, lock, note, setup, GAME, HOLD, HZ, LAYER, SCALE};
-use crate::report::{format, frames, passes, threads, Pass};
+use crate::report::{causes, costs, findings, format, frames, pace, passes, threads, Facts, Pass};
 use super::versus;
 use block2::RcBlock;
 use objc2::encode::{Encode, Encoding};
@@ -89,12 +89,26 @@ pub fn tick() {
         let share = most / (now() - r.begun) * (r.stopped - r.begun);
         return versus::measured(&r.times, crate::report::busy(&mut r.buffers), share);
     }
-    let text = unsafe { write_down(r) };
-    let folder = &setup().folder;
-    let done = std::fs::write(folder.join("report.new"), text).and_then(|_| std::fs::rename(folder.join("report.new"), folder.join("report.txt")));
-    let said = if done.is_ok() { "Report saved. In Winepress: Health › Report" } else { "The report could not be saved" };
+    let (text, first) = unsafe { write_down(r) };
+    let done = keep(&setup().folder, &text);
+    // The most important finding right away, without its mark.
+    let said = if done.is_ok() { format!("{}. More in Winepress, under Reports.", first.split_at_checked(2).map_or("Report saved", |p| p.1).split(": ").next().unwrap_or("").trim_end_matches('.')) } else { "The report could not be saved".into() };
     note(if done.is_ok() { "report taken" } else { "report failed" });
-    *lock(&SAY) = Some((said.into(), now() + 9.0));
+    *lock(&SAY) = Some((said, now() + 12.0));
+}
+
+/// The last dozen stay, each under the second it was taken. The newest has a name of its own as well.
+fn keep(folder: &std::path::Path, text: &str) -> std::io::Result<()> {
+    const MOST: usize = 12;
+    let all = folder.join("reports");
+    std::fs::create_dir_all(&all)?;
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    std::fs::write(all.join("new"), text)?;
+    std::fs::rename(all.join("new"), all.join(at.to_string()))?;
+    let mut old: Vec<u64> = std::fs::read_dir(&all)?.flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).collect();
+    old.sort_unstable();
+    for o in &old[..old.len().saturating_sub(MOST)] { let _ = std::fs::remove_file(all.join(o.to_string())); }
+    std::fs::write(folder.join("report.new"), text).and_then(|_| std::fs::rename(folder.join("report.new"), folder.join("report.txt")))
 }
 
 // ---- the graphics chip's clock
@@ -353,7 +367,9 @@ fn system(name: &str) -> String {
     }
 }
 
-unsafe fn write_down(mut r: Record) -> String {
+/// The report, and the first line of what it found.
+unsafe fn write_down(mut r: Record) -> (String, String) {
+    let mut facts = Facts { pace: pace(&r.times), own_engine: setup().mode == "dxmt", ..Default::default() };
     let seconds = r.stopped - r.begun;
     let gb = |b: f64| b / 1073741824.0;
     // The moments that the chip noted, in seconds.
@@ -378,7 +394,8 @@ unsafe fn write_down(mut r: Record) -> String {
     }
     let s = setup();
     let read = |k: &str| std::fs::read_to_string(s.folder.join(k)).map(|t| t.trim().to_string()).unwrap_or_default();
-    let mut out = vec![format!("In-game report of Winepress {}", env!("CARGO_PKG_VERSION"))];
+    let head = format!("In-game report of Winepress {}", env!("CARGO_PKG_VERSION"));
+    let mut out = vec![];
     let mut say = |t: String| out.push(t);
 
     say("\n-- Speed".into());
@@ -386,21 +403,30 @@ unsafe fn write_down(mut r: Record) -> String {
     let busy = crate::report::busy(&mut r.buffers);
     let n = r.times.len().max(1) as f64;
     say(format!("Graphics chip: busy {:.0} % of the time, {:.2} ms a frame, in {:.1} packages", busy / seconds * 100.0, busy / n * 1e3, r.commits as f64 / n));
+    (facts.chip, facts.chip_ms) = (busy / seconds * 100.0, busy / n * 1e3);
+    facts.swap = read("load").split_whitespace().nth(2).and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    (facts.hz, facts.limit) = (HZ.load(Relaxed) as f64, read("limit").parse().unwrap_or(0.0));
     say(format!("Load that Winepress measured (chip %, busiest thread %, swap GB): {}", read("load")));
-    if let Some(w) = super::waited() { say(format!("The game waits {:.2} ms a frame for the screen, in step {:.0} %", w.wait * 1e3, w.in_step)); }
+    if let Some(w) = super::waited() { (facts.wait, facts.in_step) = (w.wait * 1e3, w.in_step); say(format!("The game waits {:.2} ms a frame for the screen, in step {:.0} %", w.wait * 1e3, w.in_step)); }
     say(format!("Quick response: {} in the works", lock(&HOLD.0).as_ref().map_or("the engine's own".into(), |h| match h.settled() { 0 => "undecided, 3".into(), n => n.to_string() })));
 
     say("\n-- Standstills since the game started".into());
+    facts.causes = causes(&super::stalls::all());
     super::stalls::lines().into_iter().for_each(&mut say);
 
     say("\n-- Picture".into());
     say(format!("Way to the screen: {}", super::way()));
-    say(boost::upscaler().text());
+    let upscaler = boost::upscaler();
+    say(upscaler.text() + &boost::look_text());
+    if super::SHARP.load(Relaxed) { facts.upscaler = Some((upscaler.working() == Some(true), upscaler.text())); }
     let (made, late) = boost::counts();
+    facts.boost = super::boost_on().then_some((made, late));
     say(format!("Frame Boost: {}, {made} pictures made, {late} came late. {}", if super::boost_on() { "on" } else { "off" }, boost::note_text()));
     say(format!("One picture of Winepress's own costs {:.2} ms", boost::pure_cost() * 1e3));
     if let Some(layer) = lock(&LAYER).clone() {
         let (size, f, count, sync, scale): (Size, usize, usize, bool, f64) = (msg_send![&*layer, drawableSize], msg_send![&*layer, pixelFormat], msg_send![&*layer, maximumDrawableCount], msg_send![&*layer, displaySyncEnabled], msg_send![&*layer, contentsScale]);
+        facts.drawn = (size.w as u64, size.h as u64);
+        facts.smaller = smaller(facts.drawn, &s.sizes);
         say(format!("The game's layer: {:.0}×{:.0} {}, {count} pictures, waits for the screen: {sync}, scale {scale}", size.w, size.h, format(f)));
     }
     let (light, best) = super::headroom();
@@ -411,11 +437,14 @@ unsafe fn write_down(mut r: Record) -> String {
     say(format!("{}; this start: {}; sizes: {}", s.mode, s.setup, s.sizes));
     for l in read("versus").lines() { say(format!("Compared (ms a picture, chip, thread, slowest, doubt): {l}")); }
     let steps: Vec<Pass> = r.passes.into_iter().map(|p| p.0).collect();
+    facts.costs = costs(&steps);
     if r.clock.is_none() { say("This Mac does not tell how long each step takes.".into()); }
     passes(&steps).into_iter().for_each(&mut say);
 
     say("\n-- Processor".into());
-    threads(&r.threads, &all_threads(), seconds + 0.7).into_iter().for_each(&mut say);
+    let busiest = threads(&r.threads, &all_threads(), seconds + 0.7);
+    facts.thread = busiest.get(1).and_then(|l| l.split_whitespace().next()?.parse().ok()).unwrap_or(0.0);
+    busiest.into_iter().for_each(&mut say);
 
     say("\n-- Mac".into());
     say(format!("{}, macOS {} ({})", system("hw.model"), system("kern.osproductversion"), system("kern.osversion")));
@@ -429,11 +458,12 @@ unsafe fn write_down(mut r: Record) -> String {
     let info: Option<Retained<AnyObject>> = msg_send![class!(NSProcessInfo), processInfo];
     if let Some(i) = info {
         let (heat, low): (isize, bool) = (msg_send![&*i, thermalState], msg_send![&*i, isLowPowerModeEnabled]);
+        (facts.heat, facts.low_power) = (heat.max(0) as usize, low);
         say(format!("Heat: {}, Low Power Mode: {}", ["normal", "warm", "hot, slowed down", "critical, slowed down a lot"].get(heat as usize).unwrap_or(&"?"), if low { "on" } else { "off" }));
     }
 
     say("\n-- Settings".into());
-    const KEYS: [&str; 28] = ["api", "arch", "mode", "auto", "way", "engine", "plan.level", "pilot", "speed", "pixels", "boost", "sharp", "hdr", "quick", "smooth", "lean", "sync", "limit", "fps", "button", "hud", "dxr", "metalfx", "cause", "load.mean", "waits", "drawn", "args"];
+    const KEYS: [&str; 30] = ["api", "arch", "mode", "auto", "way", "engine", "plan.level", "pilot", "speed", "pixels", "boost", "sharp", "hdr", "quick", "smooth", "lean", "cores", "compact", "sync", "limit", "fps", "button", "hud", "dxr", "metalfx", "cause", "load.mean", "waits", "drawn", "args"];
     say(KEYS.iter().filter_map(|k| { let v = read(k); (!v.is_empty()).then(|| format!("{k}={v}")) }).collect::<Vec<_>>().join("  "));
     if let Some((typical, low, seconds)) = lock(&GAME).as_ref().and_then(crate::pace::Meter::summary) { say(format!("This session so far: typically {typical:.0} FPS, slower moments {low:.0}, over {seconds} seconds")); }
     if let Ok(dir) = std::fs::read_dir(s.folder.join("results")) {
@@ -443,5 +473,16 @@ unsafe fn write_down(mut r: Record) -> String {
     }
     say("\n-- Notes".into());
     say(read("overlay.log"));
-    out.join("\n") + "\n"
+    let found = findings(&facts);
+    let p = facts.pace.unwrap_or_default();
+    // One line that the app reads, to show reports side by side.
+    let numbers = format!("numbers: fps={:.1} slow={:.1} chip={:.0} chip_ms={:.1} thread={:.0} size={}x{} engine={} boost={} upscaler={} swap={:.1}", p.fps, if p.slow > 0.0 { 1e3 / p.slow } else { 0.0 },
+        facts.chip, facts.chip_ms, facts.thread, facts.drawn.0, facts.drawn.1, s.mode, if super::boost_on() { "on" } else { "off" }, if super::SHARP.load(Relaxed) { "on" } else { "off" }, facts.swap);
+    let first = found.first().cloned().unwrap_or_default();
+    (format!("{head}\n{numbers}\n\n-- In short\n{}\n{}\n", found.join("\n"), out.join("\n")), first)
+}
+/// The next smaller picture among the sizes that suit this screen.
+fn smaller(drawn: (u64, u64), sizes: &str) -> Option<(u64, u64)> {
+    sizes.split_whitespace().filter_map(|s| { let (w, h) = s.split_once('=')?.1.split_once('x')?; Some((w.parse().ok()?, h.parse().ok()?)) })
+        .filter(|s: &(u64, u64)| s.0 * s.1 < drawn.0 * drawn.1 * 95 / 100).max_by_key(|s| s.0 * s.1)
 }
