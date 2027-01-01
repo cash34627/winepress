@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: PROBE=1 bash test/native/run.sh none
+      - run: PROBE=1 bash test/native/run.sh 3efc08d86c9020d686ae201d4fe7724496662372
       - if: always()
         run: grep -v "^CROP" results/native.md >> "$GITHUB_STEP_SUMMARY" || true
       - if: always()
