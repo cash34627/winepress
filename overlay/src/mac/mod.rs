@@ -147,8 +147,6 @@ unsafe fn before_frame(layer: *mut AnyObject) {
     let free = versus::running(); // as fast as it can
     let covered = boost::covers() || FREE.load(Relaxed) || free;
     if free { limit = 0.0; } else if covered { let hz = HZ.load(Relaxed) as f64; limit = if limit > 0.0 { limit.min(hz) } else { hz }; }
-    let room = boost::cap();
-    if room > 0.0 && !free { limit = if limit > 0.0 { limit.min(room) } else { room }; }
     // Looked at for every frame: Winepress's engine asks not to wait whenever the size
     // changes, and a picture that is swapped halfway down the screen looks torn.
     let waits: bool = msg_send![layer, displaySyncEnabled];
@@ -156,7 +154,6 @@ unsafe fn before_frame(layer: *mut AnyObject) {
     if limit > 0.0 {
         let came = now();
         let at = lock(&LIMITER).wait_until(came, limit);
-        boost::rested((at - came).max(0.0));
         sys::sleep_until(at);
     }
     if wanted() { boost::prepare(layer); }

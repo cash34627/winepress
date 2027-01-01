@@ -3,7 +3,7 @@
 
 pub const SOURCE: &str = concat!(include_str!("flow.wgsl"), include_str!("scale.wgsl"));
 /// The steps' shaders, in the order of `Step::shader`.
-pub const SHADERS: [&str; 12] = ["shrink", "halve", "search", "agree", "choose", "draw", "enlarge", "sense", "rest", "settle", "judge", "refine"];
+pub const SHADERS: [&str; 14] = ["shrink", "halve", "search", "agree", "choose", "draw", "enlarge", "sense", "rest", "settle", "outline", "refine", "smooth_", "camera"];
 const SHRINK: usize = 0;
 const HALVE: usize = 1;
 const SEARCH: usize = 2;
@@ -14,7 +14,9 @@ const ENLARGE: usize = 6;
 const SENSE: usize = 7;
 const REST: usize = 8;
 const SETTLE: usize = 9;
-const JUDGE: usize = 10;
+const OUTLINE: usize = 10;
+const SMOOTH: usize = 12;
+const CAMERA: usize = 13;
 pub const REFINE: usize = 11;
 /// The picture in which motion is looked for is so many times smaller, and no wider than this.
 /// Larger ones cost far more and find no more: small things mislead more often.
@@ -33,10 +35,15 @@ pub enum Image {
     Motion { level: usize, smooth: bool, back: bool },
     /// The motion between the two pictures before these. Things rarely turn around.
     Past { back: bool },
+    /// How the camera moved.
+    Camera,
+    /// The same with true outlines.
+    Fine { smooth: bool, back: bool },
     /// The motion through each place at the moment being drawn.
     Chosen { smooth: bool },
-    /// The picture being made, and one that was cleaned and sharpened for enlarging.
-    Made,
+    /// The game's pictures as they get shown: enlarged and sharpened, if that is on.
+    Polished { newest: bool },
+    /// One that was cleaned for enlarging.
     Clean,
     /// What the upscaler knows about each pixel of the game's picture, and its filters.
     Sense,
@@ -53,7 +60,7 @@ pub fn placed_by(shader: usize) -> &'static str { if shader == CHOOSE { "scene" 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind { Rest, Luma, Motion, Sense, Color }
 pub fn kind(shader: usize) -> Kind {
-    match shader { REST => Kind::Rest, SENSE => Kind::Sense, SHRINK | HALVE => Kind::Luma, SEARCH | AGREE | CHOOSE | SETTLE | JUDGE => Kind::Motion, _ => Kind::Color }
+    match shader { REST => Kind::Rest, SENSE => Kind::Sense, SHRINK | HALVE => Kind::Luma, SEARCH | AGREE | CHOOSE | SETTLE | OUTLINE | SMOOTH | CAMERA => Kind::Motion, _ => Kind::Color }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -68,6 +75,8 @@ pub struct Step {
     pub texel: [f32; 2],
     pub parent: [f32; 2],
     pub size: (u32, u32),
+    /// Old and new have changed sides.
+    pub swapped: bool,
 }
 
 pub struct Plan {
@@ -82,7 +91,7 @@ pub struct Plan {
 }
 
 fn one((w, h): (u32, u32)) -> [f32; 2] { [1.0 / w as f32, 1.0 / h as f32] }
-const BLANK: Step = Step { shader: 0, cur: Image::None, prev: Image::None, motion: Image::None, back: Image::None, mask: Image::None, into: Image::None, texel: [0.0; 2], parent: [0.0; 2], size: (1, 1) };
+const BLANK: Step = Step { shader: 0, cur: Image::None, prev: Image::None, motion: Image::None, back: Image::None, mask: Image::None, into: Image::None, texel: [0.0; 2], parent: [0.0; 2], size: (1, 1), swapped: false };
 
 impl Plan {
     pub fn new(input: (u32, u32), output: (u32, u32)) -> Plan {
@@ -106,9 +115,14 @@ impl Plan {
                 let parent = if level == last { [0.0; 2] } else { one(Plan::motion_size(&levels, level + 1)) };
                 let coarser = if level == last { Image::None } else { Image::Motion { level: level + 1, smooth: true, back } };
                 let found = Image::Motion { level, smooth: false, back };
-                compare.push(Step { shader: SEARCH, cur: luma(level, !back), prev: luma(level, back), motion: coarser, back: Image::Past { back }, into: found, texel: one(levels[level]), parent, ..BLANK });
+                compare.push(Step { shader: SEARCH, cur: luma(level, !back), prev: luma(level, back), motion: coarser, back: Image::Past { back }, mask: if level < last && (back || level < 2.min(last)) { Image::Camera } else { Image::None }, swapped: back, into: found, texel: one(levels[level]), parent, ..BLANK });
                 compare.push(Step { shader: AGREE, motion: found, into: Image::Motion { level, smooth: true, back }, texel: one(levels[level]), parent: one(Plan::motion_size(&levels, level)), ..BLANK });
+                if !back && (level == 0 || level == 2.min(last)) { compare.push(Step { shader: CAMERA, motion: Image::Motion { level, smooth: true, back }, into: Image::Camera, parent: one(Plan::motion_size(&levels, level)), ..BLANK }); }
             }
+            let (full, spot) = (one(input), one(((input.0 / 2).max(1), (input.1 / 2).max(1))));
+            let of = |newest| Image::Color { newest };
+            compare.push(Step { shader: OUTLINE, cur: of(!back), prev: of(back), motion: Image::Motion { level: 0, smooth: true, back }, back: luma(1.min(last), !back), mask: Image::Camera, swapped: back, into: Image::Fine { smooth: false, back }, texel: full, parent: one(Plan::motion_size(&levels, 0)), size: input, ..BLANK });
+            compare.push(Step { shader: SMOOTH, motion: Image::Fine { smooth: false, back }, into: Image::Fine { smooth: true, back }, parent: spot, size: input, ..BLANK });
         }
         Plan { input, output, levels, learn, compare }
     }
@@ -117,39 +131,39 @@ impl Plan {
     pub fn motion_size(levels: &[(u32, u32)], level: usize) -> (u32, u32) {
         levels[level.max(1).min(levels.len() - 1)]
     }
-    pub fn chosen_size(&self) -> (u32, u32) { Plan::motion_size(&self.levels, 0) }
+    pub fn chosen_size(&self) -> (u32, u32) { ((self.input.0 / 2).max(1), (self.input.1 / 2).max(1)) }
 
-    /// The steps that show a real picture, or make one if `made`. `clean`: take noise out
-    /// before enlarging.
-    pub fn show(&self, made: bool, sharp: bool, clean: bool) -> Vec<Step> {
+    /// The steps that enlarge and sharpen one of the game's pictures into `into`. `clean`:
+    /// take noise out first.
+    pub fn polish(&self, clean: bool, into: Image) -> Vec<Step> {
         let mut steps = vec![];
         let large = self.output != self.input;
-        let after = |last: bool| if last { Image::Output } else { Image::Made };
         let mut from = Image::Color { newest: true };
-        if made {
-            let field = |back| Image::Motion { level: 0, smooth: true, back };
-            let (cur, prev) = (Image::Color { newest: true }, Image::Color { newest: false });
-            let texel = one(self.input);
-            steps.push(Step { shader: CHOOSE, cur, prev, motion: field(false), back: field(true), mask: Image::Rest { newest: true }, into: Image::Chosen { smooth: false }, texel, parent: one(Plan::motion_size(&self.levels, 0)), ..BLANK });
-            for (shader, smooth) in [(SETTLE, true), (SETTLE, false), (JUDGE, true)] {
-                let cur = if shader == JUDGE { Image::Luma { level: 1.min(self.levels.len() - 1), newest: true } } else { Image::None };
-                steps.push(Step { shader, cur, motion: Image::Chosen { smooth: !smooth }, into: Image::Chosen { smooth }, parent: one(self.chosen_size()), ..BLANK });
-            }
-            let into = after(!large && !sharp);
-            steps.push(Step { shader: DRAW, cur, prev, motion: Image::Chosen { smooth: true }, mask: Image::Rest { newest: true }, into, texel, parent: one(self.chosen_size()), size: self.input, ..BLANK });
-            from = into;
-        }
         // Enlarging sharpens by itself.
-        if sharp && (clean || !large) {
-            let into = if large { Image::Clean } else { Image::Output };
-            steps.push(Step { shader: REFINE, cur: from, into, size: self.input, ..BLANK });
-            from = into;
+        if clean || !large {
+            let to = if large { Image::Clean } else { into };
+            steps.push(Step { shader: REFINE, cur: from, into: to, size: self.input, ..BLANK });
+            from = to;
         }
         if large {
             steps.push(Step { shader: SENSE, cur: from, into: Image::Sense, size: self.input, ..BLANK });
-            steps.push(Step { shader: ENLARGE, cur: from, prev: Image::Sense, motion: Image::Filters, into: Image::Output, size: self.input, ..BLANK });
+            steps.push(Step { shader: ENLARGE, cur: from, prev: Image::Sense, motion: Image::Filters, into, size: self.input, ..BLANK });
         }
         steps
+    }
+
+    /// The steps that make a picture of a moment between two. What moved where is looked at
+    /// in the game's own pictures; the result is put together from the enlarged ones,
+    /// so that nothing has to be enlarged again.
+    pub fn make(&self) -> Vec<Step> {
+        let (texel, spot) = (one(self.input), one(self.chosen_size()));
+        let mask = Image::Rest { newest: true };
+        let base = Step { texel, parent: spot, size: self.input, ..BLANK };
+        vec![
+            Step { shader: CHOOSE, cur: Image::Color { newest: true }, prev: Image::Color { newest: false }, motion: Image::Fine { smooth: true, back: false }, back: Image::Fine { smooth: true, back: true }, mask, into: Image::Chosen { smooth: false }, ..base },
+            Step { shader: SETTLE, motion: Image::Chosen { smooth: false }, into: Image::Chosen { smooth: true }, ..base },
+            Step { shader: DRAW, cur: Image::Polished { newest: true }, prev: Image::Polished { newest: false }, motion: Image::Chosen { smooth: true }, mask, into: Image::Output, ..base },
+        ]
     }
 }
 
@@ -182,7 +196,7 @@ pub fn half(v: f32) -> u16 {
 
 /// The shaders' `Params`.
 pub fn params(step: &Step, t: f32, sharp: f32) -> [f32; 8] {
-    [step.texel[0], step.texel[1], step.parent[0], step.parent[1], t, sharp, step.size.0 as f32, step.size.1 as f32]
+    [step.texel[0], step.texel[1], step.parent[0], step.parent[1], t, if step.swapped { 1.0 } else { sharp }, step.size.0 as f32, step.size.1 as f32]
 }
 
 #[cfg(test)]
@@ -191,19 +205,18 @@ mod tests {
 
     #[test]
     fn every_step_reads_what_an_earlier_one_made() {
-        for output in [(1280, 800), (2560, 1600)] {
+        for output in [(1280, 800), (2560, 1600)] { for clean in [false, true] {
             let plan = Plan::new((1280, 800), output);
-            for (made, sharp, clean) in [(true, true, false), (true, true, true), (true, false, false), (false, true, false), (false, true, true)] {
-                let mut there = vec![Image::Color { newest: true }, Image::Color { newest: false }, Image::Rest { newest: false }, Image::None, Image::Filters, Image::Past { back: false }, Image::Past { back: true }];
-                there.extend((0..plan.levels.len()).map(|level| Image::Luma { level, newest: false }));
-                let steps: Vec<_> = plan.learn.iter().chain(&plan.compare).copied().chain(plan.show(made, sharp, clean)).collect();
-                for s in &steps {
-                    for i in [s.cur, s.prev, s.motion, s.back, s.mask] { assert!(there.contains(&i), "{s:?}"); assert!(i == Image::None || i != s.into); }
-                    there.push(s.into);
-                }
-                assert_eq!(steps.last().unwrap().into, Image::Output);
+            let mut there = vec![Image::Color { newest: true }, Image::Color { newest: false }, Image::Rest { newest: false }, Image::None, Image::Filters, Image::Past { back: false }, Image::Past { back: true }, Image::Polished { newest: false }];
+            there.extend((0..plan.levels.len()).map(|level| Image::Luma { level, newest: false }));
+            let steps: Vec<_> = plan.learn.iter().chain(&plan.compare).copied().chain(plan.polish(clean, Image::Polished { newest: true })).chain(plan.make()).collect();
+            for s in &steps {
+                for i in [s.cur, s.prev, s.motion, s.back, s.mask] { assert!(there.contains(&i), "{s:?}"); assert!(i == Image::None || i != s.into); }
+                there.push(s.into);
             }
-        }
+            assert_eq!(steps.last().unwrap().into, Image::Output);
+            assert_eq!(plan.polish(clean, Image::Output).last().unwrap().into, Image::Output);
+        } }
     }
 
     #[test]

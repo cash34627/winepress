@@ -32,9 +32,6 @@ static CAPTURED: AtomicU32 = AtomicU32::new(0);
 static GUARD: Mutex<Option<Guard>> = Mutex::new(None);
 /// Frame Boost waits: the game keeps up by itself, or it took more than it gave.
 static RESTING: AtomicBool = AtomicBool::new(true);
-/// How many frames the game may draw, so that Frame Boost has room; an f64's bits.
-static CAP: AtomicU64 = AtomicU64::new(0);
-pub fn cap() -> f64 { f64::from_bits(CAP.load(Relaxed)) }
 /// The upscaler found nothing to enlarge: the game draws all that the screen shows.
 static FULL: AtomicBool = AtomicBool::new(false);
 static IDLE: AtomicBool = AtomicBool::new(false);
@@ -238,7 +235,7 @@ unsafe fn enlarge(buffer: &AnyObject, drawable: &AnyObject) -> Result<(), String
     let target = Obj(target.ok_or("no texture")?);
     if size_of(&target) != (output.0, output.1, format) { return Ok(()); }
     let levels = direct.levels.as_ref().ok_or("no levels")?;
-    levels.run(&direct.tools, buffer, &levels.plan.show(false, true, CLEAN.load(Relaxed)), 1.0, |i| match i { Image::Color { .. } => Look::Is(&picture), Image::Output => Look::Is(&target), _ => Look::Usual })?;
+    levels.run(&direct.tools, buffer, &levels.plan.polish(CLEAN.load(Relaxed), Image::Output), 1.0, |i| match i { Image::Color { .. } => Look::Is(&picture), Image::Output => Look::Is(&target), _ => Look::Usual })?;
     present_ours(&into, 0.0, |d| { let _: () = msg_send![buffer, presentDrawable: d]; });
     if CAPTURED.fetch_add(1, Relaxed) == 0 { note("The upscaler enlarges pictures"); }
     show(true);
@@ -350,25 +347,15 @@ pub fn start() {
     });
 }
 
-/// How long the game rested for the sake of its frame limit, in seconds.
-static SLEPT: Mutex<f64> = Mutex::new(0.0);
-pub fn rested(seconds: f64) { *lock(&SLEPT) += seconds; }
-
 /// Watches over what Frame Boost costs. Called twice a second.
 pub fn balance(game: f64) {
     let mut guard = lock(&GUARD);
     let guard = guard.get_or_insert_default();
-    if !boost_on() { *guard = Guard::default(); RESTING.store(true, Relaxed); COSTS.store(false, Relaxed); IDLE.store(false, Relaxed); CAP.store(0, Relaxed); return; }
+    if !boost_on() { *guard = Guard::default(); RESTING.store(true, Relaxed); COSTS.store(false, Relaxed); IDLE.store(false, Relaxed); return; }
     if CAPTURED.load(Relaxed) == 0 && lock(&ASKED).is_none_or(|t| now() - t < 1.0) { return; }
-    // The share of the time since the last look that the game rested because of the limit.
-    static LOOKED: Mutex<f64> = Mutex::new(0.0);
-    let (t, slept) = (now(), std::mem::take(&mut *lock(&SLEPT)));
-    let since = t - std::mem::replace(&mut *lock(&LOOKED), t);
-    let run = guard.update(game, shown(), (slept / since.max(0.1)).min(1.0), VISIBLE.load(Relaxed) && MAKING.load(Relaxed), 1.0 / super::ui::refresh_period());
+    let run = guard.update(game, shown(), VISIBLE.load(Relaxed) && MAKING.load(Relaxed), 1.0 / super::ui::refresh_period());
     RESTING.store(!run, Relaxed);
     IDLE.store(guard.idle, Relaxed);
-    CAP.store(guard.cap().to_bits(), Relaxed);
-    if guard.cap() > 0.0 { note("Frame Boost held the game back a little, to have its pictures in time"); }
     if COSTS.swap(guard.costs, Relaxed) != guard.costs && guard.costs { note("Frame Boost found no room on the graphics chip and paused"); }
 }
 
@@ -393,7 +380,9 @@ struct Levels {
     plan: Plan,
     luma: Vec<Vec<Obj>>, rest: Vec<Obj>, learned: [u64; SLOTS],
     motion: Vec<[Obj; 4]>, motion_of: (u64, u64),
-    chosen: [Obj; 2], made: Obj, clean: Obj, sense: Obj, blank: Obj,
+    chosen: [Obj; 2], fine: [Obj; 4], camera: Obj, clean: Obj, sense: Obj, blank: Obj,
+    /// The game's last pictures, enlarged, with their numbers. Empty while nothing gets enlarged.
+    polished: Vec<(u64, Obj)>,
     /// The finest motion of the two pictures before.
     past: [Obj; 2],
 }
@@ -524,8 +513,8 @@ impl Worker {
         let top = our_layer(game, &device, (output.0, output.1, size.2))?;
         if self.tools.as_ref().is_none_or(|t| t.format != size.2) { self.tools = Some(Tools::new(&device, size.2)?); self.levels = None; }
         let as_u32 = |s: (usize, usize)| (s.0 as u32, s.1 as u32);
-        if self.levels.as_ref().is_none_or(|l| l.plan.input != as_u32((size.0, size.1)) || l.plan.output != as_u32(output)) {
-            self.levels = Some(Levels::new(&device, (size.0, size.1), output, size.2).ok_or("no memory")?);
+        if self.levels.as_ref().is_none_or(|l| l.plan.input != as_u32((size.0, size.1)) || l.plan.output != as_u32(output) || l.polished.is_empty() == sharp) {
+            self.levels = Some(Levels::new(&device, (size.0, size.1), output, size.2, sharp).ok_or("no memory")?);
         }
         let (tools, levels) = (self.tools.as_ref().unwrap(), self.levels.as_mut().unwrap());
 
@@ -553,29 +542,35 @@ impl Worker {
                 })?;
                 levels.learned[f.slot] = f.number;
             }
-            let look = |i| match i {
-                Image::Color { newest } => Look::Is(if newest { new_picture } else { old_picture }),
-                Image::Rest { newest } | Image::Luma { newest, .. } => Look::Slot(if newest { new.slot } else { old.slot }),
-                Image::Output => Look::Is(&target),
-                _ => Look::Usual,
-            };
-            if t.is_some() && levels.motion_of != (new.number, old.number) {
-                let steps = levels.plan.compare.clone();
-                // What was found last time helps, if those pictures were the ones before.
-                let known = if levels.motion_of.0 == old.number { 1.0 } else { 0.0 };
-                for back in 0..2 { std::mem::swap(&mut levels.past[back], &mut levels.motion[0][1 + 2 * back]); }
-                levels.run(tools, &buffer, &steps, known, look)?;
-                levels.motion_of = (new.number, old.number);
+            if t.is_some() {
+                let polished = [levels.polish(tools, &buffer, new, new_picture, old.number)?, levels.polish(tools, &buffer, old, old_picture, new.number)?];
+                let look = |i| match i {
+                    Image::Color { newest } => Look::Is(if newest { new_picture } else { old_picture }),
+                    Image::Polished { newest } => Look::Is(&polished[!newest as usize]),
+                    Image::Rest { newest } | Image::Luma { newest, .. } => Look::Slot(if newest { new.slot } else { old.slot }),
+                    Image::Output => Look::Is(&target),
+                    _ => Look::Usual,
+                };
+                if levels.motion_of != (new.number, old.number) {
+                    let steps = levels.plan.compare.clone();
+                    // What was found last time helps, if those pictures were the ones before.
+                    let known = if levels.motion_of.0 == old.number { 1.0 } else { 0.0 };
+                    for back in 0..2 { std::mem::swap(&mut levels.past[back], &mut levels.motion[0][1 + 2 * back]); }
+                    levels.run(tools, &buffer, &steps, known, look)?;
+                    levels.motion_of = (new.number, old.number);
+                }
+                levels.run(tools, &buffer, &levels.plan.make(), t.unwrap_or(0.5), look)?;
             }
-            if let Some(t) = t { let steps = levels.plan.show(true, sharp, CLEAN.load(Relaxed)); levels.run(tools, &buffer, &steps, t, look)?; }
         }
         if t.is_none() {
-            let steps = levels.plan.show(false, sharp, CLEAN.load(Relaxed));
-            levels.run(tools, &buffer, &steps, 1.0, |i| match i { Image::Color { .. } => Look::Is(&picture), Image::Output => Look::Is(&target), _ => Look::Usual })?;
-            if steps.is_empty() {
+            if pair.is_none() && sharp {
+                // Nothing will be made from this one: straight to the screen.
+                levels.run(tools, &buffer, &levels.plan.polish(CLEAN.load(Relaxed), Image::Output), 1.0, |i| match i { Image::Color { .. } => Look::Is(&picture), Image::Output => Look::Is(&target), _ => Look::Usual })?;
+            } else {
+                let from = levels.polish(tools, &buffer, &frame, &picture, 0)?;
                 let blit: Option<Retained<AnyObject>> = msg_send![&*buffer, blitCommandEncoder];
                 let blit = blit.ok_or("no encoder")?;
-                let _: () = msg_send![&*blit, copyFromTexture: &*picture, toTexture: &*target];
+                let _: () = msg_send![&*blit, copyFromTexture: &*from, toTexture: &*target];
                 let _: () = msg_send![&*blit, endEncoding];
             }
         }
@@ -629,6 +624,17 @@ unsafe fn our_layer(game: &Obj, device: &AnyObject, size: (usize, usize, usize))
 
 const R8: usize = 10; const RG8: usize = 30; const RG16F: usize = 65; const RGBA16F: usize = 115;
 
+/// Our pictures are small work with a deadline, the game's are big work without one. So ours
+/// go first, or they would wait behind a whole frame of the game and come late.
+unsafe fn first_in_line(queue: &AnyObject) {
+    const HIGH: usize = 0;
+    let ask = sel!(setGPUPriority:);
+    let can: bool = msg_send![queue, respondsToSelector: ask];
+    if !can { return; }
+    let done: bool = msg_send![queue, setGPUPriority: HIGH];
+    if done { note("Winepress's pictures go first on the graphics chip"); }
+}
+
 impl Tools {
     unsafe fn new(device: &AnyObject, format: usize) -> Result<Tools, String> {
         let source = ns_string(metal::METAL).ok_or("no shader source")?;
@@ -665,7 +671,9 @@ impl Tools {
         let _: () = msg_send![&*d, setMagFilter: LINEAR];
         let sampler: Option<Retained<AnyObject>> = msg_send![device, newSamplerStateWithDescriptor: &*d];
         let queue: Option<Retained<AnyObject>> = msg_send![device, newCommandQueue];
-        Ok(Tools { queue: Obj(queue.ok_or("no queue")?), sampler: Obj(sampler.ok_or("no sampler")?), filters: filters_for(device).ok_or("no memory")?, pipes, format })
+        let queue = Obj(queue.ok_or("no queue")?);
+        first_in_line(&queue);
+        Ok(Tools { queue, sampler: Obj(sampler.ok_or("no sampler")?), filters: filters_for(device).ok_or("no memory")?, pipes, format })
     }
 
     unsafe fn pass(&self, buffer: &AnyObject, shader: usize, from: [Option<&Obj>; 5], into: &Obj, values: [f32; 8]) -> Result<(), String> {
@@ -697,6 +705,7 @@ impl Tools {
 }
 
 /// Which texture stands for one of the plan's images.
+#[derive(Clone, Copy)]
 enum Look<'a> { Is(&'a Obj), Slot(usize), Blank, Usual }
 
 /// How many pixels to draw for the screen: all it has under the game. macOS would
@@ -714,7 +723,7 @@ unsafe fn output_size(game: &Obj, input: (usize, usize)) -> (usize, usize) {
 }
 
 impl Levels {
-    unsafe fn new(device: &AnyObject, input: (usize, usize), output: (usize, usize), format: usize) -> Option<Levels> {
+    unsafe fn new(device: &AnyObject, input: (usize, usize), output: (usize, usize), format: usize, sharp: bool) -> Option<Levels> {
         const DRAWN: usize = 1 | 4;
         let plan = Plan::new((input.0 as u32, input.1 as u32), (output.0 as u32, output.1 as u32));
         let one = |s: (u32, u32), format| new_texture(device, (s.0 as usize, s.1 as usize, format), DRAWN);
@@ -728,11 +737,15 @@ impl Levels {
             let m = || one(Plan::motion_size(&plan.levels, level), RGBA16F);
             motion.push([m()?, m()?, m()?, m()?]);
         }
-        let chosen = [one(plan.chosen_size(), RGBA16F)?, one(plan.chosen_size(), RGBA16F)?];
-        let past = [one(plan.chosen_size(), RGBA16F)?, one(plan.chosen_size(), RGBA16F)?];
-        let (made, blank) = (one(plan.input, format)?, one((1, 1), R8)?);
+        let half = || one(plan.chosen_size(), RGBA16F);
+        let (chosen, fine) = ([half()?, half()?], [half()?, half()?, half()?, half()?]);
+        let coarse = || one(Plan::motion_size(&plan.levels, 0), RGBA16F);
+        let past = [coarse()?, coarse()?];
+        let (camera, blank) = (one((2, 1), RGBA16F)?, one((1, 1), R8)?);
         let (clean, sense) = if input == output { (blank.clone(), blank.clone()) } else { (one(plan.input, format)?, one(plan.input, RG16F)?) };
-        Some(Levels { plan, luma, rest, learned: [0; SLOTS], motion, motion_of: (0, 0), chosen, made, clean, sense, blank, past })
+        let mut polished = vec![];
+        if sharp { for _ in 0..3 { polished.push((0, one(plan.output, format)?)); } }
+        Some(Levels { plan, luma, rest, learned: [0; SLOTS], motion, motion_of: (0, 0), chosen, fine, camera, clean, sense, blank, past, polished })
     }
 
     /// Only what enlarging one picture takes.
@@ -742,7 +755,19 @@ impl Levels {
         let clean = new_texture(device, (input.0, input.1, format), 1 | 4)?;
         let sense = new_texture(device, (input.0, input.1, RG16F), 1 | 4)?;
         let past = [blank.clone(), blank.clone()];
-        Some(Levels { past, plan, luma: vec![], rest: vec![], learned: [0; SLOTS], motion: vec![], motion_of: (0, 0), chosen: [blank.clone(), blank.clone()], made: blank.clone(), clean, sense, blank })
+        Some(Levels { past, plan, luma: vec![], rest: vec![], learned: [0; SLOTS], motion: vec![], motion_of: (0, 0), chosen: [blank.clone(), blank.clone()], fine: std::array::from_fn(|_| blank.clone()), camera: blank.clone(), clean, sense, blank, polished: vec![] })
+    }
+
+    /// One of the game's pictures the way it gets shown. Each one is enlarged once, however
+    /// many pictures are made from it. `keep` is the number of another one that is needed as well.
+    unsafe fn polish(&mut self, tools: &Tools, buffer: &AnyObject, frame: &Frame, picture: &Obj, keep: u64) -> Result<Obj, String> {
+        if self.polished.is_empty() { return Ok(picture.clone()); }
+        if let Some(p) = self.polished.iter().find(|p| p.0 == frame.number) { return Ok(p.1.clone()); }
+        let oldest = (0..self.polished.len()).filter(|&i| self.polished[i].0 != keep || keep == 0).min_by_key(|&i| self.polished[i].0).ok_or("no place")?;
+        let into = self.polished[oldest].1.clone();
+        self.run(tools, buffer, &self.plan.polish(CLEAN.load(Relaxed), Image::Output), 1.0, |i| match i { Image::Color { .. } => Look::Is(picture), Image::Output => Look::Is(&into), _ => Look::Usual })?;
+        self.polished[oldest].0 = frame.number;
+        Ok(into)
     }
 
     unsafe fn run<'a>(&self, tools: &Tools, buffer: &AnyObject, steps: &[Step], t: f32, look: impl Fn(Image) -> Look<'a>) -> Result<(), String> {
@@ -755,7 +780,8 @@ impl Levels {
                 (_, Image::Motion { level, smooth, back }) => self.motion[level][smooth as usize + 2 * back as usize].clone(),
                 (_, Image::Past { back }) => self.past[back as usize].clone(),
                 (_, Image::Chosen { smooth }) => self.chosen[smooth as usize].clone(),
-                (_, Image::Made) => self.made.clone(),
+                (_, Image::Fine { smooth, back }) => self.fine[smooth as usize + 2 * back as usize].clone(),
+                (_, Image::Camera) => self.camera.clone(),
                 (_, Image::Clean) => self.clean.clone(),
                 (_, Image::Sense) => self.sense.clone(),
                 (_, Image::Filters) => tools.filters.clone(),
