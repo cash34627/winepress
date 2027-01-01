@@ -2268,101 +2268,101 @@ fragment look1_Output look1_(
 , constant Params& p [[buffer(0)]]
 ) {
     const Out in_14 = { pos_14, varyings_16.uv_8 };
-    metal::float4 a = metal::float4(0.1095, 0.2716, 0.2289, -0.0267);
-    metal::float4 b = metal::float4(-0.0154, 0.1046, 0.352, -0.0025);
+    metal::float4 a = metal::float4(0.005762, 0.013955, 0.01064, -0.001248);
+    metal::float4 b = metal::float4(-0.000767, 0.006076, 0.017283, -0.000354);
     metal::int2 o_7 = naga_f2i32(in_14.pos.xy);
     {
         metal::int2 _e21 = near_1(as_type<metal::int2>(as_type<metal::uint2>(o_7) + as_type<metal::uint2>(metal::int2(-1, -1))), p);
         metal::float4 _e23 = cur.read(metal::uint2(_e21), 0);
         float _e25 = light(_e23.xyz);
-        float l_1 = _e25 - 0.5;
-        metal::float4 _e28 = a;
-        a = _e28 + (l_1 * metal::float4(-0.4431, -1.0256, 0.0852, -0.5504));
-        metal::float4 _e36 = b;
-        b = _e36 + (l_1 * metal::float4(0.1919, -0.4664, -0.2118, 1.0125));
+        float l_1 = (_e25 * 0.0625) - 0.03125;
+        metal::float4 _e30 = a;
+        a = _e30 + (l_1 * metal::float4(-0.25, -0.8125, 0.03125, -0.4375));
+        metal::float4 _e38 = b;
+        b = _e38 + (l_1 * metal::float4(0.109375, -0.34375, -0.15625, 0.8125));
     }
     {
-        metal::int2 _e49 = near_1(as_type<metal::int2>(as_type<metal::uint2>(o_7) + as_type<metal::uint2>(metal::int2(0, -1))), p);
-        metal::float4 _e51 = cur.read(metal::uint2(_e49), 0);
-        float _e53 = light(_e51.xyz);
-        float l_2 = _e53 - 0.5;
-        metal::float4 _e56 = a;
-        a = _e56 + (l_2 * metal::float4(-0.654, 0.8143, 0.03, 0.8492));
-        metal::float4 _e64 = b;
-        b = _e64 + (l_2 * metal::float4(-0.2077, -0.6154, 0.1636, 0.4654));
+        metal::int2 _e51 = near_1(as_type<metal::int2>(as_type<metal::uint2>(o_7) + as_type<metal::uint2>(metal::int2(0, -1))), p);
+        metal::float4 _e53 = cur.read(metal::uint2(_e51), 0);
+        float _e55 = light(_e53.xyz);
+        float l_2 = (_e55 * 0.0625) - 0.03125;
+        metal::float4 _e60 = a;
+        a = _e60 + (l_2 * metal::float4(-0.6875, 0.625, 0.078125, 0.5625));
+        metal::float4 _e68 = b;
+        b = _e68 + (l_2 * metal::float4(-0.125, -0.53125, 0.109375, 0.375));
     }
     {
-        metal::int2 _e77 = near_1(as_type<metal::int2>(as_type<metal::uint2>(o_7) + as_type<metal::uint2>(metal::int2(1, -1))), p);
-        metal::float4 _e79 = cur.read(metal::uint2(_e77), 0);
-        float _e81 = light(_e79.xyz);
-        float l_3 = _e81 - 0.5;
-        metal::float4 _e84 = a;
-        a = _e84 + (l_3 * metal::float4(0.3239, 0.3571, 0.049, -0.364));
-        metal::float4 _e92 = b;
-        b = _e92 + (l_3 * metal::float4(-0.0184, 0.1414, -0.1992, -0.0843));
+        metal::int2 _e81 = near_1(as_type<metal::int2>(as_type<metal::uint2>(o_7) + as_type<metal::uint2>(metal::int2(1, -1))), p);
+        metal::float4 _e83 = cur.read(metal::uint2(_e81), 0);
+        float _e85 = light(_e83.xyz);
+        float l_3 = (_e85 * 0.0625) - 0.03125;
+        metal::float4 _e90 = a;
+        a = _e90 + (l_3 * metal::float4(0.3125, 0.265625, 0.046875, -0.140625));
+        metal::float4 _e98 = b;
+        b = _e98 + (l_3 * metal::float4(0.0, 0.109375, -0.140625, -0.0625));
     }
     {
-        metal::int2 _e105 = near_1(as_type<metal::int2>(as_type<metal::uint2>(o_7) + as_type<metal::uint2>(metal::int2(-1, 0))), p);
-        metal::float4 _e107 = cur.read(metal::uint2(_e105), 0);
-        float _e109 = light(_e107.xyz);
-        float l_4 = _e109 - 0.5;
-        metal::float4 _e112 = a;
-        a = _e112 + (l_4 * metal::float4(-0.3911, -0.1757, 0.362, 1.3831));
-        metal::float4 _e120 = b;
-        b = _e120 + (l_4 * metal::float4(-0.1201, 0.4752, 0.2542, -1.1983));
+        metal::int2 _e111 = near_1(as_type<metal::int2>(as_type<metal::uint2>(o_7) + as_type<metal::uint2>(metal::int2(-1, 0))), p);
+        metal::float4 _e113 = cur.read(metal::uint2(_e111), 0);
+        float _e115 = light(_e113.xyz);
+        float l_4 = (_e115 * 0.0625) - 0.03125;
+        metal::float4 _e120 = a;
+        a = _e120 + (l_4 * metal::float4(-0.375, -0.109375, 0.28125, 1.1875));
+        metal::float4 _e128 = b;
+        b = _e128 + (l_4 * metal::float4(0.0625, 0.40625, 0.171875, -1.0));
     }
     {
-        metal::float4 _e130 = cur.read(metal::uint2(o_7), 0);
-        float _e132 = light(_e130.xyz);
-        float l_5 = _e132 - 0.5;
-        metal::float4 _e135 = a;
-        a = _e135 + (l_5 * metal::float4(-0.1698, 0.2063, -1.0583, -0.6541));
-        metal::float4 _e143 = b;
-        b = _e143 + (l_5 * metal::float4(-1.757, -0.6385, -0.4541, -0.87));
+        metal::float4 _e138 = cur.read(metal::uint2(o_7), 0);
+        float _e140 = light(_e138.xyz);
+        float l_5 = (_e140 * 0.0625) - 0.03125;
+        metal::float4 _e145 = a;
+        a = _e145 + (l_5 * metal::float4(-0.125, 0.140625, -0.875, -0.71875));
+        metal::float4 _e153 = b;
+        b = _e153 + (l_5 * metal::float4(-1.5625, -0.453125, -0.328125, -0.53125));
     }
     {
-        metal::int2 _e156 = near_1(as_type<metal::int2>(as_type<metal::uint2>(o_7) + as_type<metal::uint2>(metal::int2(1, 0))), p);
-        metal::float4 _e158 = cur.read(metal::uint2(_e156), 0);
-        float _e160 = light(_e158.xyz);
-        float l_6 = _e160 - 0.5;
-        metal::float4 _e163 = a;
-        a = _e163 + (l_6 * metal::float4(-0.1419, -0.9768, -0.2898, -0.7692));
-        metal::float4 _e171 = b;
-        b = _e171 + (l_6 * metal::float4(0.7328, 0.0775, 1.6407, 0.5854));
+        metal::int2 _e166 = near_1(as_type<metal::int2>(as_type<metal::uint2>(o_7) + as_type<metal::uint2>(metal::int2(1, 0))), p);
+        metal::float4 _e168 = cur.read(metal::uint2(_e166), 0);
+        float _e170 = light(_e168.xyz);
+        float l_6 = (_e170 * 0.0625) - 0.03125;
+        metal::float4 _e175 = a;
+        a = _e175 + (l_6 * metal::float4(-0.046875, -0.71875, -0.1875, -0.5625));
+        metal::float4 _e183 = b;
+        b = _e183 + (l_6 * metal::float4(0.6875, 0.078125, 1.3125, 0.421875));
     }
     {
-        metal::int2 _e184 = near_1(as_type<metal::int2>(as_type<metal::uint2>(o_7) + as_type<metal::uint2>(metal::int2(-1, 1))), p);
-        metal::float4 _e186 = cur.read(metal::uint2(_e184), 0);
-        float _e188 = light(_e186.xyz);
-        float l_7 = _e188 - 0.5;
-        metal::float4 _e191 = a;
-        a = _e191 + (l_7 * metal::float4(0.0226, 0.1439, 0.1071, -0.41));
-        metal::float4 _e199 = b;
-        b = _e199 + (l_7 * metal::float4(0.3695, -0.1078, 0.0729, -0.4116));
+        metal::int2 _e196 = near_1(as_type<metal::int2>(as_type<metal::uint2>(o_7) + as_type<metal::uint2>(metal::int2(-1, 1))), p);
+        metal::float4 _e198 = cur.read(metal::uint2(_e196), 0);
+        float _e200 = light(_e198.xyz);
+        float l_7 = (_e200 * 0.0625) - 0.03125;
+        metal::float4 _e205 = a;
+        a = _e205 + (l_7 * metal::float4(0.0625, 0.09375, 0.09375, -0.265625));
+        metal::float4 _e213 = b;
+        b = _e213 + (l_7 * metal::float4(0.09375, -0.046875, 0.03125, -0.28125));
     }
     {
-        metal::int2 _e212 = near_1(as_type<metal::int2>(as_type<metal::uint2>(o_7) + as_type<metal::uint2>(metal::int2(0, 1))), p);
-        metal::float4 _e214 = cur.read(metal::uint2(_e212), 0);
-        float _e216 = light(_e214.xyz);
-        float l_8 = _e216 - 0.5;
-        metal::float4 _e219 = a;
-        a = _e219 + (l_8 * metal::float4(-0.3142, -0.1817, 0.0623, 0.2681));
-        metal::float4 _e227 = b;
-        b = _e227 + (l_8 * metal::float4(0.7446, -0.0002, 0.1416, 0.7522));
+        metal::int2 _e226 = near_1(as_type<metal::int2>(as_type<metal::uint2>(o_7) + as_type<metal::uint2>(metal::int2(0, 1))), p);
+        metal::float4 _e228 = cur.read(metal::uint2(_e226), 0);
+        float _e230 = light(_e228.xyz);
+        float l_8 = (_e230 * 0.0625) - 0.03125;
+        metal::float4 _e235 = a;
+        a = _e235 + (l_8 * metal::float4(-0.140625, -0.140625, 0.109375, 0.09375));
+        metal::float4 _e243 = b;
+        b = _e243 + (l_8 * metal::float4(0.8125, -0.015625, 0.109375, 0.5625));
     }
     {
-        metal::int2 _e240 = near_1(as_type<metal::int2>(as_type<metal::uint2>(o_7) + as_type<metal::uint2>(metal::int2(1, 1))), p);
-        metal::float4 _e242 = cur.read(metal::uint2(_e240), 0);
-        float _e244 = light(_e242.xyz);
-        float l_9 = _e244 - 0.5;
-        metal::float4 _e247 = a;
-        a = _e247 + (l_9 * metal::float4(0.4662, 0.2803, 0.2626, 0.2154));
-        metal::float4 _e255 = b;
-        b = _e255 + (l_9 * metal::float4(0.0701, 0.013, -0.7008, -0.2541));
+        metal::int2 _e256 = near_1(as_type<metal::int2>(as_type<metal::uint2>(o_7) + as_type<metal::uint2>(metal::int2(1, 1))), p);
+        metal::float4 _e258 = cur.read(metal::uint2(_e256), 0);
+        float _e260 = light(_e258.xyz);
+        float l_9 = (_e260 * 0.0625) - 0.03125;
+        metal::float4 _e265 = a;
+        a = _e265 + (l_9 * metal::float4(0.3125, 0.203125, 0.140625, 0.265625));
+        metal::float4 _e273 = b;
+        b = _e273 + (l_9 * metal::float4(-0.0625, -0.046875, -0.53125, -0.25));
     }
-    metal::float4 _e263 = a;
-    metal::float4 _e267 = b;
-    const auto _tmp_2 = Two {metal::max(_e263, metal::float4(0.0)), metal::max(_e267, metal::float4(0.0))};
+    metal::float4 _e281 = a;
+    metal::float4 _e285 = b;
+    const auto _tmp_2 = Two {metal::max(_e281, metal::float4(0.0)), metal::max(_e285, metal::float4(0.0))};
     return look1_Output { _tmp_2.a, _tmp_2.b };
 }
 
@@ -2382,88 +2382,88 @@ fragment look2_Output look2_(
 , constant Params& p [[buffer(0)]]
 ) {
     const Out in_15 = { pos_15, varyings_17.uv_8 };
-    metal::float4 a_1 = metal::float4(0.0905, -0.041, 0.3506, 0.1171);
-    metal::float4 b_1 = metal::float4(0.0703, 0.4072, 0.0856, 0.0946);
+    metal::float4 a_1 = metal::float4(0.012936, 0.002191, 0.041357, 0.017219);
+    metal::float4 b_1 = metal::float4(0.00055, 0.048007, 0.010753, 0.015488);
     metal::int2 at_14 = naga_f2i32(in_15.pos.xy);
     {
         metal::int2 _e20 = near_1(as_type<metal::int2>(as_type<metal::uint2>(at_14) + as_type<metal::uint2>(metal::int2(-1, -1))), p);
         metal::float4 c_22 = cur.read(metal::uint2(_e20), 0);
         metal::float4 d_7 = prev.read(metal::uint2(_e20), 0);
         metal::float4 _e27 = a_1;
-        a_1 = _e27 + ((metal::float4x4(metal::float4(-0.2257, 0.1236, -0.0733, 0.0917), metal::float4(0.0146, 0.0261, -0.1485, 0.1461), metal::float4(-0.1021, -0.0971, -0.1525, 0.3696), metal::float4(-0.2062, -0.0234, -0.0311, 0.0464)) * c_22) + (metal::float4x4(metal::float4(-0.3965, 0.1034, 0.0556, 0.3793), metal::float4(0.0443, -0.2063, -0.0175, -0.0208), metal::float4(-0.1226, 0.1299, 0.7205, -0.3541), metal::float4(0.0612, -0.0175, -0.0016, 0.0491)) * d_7));
+        a_1 = _e27 + ((metal::float4x4(metal::float4(-0.3125, 0.203125, -0.15625, 0.171875), metal::float4(0.046875, 0.046875, -0.3125, 0.296875), metal::float4(-0.0625, -0.15625, -0.328125, 0.625), metal::float4(-0.328125, -0.0625, -0.03125, -0.109375)) * c_22) + (metal::float4x4(metal::float4(-0.8125, 0.09375, 0.109375, 0.8125), metal::float4(0.109375, -0.34375, 0.015625, -0.046875), metal::float4(-0.28125, 0.203125, 1.3125, -0.8125), metal::float4(0.1875, -0.046875, -0.03125, 0.09375)) * d_7));
         metal::float4 _e74 = b_1;
-        b_1 = _e74 + ((metal::float4x4(metal::float4(-0.0844, 0.1093, -0.0796, 0.0494), metal::float4(0.0, 0.1563, 0.3131, -0.0261), metal::float4(0.0819, 0.2502, -0.1424, -0.1493), metal::float4(-0.2646, -0.0399, -0.0085, -0.1327)) * c_22) + (metal::float4x4(metal::float4(-0.1421, 0.1649, -0.2828, 0.0144), metal::float4(0.0082, -0.0352, 0.0907, 0.0976), metal::float4(-0.033, -0.5765, -1.2824, -0.0512), metal::float4(0.0034, 0.0174, 0.0987, 0.0204)) * d_7));
+        b_1 = _e74 + ((metal::float4x4(metal::float4(-0.15625, 0.171875, -0.140625, 0.09375), metal::float4(-0.03125, 0.296875, 0.5625, -0.015625), metal::float4(0.1875, 0.46875, -0.359375, -0.25), metal::float4(-0.453125, -0.125, -0.109375, -0.203125)) * c_22) + (metal::float4x4(metal::float4(-0.40625, 0.46875, -0.484375, -0.03125), metal::float4(-0.046875, -0.078125, 0.171875, 0.1875), metal::float4(-0.03125, -1.0625, -2.5, -0.171875), metal::float4(-0.0625, 0.03125, 0.25, 0.046875)) * d_7));
     }
     {
         metal::int2 _e125 = near_1(as_type<metal::int2>(as_type<metal::uint2>(at_14) + as_type<metal::uint2>(metal::int2(0, -1))), p);
         metal::float4 c_23 = cur.read(metal::uint2(_e125), 0);
         metal::float4 d_8 = prev.read(metal::uint2(_e125), 0);
         metal::float4 _e132 = a_1;
-        a_1 = _e132 + ((metal::float4x4(metal::float4(0.1662, 0.1375, 0.173, 0.0139), metal::float4(0.1675, -0.002, -0.0591, 0.2467), metal::float4(-0.3929, -0.1631, -0.1288, 0.0037), metal::float4(0.0377, 0.0958, 0.2967, 0.743)) * c_23) + (metal::float4x4(metal::float4(0.4136, 0.0861, -0.1724, 0.4727), metal::float4(0.1077, -0.1554, -0.1611, -0.0331), metal::float4(0.0568, 0.0963, -0.396, -0.2844), metal::float4(0.0607, -0.0188, -0.0424, 0.4782)) * d_8));
+        a_1 = _e132 + ((metal::float4x4(metal::float4(0.28125, 0.265625, 0.390625, 0.046875), metal::float4(0.28125, -0.015625, -0.203125, 0.34375), metal::float4(-0.84375, -0.3125, -0.296875, 0.046875), metal::float4(0.109375, 0.15625, 0.5625, 1.5625)) * c_23) + (metal::float4x4(metal::float4(0.8125, 0.09375, -0.40625, 1.0625), metal::float4(0.171875, -0.25, -0.28125, -0.03125), metal::float4(0.203125, 0.125, -0.71875, -0.484375), metal::float4(0.078125, 0.0, -0.0625, 0.875)) * d_8));
         metal::float4 _e179 = b_1;
-        b_1 = _e179 + ((metal::float4x4(metal::float4(-0.0047, -0.0926, 0.0577, -0.0954), metal::float4(0.1734, 0.0063, -0.4683, -0.1417), metal::float4(-0.276, 0.5498, 0.3258, -0.4868), metal::float4(-0.1135, 0.0841, -0.0445, 0.0024)) * c_23) + (metal::float4x4(metal::float4(-0.253, 0.1775, -0.3824, 0.3313), metal::float4(-0.0375, 0.059, -0.2619, 0.1594), metal::float4(-0.0607, 0.2618, 0.4492, 0.4154), metal::float4(0.1998, 0.1203, -1.0124, 0.2937)) * d_8));
+        b_1 = _e179 + ((metal::float4x4(metal::float4(0.046875, -0.1875, 0.140625, -0.15625), metal::float4(0.328125, -0.046875, -0.84375, -0.21875), metal::float4(-0.484375, 1.0, 0.625, -0.9375), metal::float4(-0.171875, 0.28125, -0.078125, -0.03125)) * c_23) + (metal::float4x4(metal::float4(-0.4375, 0.5, -0.78125, 0.625), metal::float4(-0.0625, 0.15625, -0.53125, 0.25), metal::float4(-0.046875, 0.4375, 0.84375, 0.78125), metal::float4(0.4375, 0.1875, -1.5, 0.53125)) * d_8));
     }
     {
         metal::int2 _e230 = near_1(as_type<metal::int2>(as_type<metal::uint2>(at_14) + as_type<metal::uint2>(metal::int2(1, -1))), p);
         metal::float4 c_24 = cur.read(metal::uint2(_e230), 0);
         metal::float4 d_9 = prev.read(metal::uint2(_e230), 0);
         metal::float4 _e237 = a_1;
-        a_1 = _e237 + ((metal::float4x4(metal::float4(-0.0482, 0.123, -0.1162, 0.253), metal::float4(0.2279, 0.0558, -0.0407, 0.1372), metal::float4(0.7687, -0.0453, 0.153, -0.0561), metal::float4(-0.2039, -0.0165, 0.0031, -0.009)) * c_24) + (metal::float4x4(metal::float4(0.3676, 0.1189, 0.0458, -0.0523), metal::float4(-0.0931, 0.014, 0.18, -0.1387), metal::float4(0.4493, -0.0031, 0.1476, 0.316), metal::float4(-0.5544, 0.0561, -0.0703, -0.5181)) * d_9));
+        a_1 = _e237 + ((metal::float4x4(metal::float4(-0.078125, 0.140625, -0.265625, 0.484375), metal::float4(0.375, 0.046875, -0.109375, 0.28125), metal::float4(1.4375, -0.046875, 0.25, -0.109375), metal::float4(-0.4375, 0.015625, 0.03125, 0.03125)) * c_24) + (metal::float4x4(metal::float4(0.59375, 0.1875, 0.171875, -0.3125), metal::float4(-0.125, 0.015625, 0.28125, -0.21875), metal::float4(0.65625, -0.015625, 0.203125, 0.53125), metal::float4(-0.75, 0.0625, -0.125, -0.71875)) * d_9));
         metal::float4 _e284 = b_1;
-        b_1 = _e284 + ((metal::float4x4(metal::float4(0.0794, -0.0035, -0.0406, 0.0398), metal::float4(0.0248, 0.0414, 0.4925, 0.0235), metal::float4(0.0452, 0.3814, 0.3219, -0.1464), metal::float4(-0.2181, 0.1281, -0.2185, 0.5184)) * c_24) + (metal::float4x4(metal::float4(-0.0491, 0.1191, -0.3099, 0.0866), metal::float4(-0.0279, -0.1777, 0.3227, 0.18), metal::float4(0.0962, 0.112, 0.6512, 0.0548), metal::float4(-0.3408, -0.1723, -0.0796, 0.1061)) * d_9));
+        b_1 = _e284 + ((metal::float4x4(metal::float4(0.125, 0.03125, -0.09375, 0.171875), metal::float4(0.09375, 0.0625, 1.0, -0.03125), metal::float4(0.0, 0.65625, 0.65625, -0.390625), metal::float4(-0.53125, 0.1875, -0.375, 1.125)) * c_24) + (metal::float4x4(metal::float4(-0.046875, 0.0625, -0.75, 0.03125), metal::float4(-0.09375, -0.25, 0.75, 0.34375), metal::float4(0.125, 0.140625, 1.1875, 0.09375), metal::float4(-0.53125, -0.171875, 0.109375, 0.296875)) * d_9));
     }
     {
         metal::int2 _e335 = near_1(as_type<metal::int2>(as_type<metal::uint2>(at_14) + as_type<metal::uint2>(metal::int2(-1, 0))), p);
         metal::float4 c_25 = cur.read(metal::uint2(_e335), 0);
         metal::float4 d_10 = prev.read(metal::uint2(_e335), 0);
         metal::float4 _e342 = a_1;
-        a_1 = _e342 + ((metal::float4x4(metal::float4(-0.085, -0.0908, -0.1095, -0.0084), metal::float4(-0.343, 0.1315, 0.2107, -0.5061), metal::float4(-0.3092, 0.4448, 0.0272, -0.397), metal::float4(-0.6396, -0.0245, 0.0286, 0.2576)) * c_25) + (metal::float4x4(metal::float4(-0.4927, -0.0447, -0.0489, 0.0528), metal::float4(0.0918, -0.0691, 0.0653, 0.0087), metal::float4(0.6599, -0.4542, 0.1001, 0.7029), metal::float4(-0.2401, 0.0945, -0.0043, -0.1687)) * d_10));
+        a_1 = _e342 + ((metal::float4x4(metal::float4(-0.109375, -0.265625, -0.1875, -0.046875), metal::float4(-0.65625, 0.203125, 0.34375, -1.0), metal::float4(-0.453125, 0.75, 0.015625, -0.8125), metal::float4(-1.1875, -0.21875, 0.03125, 0.34375)) * c_25) + (metal::float4x4(metal::float4(-1.0625, -0.078125, -0.0625, 0.46875), metal::float4(0.21875, -0.046875, 0.15625, 0.078125), metal::float4(1.3125, -0.9375, 0.171875, 1.375), metal::float4(-0.328125, 0.140625, -0.03125, -0.375)) * d_10));
         metal::float4 _e389 = b_1;
-        b_1 = _e389 + ((metal::float4x4(metal::float4(0.2879, -0.0116, 0.0437, -0.0639), metal::float4(-0.2271, -0.395, -0.3797, -0.0487), metal::float4(-0.1645, 0.1062, -0.0106, -0.2014), metal::float4(-0.6731, 0.0136, -0.2958, 0.0923)) * c_25) + (metal::float4x4(metal::float4(0.1798, 0.2032, -0.1894, -0.0117), metal::float4(-0.0602, 0.1238, 0.2808, -0.1608), metal::float4(0.9829, 0.4148, 0.1462, -0.1131), metal::float4(-0.539, -0.0487, -0.1987, 0.0022)) * d_10));
+        b_1 = _e389 + ((metal::float4x4(metal::float4(0.5, 0.03125, 0.09375, -0.09375), metal::float4(-0.359375, -0.75, -0.6875, -0.109375), metal::float4(-0.21875, 0.046875, -0.046875, -0.40625), metal::float4(-1.375, 0.03125, -0.625, 0.15625)) * c_25) + (metal::float4x4(metal::float4(0.1875, 0.65625, -0.75, -0.1875), metal::float4(-0.046875, 0.234375, 0.53125, -0.328125), metal::float4(1.9375, 0.84375, 0.328125, -0.21875), metal::float4(-0.84375, -0.15625, -0.28125, 0.0)) * d_10));
     }
     {
         metal::float4 c_26 = cur.read(metal::uint2(at_14), 0);
         metal::float4 d_11 = prev.read(metal::uint2(at_14), 0);
         metal::float4 _e442 = a_1;
-        a_1 = _e442 + ((metal::float4x4(metal::float4(-0.0686, 0.0087, -0.144, -0.5121), metal::float4(0.3953, 0.1914, 0.4197, 0.6033), metal::float4(-0.6575, -0.0007, -0.056, 0.1064), metal::float4(-0.0143, 0.6623, 0.3193, 0.2488)) * c_26) + (metal::float4x4(metal::float4(0.0744, 0.3111, -0.0136, -0.9256), metal::float4(-0.041, 0.0504, -0.266, -0.2754), metal::float4(-1.2629, -0.2238, -0.0103, -0.1494), metal::float4(-0.6164, 0.1272, 0.0878, 0.6294)) * d_11));
+        a_1 = _e442 + ((metal::float4x4(metal::float4(-0.15625, 0.0625, -0.328125, -1.0625), metal::float4(0.84375, 0.359375, 0.78125, 1.125), metal::float4(-1.3125, 0.015625, -0.140625, 0.234375), metal::float4(-0.125, 1.125, 0.53125, 0.5625)) * c_26) + (metal::float4x4(metal::float4(-0.71875, 0.9375, 0.078125, -2.625), metal::float4(-0.078125, 0.203125, -0.5625, -0.46875), metal::float4(-2.5, -0.484375, -0.078125, -0.296875), metal::float4(-1.25, 0.3125, 0.09375, 1.3125)) * d_11));
         metal::float4 _e489 = b_1;
-        b_1 = _e489 + ((metal::float4x4(metal::float4(0.071, -0.2147, 0.1124, 0.0642), metal::float4(-0.3416, 0.2287, -0.7735, 0.4306), metal::float4(-0.292, -0.7107, 0.0859, 0.4597), metal::float4(-0.6119, 0.003, -0.3629, -0.1291)) * c_26) + (metal::float4x4(metal::float4(0.0235, -0.1514, -0.5344, -0.4799), metal::float4(-0.0533, -0.0602, -0.2336, -0.0025), metal::float4(-0.0298, -0.0052, -0.5048, -0.5716), metal::float4(-0.7703, 0.1924, -0.8177, 0.1289)) * d_11));
+        b_1 = _e489 + ((metal::float4x4(metal::float4(0.203125, -0.375, 0.1875, 0.171875), metal::float4(-0.71875, 0.4375, -1.4375, 0.8125), metal::float4(-0.5625, -1.5625, 0.109375, 0.875), metal::float4(-1.25, -0.03125, -0.9375, -0.234375)) * c_26) + (metal::float4x4(metal::float4(0.6875, -0.34375, -1.3125, -1.125), metal::float4(-0.046875, -0.125, -0.59375, -0.078125), metal::float4(0.0, 0.0, -0.875, -1.1875), metal::float4(-0.875, 0.484375, -1.5, 0.296875)) * d_11));
     }
     {
         metal::int2 _e540 = near_1(as_type<metal::int2>(as_type<metal::uint2>(at_14) + as_type<metal::uint2>(metal::int2(1, 0))), p);
         metal::float4 c_27 = cur.read(metal::uint2(_e540), 0);
         metal::float4 d_12 = prev.read(metal::uint2(_e540), 0);
         metal::float4 _e547 = a_1;
-        a_1 = _e547 + ((metal::float4x4(metal::float4(-0.1643, 0.0914, 0.0484, 0.0903), metal::float4(-0.7011, 0.0207, -0.4997, -0.5546), metal::float4(0.6231, -0.2842, 0.0788, -0.1572), metal::float4(0.4809, 0.2433, -0.0979, -0.0751)) * c_27) + (metal::float4x4(metal::float4(-0.4907, -0.099, -0.137, -0.4818), metal::float4(-0.0256, 0.1844, -0.1194, -0.2923), metal::float4(0.289, 0.0143, -0.228, 0.0267), metal::float4(-0.341, -0.2514, 0.1305, -0.5909)) * d_12));
+        a_1 = _e547 + ((metal::float4x4(metal::float4(-0.390625, 0.171875, 0.171875, 0.140625), metal::float4(-1.375, -0.015625, -1.0, -1.0), metal::float4(1.125, -0.5625, 0.15625, -0.25), metal::float4(0.84375, 0.65625, -0.1875, -0.28125)) * c_27) + (metal::float4x4(metal::float4(-1.0625, -0.015625, -0.265625, -1.25), metal::float4(-0.109375, 0.28125, -0.203125, -0.53125), metal::float4(0.625, 0.0, -0.40625, 0.046875), metal::float4(-0.328125, -0.359375, 0.296875, -1.125)) * d_12));
         metal::float4 _e594 = b_1;
-        b_1 = _e594 + ((metal::float4x4(metal::float4(0.1359, -0.1435, -0.2463, -0.2898), metal::float4(-0.1181, -0.1437, -0.6096, 0.3544), metal::float4(0.1404, -0.0103, 0.6622, 0.2339), metal::float4(0.039, 0.2241, 0.5704, -0.8782)) * c_27) + (metal::float4x4(metal::float4(0.0954, -0.1991, -0.0784, -0.2501), metal::float4(-0.1244, 0.0554, 0.1652, -0.3201), metal::float4(0.0492, -0.0023, 0.2477, 0.1887), metal::float4(-1.2737, 0.0568, -0.4524, 0.0348)) * d_12));
+        b_1 = _e594 + ((metal::float4x4(metal::float4(0.296875, -0.1875, -0.453125, -0.5), metal::float4(-0.140625, -0.28125, -1.125, 0.71875), metal::float4(0.1875, -0.09375, 1.25, 0.5), metal::float4(0.140625, 0.21875, 1.0625, -1.5625)) * c_27) + (metal::float4x4(metal::float4(0.25, -0.375, -0.09375, -0.4375), metal::float4(-0.265625, 0.125, 0.34375, -0.6875), metal::float4(0.109375, -0.03125, 0.4375, 0.34375), metal::float4(-2.875, 0.203125, -0.84375, 0.140625)) * d_12));
     }
     {
         metal::int2 _e645 = near_1(as_type<metal::int2>(as_type<metal::uint2>(at_14) + as_type<metal::uint2>(metal::int2(-1, 1))), p);
         metal::float4 c_28 = cur.read(metal::uint2(_e645), 0);
         metal::float4 d_13 = prev.read(metal::uint2(_e645), 0);
         metal::float4 _e652 = a_1;
-        a_1 = _e652 + ((metal::float4x4(metal::float4(-0.0349, 0.0666, 0.0242, 0.2115), metal::float4(0.0646, -0.1512, 0.1503, 0.3133), metal::float4(0.1585, -0.1136, -0.0459, 0.0186), metal::float4(-0.3127, -0.1937, 0.009, 0.1905)) * c_28) + (metal::float4x4(metal::float4(-0.3951, -0.0496, -0.0333, 0.0035), metal::float4(0.0396, 0.1036, 0.0289, 0.0691), metal::float4(-0.0151, 0.5163, 0.0963, 0.01), metal::float4(-0.0593, 0.0082, 0.007, -0.0484)) * d_13));
+        a_1 = _e652 + ((metal::float4x4(metal::float4(-0.125, 0.0625, 0.015625, 0.4375), metal::float4(0.078125, -0.3125, 0.265625, 0.5625), metal::float4(0.359375, -0.109375, -0.078125, -0.015625), metal::float4(-0.421875, -0.359375, 0.015625, 0.25)) * c_28) + (metal::float4x4(metal::float4(-0.78125, -0.234375, -0.046875, 0.0625), metal::float4(0.046875, 0.203125, 0.03125, 0.109375), metal::float4(-0.046875, 0.875, 0.15625, -0.015625), metal::float4(-0.046875, -0.015625, 0.015625, -0.140625)) * d_13));
         metal::float4 _e699 = b_1;
-        b_1 = _e699 + ((metal::float4x4(metal::float4(-0.1736, 0.0981, 0.1021, -0.0452), metal::float4(0.4824, 0.1241, -0.1453, -0.1315), metal::float4(0.1178, -0.1847, -0.172, -0.0009), metal::float4(-0.1194, -0.0025, -0.2274, -0.0554)) * c_28) + (metal::float4x4(metal::float4(-0.0207, 0.0609, -0.0356, -0.1232), metal::float4(-0.1811, 0.118, 0.3943, 0.136), metal::float4(-0.7227, 0.102, 0.0138, 0.0167), metal::float4(-0.0173, -0.0235, -0.0031, -0.0504)) * d_13));
+        b_1 = _e699 + ((metal::float4x4(metal::float4(-0.5, 0.21875, 0.25, -0.0625), metal::float4(0.875, 0.28125, -0.265625, -0.265625), metal::float4(0.34375, -0.421875, -0.34375, -0.0625), metal::float4(-0.25, 0.0625, -0.421875, -0.03125)) * c_28) + (metal::float4x4(metal::float4(-0.046875, 0.21875, -0.140625, -0.265625), metal::float4(-0.15625, 0.1875, 0.75, 0.171875), metal::float4(-1.4375, 0.125, 0.0, 0.109375), metal::float4(-0.09375, -0.0625, -0.03125, -0.078125)) * d_13));
     }
     {
         metal::int2 _e750 = near_1(as_type<metal::int2>(as_type<metal::uint2>(at_14) + as_type<metal::uint2>(metal::int2(0, 1))), p);
         metal::float4 c_29 = cur.read(metal::uint2(_e750), 0);
         metal::float4 d_14 = prev.read(metal::uint2(_e750), 0);
         metal::float4 _e757 = a_1;
-        a_1 = _e757 + ((metal::float4x4(metal::float4(0.06, 0.0969, -0.0235, -0.0297), metal::float4(0.1526, 0.3541, 0.1833, 0.2363), metal::float4(-0.2259, -0.2602, -0.0659, 0.3593), metal::float4(-0.0301, -0.3028, 0.0253, -0.162)) * c_29) + (metal::float4x4(metal::float4(0.0823, -0.8763, -0.0065, -0.371), metal::float4(0.2817, -0.6172, -0.0902, 0.0915), metal::float4(-0.2654, 0.3128, 0.0892, -0.1389), metal::float4(-0.2203, 0.3996, -0.0058, -0.1783)) * d_14));
+        a_1 = _e757 + ((metal::float4x4(metal::float4(0.15625, 0.25, -0.0625, -0.078125), metal::float4(0.328125, 0.71875, 0.3125, 0.375), metal::float4(-0.4375, -0.59375, -0.125, 0.71875), metal::float4(-0.1875, -0.71875, 0.046875, -0.25)) * c_29) + (metal::float4x4(metal::float4(0.34375, -2.0, 0.0, -0.75), metal::float4(0.5, -1.3125, -0.109375, 0.140625), metal::float4(-0.484375, 0.65625, 0.09375, -0.28125), metal::float4(-0.484375, 0.71875, -0.046875, -0.25)) * d_14));
         metal::float4 _e804 = b_1;
-        b_1 = _e804 + ((metal::float4x4(metal::float4(-0.0845, -0.01, -0.2226, 0.0921), metal::float4(0.2272, 0.2998, 0.0038, -0.2755), metal::float4(0.191, -0.0319, -0.0683, 0.492), metal::float4(0.0886, -0.1337, 0.0652, -0.2063)) * c_29) + (metal::float4x4(metal::float4(-0.1901, -0.1803, -0.0402, -0.1852), metal::float4(0.0951, -0.2973, 0.2201, -0.0783), metal::float4(-0.376, 0.3297, -0.0665, -0.05), metal::float4(0.1102, 0.0112, 0.0908, -0.0687)) * d_14));
+        b_1 = _e804 + ((metal::float4x4(metal::float4(-0.234375, -0.125, -0.453125, 0.140625), metal::float4(0.5, 0.5625, -0.046875, -0.59375), metal::float4(0.359375, -0.15625, -0.21875, 0.84375), metal::float4(0.1875, -0.28125, -0.125, -0.328125)) * c_29) + (metal::float4x4(metal::float4(-0.484375, -0.328125, 0.140625, -0.359375), metal::float4(0.25, -0.59375, 0.3125, -0.1875), metal::float4(-0.71875, 0.625, -0.09375, -0.09375), metal::float4(0.28125, 0.0625, 0.21875, -0.09375)) * d_14));
     }
     {
         metal::int2 _e855 = near_1(as_type<metal::int2>(as_type<metal::uint2>(at_14) + as_type<metal::uint2>(metal::int2(1, 1))), p);
         metal::float4 c_30 = cur.read(metal::uint2(_e855), 0);
         metal::float4 d_15 = prev.read(metal::uint2(_e855), 0);
         metal::float4 _e862 = a_1;
-        a_1 = _e862 + ((metal::float4x4(metal::float4(-0.0148, -0.1837, -0.0164, 0.2297), metal::float4(-0.1942, 0.0781, 0.011, -0.8151), metal::float4(0.254, -0.3311, 0.0197, -0.2058), metal::float4(-0.3207, -0.3505, -0.0057, -0.1645)) * c_30) + (metal::float4x4(metal::float4(-0.0095, -0.0846, -0.0329, -0.0451), metal::float4(-0.0006, 0.2844, 0.0102, 0.1454), metal::float4(0.002, -0.1168, -0.0181, -0.3203), metal::float4(-0.4601, 0.4294, 0.0591, -0.6359)) * d_15));
+        a_1 = _e862 + ((metal::float4x4(metal::float4(-0.0625, -0.28125, 0.0, 0.453125), metal::float4(-0.5, 0.109375, -0.015625, -1.5), metal::float4(0.4375, -0.59375, 0.046875, -0.375), metal::float4(-0.6875, -0.5625, -0.015625, -0.4375)) * c_30) + (metal::float4x4(metal::float4(-0.140625, -0.234375, -0.0625, -0.25), metal::float4(-0.015625, 0.53125, 0.03125, 0.28125), metal::float4(-0.015625, -0.234375, -0.046875, -0.59375), metal::float4(-0.78125, 0.9375, 0.0625, -1.125)) * d_15));
         metal::float4 _e909 = b_1;
-        b_1 = _e909 + ((metal::float4x4(metal::float4(-0.0423, -0.0677, -0.1745, 0.0275), metal::float4(-0.2123, -0.3462, -0.0888, -0.5557), metal::float4(0.0047, 0.0376, 0.3445, 0.0843), metal::float4(0.0331, 0.0424, -0.2211, -0.2232)) * c_30) + (metal::float4x4(metal::float4(-0.2521, 0.0927, 0.1318, 0.0769), metal::float4(0.119, -0.2778, -0.1494, 0.2026), metal::float4(-0.0783, -0.1069, 0.1065, -0.1025), metal::float4(0.0666, -0.0273, -0.3262, -0.6287)) * d_15));
+        b_1 = _e909 + ((metal::float4x4(metal::float4(-0.21875, -0.09375, -0.34375, 0.078125), metal::float4(-0.421875, -0.75, -0.109375, -1.0625), metal::float4(0.046875, 0.0625, 0.6875, 0.140625), metal::float4(0.0, 0.015625, -0.40625, -0.421875)) * c_30) + (metal::float4x4(metal::float4(-0.375, 0.140625, 0.25, 0.125), metal::float4(0.28125, -0.46875, -0.25, 0.390625), metal::float4(-0.140625, -0.234375, 0.1875, -0.234375), metal::float4(0.140625, -0.171875, -0.5, -1.0625)) * d_15));
     }
     metal::float4 _e956 = a_1;
     metal::float4 _e960 = b_1;
@@ -2486,69 +2486,69 @@ fragment look3_Output look3_(
 , constant Params& p [[buffer(0)]]
 ) {
     const Out in_16 = { pos_16, varyings_18.uv_8 };
-    metal::float4 a_2 = metal::float4(-0.0004, -0.0005, -0.0006, -0.0007);
+    metal::float4 a_2 = metal::float4(-0.000607, -0.000686, -0.000699, -0.000724);
     metal::int2 at_15 = naga_f2i32(in_16.pos.xy);
     {
         metal::int2 _e14 = near_1(as_type<metal::int2>(as_type<metal::uint2>(at_15) + as_type<metal::uint2>(metal::int2(-1, -1))), p);
         metal::float4 c_31 = cur.read(metal::uint2(_e14), 0);
         metal::float4 d_16 = prev.read(metal::uint2(_e14), 0);
         metal::float4 _e21 = a_2;
-        a_2 = _e21 + ((metal::float4x4(metal::float4(-0.0184, 0.0258, 0.0222, 0.0066), metal::float4(0.0732, -0.0093, 0.0145, 0.0094), metal::float4(-0.009, -0.0091, -0.0045, -0.0034), metal::float4(-0.0092, -0.0017, 0.0172, 0.0024)) * c_31) + (metal::float4x4(metal::float4(-0.0206, 0.0063, -0.0305, 0.0307), metal::float4(0.0319, -0.0162, -0.0051, -0.0181), metal::float4(0.0021, -0.0104, 0.0003, -0.0046), metal::float4(0.0468, 0.0328, -0.0175, -0.0275)) * d_16));
+        a_2 = _e21 + ((metal::float4x4(metal::float4(-0.25, 0.21875, 0.203125, 0.03125), metal::float4(0.875, -0.140625, 0.15625, 0.0625), metal::float4(-0.09375, -0.09375, -0.046875, -0.03125), metal::float4(-0.09375, 0.046875, 0.140625, 0.046875)) * c_31) + (metal::float4x4(metal::float4(-0.203125, 0.0625, -0.359375, 0.265625), metal::float4(0.359375, -0.15625, -0.03125, -0.171875), metal::float4(0.0, -0.125, -0.015625, -0.015625), metal::float4(0.4375, 0.296875, -0.1875, -0.296875)) * d_16));
     }
     {
         metal::int2 _e72 = near_1(as_type<metal::int2>(as_type<metal::uint2>(at_15) + as_type<metal::uint2>(metal::int2(0, -1))), p);
         metal::float4 c_32 = cur.read(metal::uint2(_e72), 0);
         metal::float4 d_17 = prev.read(metal::uint2(_e72), 0);
         metal::float4 _e79 = a_2;
-        a_2 = _e79 + ((metal::float4x4(metal::float4(0.0176, -0.0184, 0.0185, 0.0098), metal::float4(-0.0229, 0.267, -0.1651, -0.0175), metal::float4(-0.0246, -0.0161, -0.001, 0.0003), metal::float4(-0.0278, -0.045, 0.0256, 0.0374)) * c_32) + (metal::float4x4(metal::float4(0.0607, -0.0229, -0.0454, -0.0848), metal::float4(0.0028, 0.1062, -0.0486, -0.0036), metal::float4(-0.0061, 0.0294, 0.0062, 0.0019), metal::float4(-0.0051, 0.0134, -0.0035, 0.0006)) * d_17));
+        a_2 = _e79 + ((metal::float4x4(metal::float4(0.265625, -0.296875, 0.265625, 0.078125), metal::float4(-0.234375, 3.0, -1.8125, -0.3125), metal::float4(-0.25, -0.171875, -0.03125, 0.0), metal::float4(-0.296875, -0.484375, 0.25, 0.359375)) * c_32) + (metal::float4x4(metal::float4(0.625, -0.265625, -0.390625, -0.875), metal::float4(0.015625, 1.125, -0.53125, -0.0625), metal::float4(-0.0625, 0.3125, 0.09375, 0.0), metal::float4(-0.03125, 0.125, -0.015625, 0.015625)) * d_17));
     }
     {
         metal::int2 _e130 = near_1(as_type<metal::int2>(as_type<metal::uint2>(at_15) + as_type<metal::uint2>(metal::int2(1, -1))), p);
         metal::float4 c_33 = cur.read(metal::uint2(_e130), 0);
         metal::float4 d_18 = prev.read(metal::uint2(_e130), 0);
         metal::float4 _e137 = a_2;
-        a_2 = _e137 + ((metal::float4x4(metal::float4(0.0119, 0.0284, -0.0068, 0.0114), metal::float4(0.008, -0.1085, 0.0352, -0.039), metal::float4(-0.0116, -0.0266, -0.0019, -0.0115), metal::float4(-0.0011, -0.0151, 0.0118, 0.0167)) * c_33) + (metal::float4x4(metal::float4(0.0248, 0.0695, -0.0264, -0.0404), metal::float4(0.0003, -0.0309, -0.0058, -0.0329), metal::float4(0.0138, 0.0032, 0.009, 0.0043), metal::float4(-0.0055, -0.0142, 0.0033, 0.0033)) * d_18));
+        a_2 = _e137 + ((metal::float4x4(metal::float4(0.109375, 0.359375, -0.046875, 0.1875), metal::float4(0.140625, -1.125, 0.421875, -0.34375), metal::float4(-0.125, -0.25, -0.046875, -0.125), metal::float4(-0.015625, -0.140625, 0.140625, 0.1875)) * c_33) + (metal::float4x4(metal::float4(0.234375, 0.71875, -0.265625, -0.359375), metal::float4(-0.015625, -0.359375, -0.0625, -0.34375), metal::float4(0.109375, 0.0625, 0.109375, 0.09375), metal::float4(-0.078125, -0.15625, 0.03125, 0.03125)) * d_18));
     }
     {
         metal::int2 _e188 = near_1(as_type<metal::int2>(as_type<metal::uint2>(at_15) + as_type<metal::uint2>(metal::int2(-1, 0))), p);
         metal::float4 c_34 = cur.read(metal::uint2(_e188), 0);
         metal::float4 d_19 = prev.read(metal::uint2(_e188), 0);
         metal::float4 _e195 = a_2;
-        a_2 = _e195 + ((metal::float4x4(metal::float4(-0.0297, -0.1006, -0.0206, 0.0182), metal::float4(0.021, 0.0202, 0.0765, 0.0041), metal::float4(-0.0271, 0.0165, -0.0323, -0.0089), metal::float4(-0.0239, 0.0478, -0.0548, 0.0253)) * c_34) + (metal::float4x4(metal::float4(0.031, 0.0388, 0.0556, -0.0547), metal::float4(-0.005, -0.0379, 0.0832, -0.0277), metal::float4(-0.1055, 0.0508, -0.0078, 0.0385), metal::float4(-0.2364, -0.1208, 0.1808, 0.0647)) * d_19));
+        a_2 = _e195 + ((metal::float4x4(metal::float4(-0.4375, -1.125, -0.34375, 0.1875), metal::float4(0.15625, 0.171875, 0.8125, 0.0), metal::float4(-0.3125, 0.203125, -0.34375, -0.078125), metal::float4(-0.328125, 0.5, -0.59375, 0.296875)) * c_34) + (metal::float4x4(metal::float4(0.296875, 0.296875, 0.71875, -0.625), metal::float4(-0.046875, -0.390625, 0.90625, -0.28125), metal::float4(-1.125, 0.53125, -0.09375, 0.359375), metal::float4(-2.5, -1.3125, 1.8125, 0.65625)) * d_19));
     }
     {
         metal::float4 c_35 = cur.read(metal::uint2(at_15), 0);
         metal::float4 d_20 = prev.read(metal::uint2(at_15), 0);
         metal::float4 _e248 = a_2;
-        a_2 = _e248 + ((metal::float4x4(metal::float4(-0.1441, 0.2396, -0.1, 0.089), metal::float4(-0.1062, -0.0592, -0.0177, 0.1328), metal::float4(0.0098, -0.0294, -0.0562, -0.0264), metal::float4(0.2292, -0.12, 0.0132, -0.2208)) * c_35) + (metal::float4x4(metal::float4(-0.169, -0.0967, 0.0992, 0.1902), metal::float4(-0.0656, 0.0972, 0.0969, 0.3294), metal::float4(0.1678, -0.1972, -0.0377, -0.0206), metal::float4(0.0256, -0.1422, 0.0238, 0.0964)) * d_20));
+        a_2 = _e248 + ((metal::float4x4(metal::float4(-1.375, 2.625, -0.9375, 0.875), metal::float4(-0.90625, -0.625, -0.15625, 1.375), metal::float4(0.125, -0.265625, -0.59375, -0.28125), metal::float4(2.5, -1.3125, 0.140625, -2.375)) * c_35) + (metal::float4x4(metal::float4(-1.875, -0.96875, 1.0, 2.25), metal::float4(-0.78125, 0.96875, 1.0625, 3.5), metal::float4(1.75, -2.125, -0.34375, -0.1875), metal::float4(0.3125, -1.4375, 0.28125, 0.96875)) * d_20));
     }
     {
         metal::int2 _e299 = near_1(as_type<metal::int2>(as_type<metal::uint2>(at_15) + as_type<metal::uint2>(metal::int2(1, 0))), p);
         metal::float4 c_36 = cur.read(metal::uint2(_e299), 0);
         metal::float4 d_21 = prev.read(metal::uint2(_e299), 0);
         metal::float4 _e306 = a_2;
-        a_2 = _e306 + ((metal::float4x4(metal::float4(0.0441, -0.0855, 0.0457, -0.0258), metal::float4(0.0038, -0.0487, 0.0161, -0.0562), metal::float4(-0.0204, -0.0084, -0.0252, -0.0377), metal::float4(-0.04, 0.1045, -0.0349, 0.0036)) * c_36) + (metal::float4x4(metal::float4(-0.004, -0.0756, 0.0476, 0.0547), metal::float4(0.0073, -0.0678, 0.0026, -0.0527), metal::float4(-0.0322, 0.0632, -0.0093, -0.0226), metal::float4(-0.0004, 0.0359, -0.0125, -0.0157)) * d_21));
+        a_2 = _e306 + ((metal::float4x4(metal::float4(0.421875, -0.875, 0.4375, -0.234375), metal::float4(0.0625, -0.421875, 0.203125, -0.5625), metal::float4(-0.25, -0.078125, -0.265625, -0.375), metal::float4(-0.4375, 1.0, -0.34375, 0.109375)) * c_36) + (metal::float4x4(metal::float4(0.0, -0.78125, 0.421875, 0.4375), metal::float4(0.078125, -0.75, 0.015625, -0.59375), metal::float4(-0.328125, 0.625, -0.09375, -0.171875), metal::float4(-0.03125, 0.328125, -0.109375, -0.140625)) * d_21));
     }
     {
         metal::int2 _e357 = near_1(as_type<metal::int2>(as_type<metal::uint2>(at_15) + as_type<metal::uint2>(metal::int2(-1, 1))), p);
         metal::float4 c_37 = cur.read(metal::uint2(_e357), 0);
         metal::float4 d_22 = prev.read(metal::uint2(_e357), 0);
         metal::float4 _e364 = a_2;
-        a_2 = _e364 + ((metal::float4x4(metal::float4(0.0425, 0.0189, 0.0049, -0.0572), metal::float4(0.0143, 0.0022, 0.0216, 0.0067), metal::float4(-0.083, 0.0057, -0.1058, 0.0027), metal::float4(-0.027, -0.0052, -0.0072, 0.03)) * c_37) + (metal::float4x4(metal::float4(-0.0089, -0.0075, -0.0082, 0.0239), metal::float4(-0.0267, -0.0171, -0.0787, -0.0337), metal::float4(-0.0185, 0.0054, -0.0771, 0.0411), metal::float4(0.1374, 0.0653, -0.2072, -0.0304)) * d_22));
+        a_2 = _e364 + ((metal::float4x4(metal::float4(0.40625, 0.15625, 0.015625, -0.65625), metal::float4(0.125, 0.03125, 0.171875, 0.0625), metal::float4(-0.875, 0.078125, -1.125, 0.03125), metal::float4(-0.234375, -0.03125, -0.046875, 0.328125)) * c_37) + (metal::float4x4(metal::float4(-0.0625, -0.046875, -0.09375, 0.21875), metal::float4(-0.25, -0.171875, -0.8125, -0.359375), metal::float4(-0.28125, 0.0625, -0.90625, 0.4375), metal::float4(1.4375, 0.6875, -2.25, -0.359375)) * d_22));
     }
     {
         metal::int2 _e415 = near_1(as_type<metal::int2>(as_type<metal::uint2>(at_15) + as_type<metal::uint2>(metal::int2(0, 1))), p);
         metal::float4 c_38 = cur.read(metal::uint2(_e415), 0);
         metal::float4 d_23 = prev.read(metal::uint2(_e415), 0);
         metal::float4 _e422 = a_2;
-        a_2 = _e422 + ((metal::float4x4(metal::float4(-0.0451, 0.0067, -0.0855, 0.1193), metal::float4(-0.0078, 0.0196, -0.0137, 0.0248), metal::float4(0.2647, -0.0082, 0.3043, -0.0299), metal::float4(-0.0227, -0.0239, 0.1206, -0.0088)) * c_38) + (metal::float4x4(metal::float4(0.0181, 0.0099, -0.0189, -0.0472), metal::float4(0.0009, -0.0147, -0.0821, -0.0975), metal::float4(0.0829, -0.0666, 0.2844, -0.2135), metal::float4(0.0631, 0.1308, 0.0029, -0.1405)) * d_23));
+        a_2 = _e422 + ((metal::float4x4(metal::float4(-0.453125, 0.046875, -0.875, 1.25), metal::float4(-0.0625, 0.15625, -0.109375, 0.203125), metal::float4(2.875, -0.09375, 3.25, -0.328125), metal::float4(-0.3125, -0.234375, 1.25, -0.03125)) * c_38) + (metal::float4x4(metal::float4(0.171875, 0.09375, -0.21875, -0.484375), metal::float4(0.015625, -0.109375, -0.875, -1.0), metal::float4(0.9375, -0.75, 3.0, -2.25), metal::float4(0.625, 1.375, 0.015625, -1.5)) * d_23));
     }
     {
         metal::int2 _e473 = near_1(as_type<metal::int2>(as_type<metal::uint2>(at_15) + as_type<metal::uint2>(metal::int2(1, 1))), p);
         metal::float4 c_39 = cur.read(metal::uint2(_e473), 0);
         metal::float4 d_24 = prev.read(metal::uint2(_e473), 0);
         metal::float4 _e480 = a_2;
-        a_2 = _e480 + ((metal::float4x4(metal::float4(0.0215, -0.0013, 0.0432, -0.0353), metal::float4(0.0011, -0.0099, -0.0048, -0.0227), metal::float4(-0.0299, 0.039, -0.0269, 0.0648), metal::float4(-0.0006, -0.0199, -0.0393, 0.017)) * c_39) + (metal::float4x4(metal::float4(0.0113, 0.0139, -0.0047, -0.0136), metal::float4(-0.0013, 0.0056, 0.0002, -0.024), metal::float4(-0.0715, 0.0011, -0.0775, 0.0944), metal::float4(-0.003, 0.0169, -0.0127, 0.0112)) * d_24));
+        a_2 = _e480 + ((metal::float4x4(metal::float4(0.234375, -0.03125, 0.4375, -0.40625), metal::float4(0.015625, -0.078125, -0.03125, -0.1875), metal::float4(-0.3125, 0.4375, -0.3125, 0.6875), metal::float4(-0.015625, -0.1875, -0.375, 0.203125)) * c_39) + (metal::float4x4(metal::float4(0.0625, 0.09375, -0.046875, -0.140625), metal::float4(-0.015625, 0.03125, -0.015625, -0.296875), metal::float4(-0.71875, 0.0625, -0.8125, 0.9375), metal::float4(-0.0625, 0.140625, -0.125, 0.125)) * d_24));
     }
     metal::float4 _e527 = a_2;
     return look3_Output { _e527 };
