@@ -2473,7 +2473,7 @@ cmd_speedtest() { # play the test scene with every translator and compare
   # shellcheck disable=SC2086 # a list of plain words
   set -- $modes
   for mode in "$@"; do
-    say "PROGRESS $((n * 100 / $#)) Measuring $(mode_name "${mode%.12}")$(case "$mode" in *.12) printf ' with DirectX 12' ;; esac)"; n=$((n + 1))
+    say "PROGRESS $((n * 100 / $#)) Measuring $(mode_name "${mode%.12}")$([ "${mode%.12}" = "$mode" ] || printf ' with DirectX 12')"; n=$((n + 1))
     # It draws into memory, without a window. A translator that hangs must not
     # stop the rest, so there is a time limit.
     run_limited "${WINEPRESS_LIMIT:-25}" scene "$mode" || server "$TEMPLATE" -k
