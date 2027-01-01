@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the Mac half of Winepress's graphics engine (winemetal.so), and the shader helpers it carries.
-#   bash test/unix/build.sh SOURCE.tar.xz OUT
+#   bash unix.sh source.tar.xz OUT
 set -e
 src=$1; out=$2; work=${WORK:-/tmp/wpnative}; llvm=$work/llvm; rm -rf "$work/u"; mkdir -p "$out" "$work/u/o/gen"
 if [ ! -d "$llvm/include/llvm" ]; then

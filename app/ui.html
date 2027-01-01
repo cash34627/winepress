@@ -324,13 +324,14 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
       <div data-page="tune" role="tabpanel" hidden>
       <div class="group" style="margin-top:20px"><h2>Picture and Speed</h2><div class="list">
         <label><span>Picture size<span class="dim" id="sizeSay"></span></span><select id="sSpeed"></select></label>
-        <label><span>Winepress upscaler<span class="dim">Redraws the game’s picture for every pixel of your screen, with filters that learned from photographs what edges look like. It also takes noise out, if that costs no frames. Works with every picture size that is smaller than your screen.<b id="upState"></b></span></span><input id="sSharp" type="checkbox"></label>
+        <label><span>Winepress upscaler<span class="dim">Redraws the game’s picture for every pixel of your screen, with a small neural network that learned from photographs what fine detail looks like. It also takes noise out, if that costs no frames. Works with every picture size that is smaller than your screen.<b id="upState"></b></span></span><input id="sSharp" type="checkbox"></label>
         <label><span>Frame Boost<span class="dim">Shows made pictures between the game’s own, up to what your screen can show, at any frame rate. Movement looks smoother. The price is delay: your hands feel it one to two of the game’s own pictures later, so leave it off where every moment counts.</span></span><input id="sBoost" type="checkbox"></label>
+        <label><span>HDR<span class="dim">Lights, fire and sky brighter than white, as far as your screen can go. Games with HDR of their own need the Winepress engine for it. In every game, Winepress raises the brightest parts itself.</span></span><select id="sHdr"><option value="on">If the game has it</option><option value="all">In every game</option><option value="off">Off</option></select></label>
         <label><span>Frame rate limit</span><select id="sLimit"><option value="0">Off</option><option>30</option><option>40</option><option>60</option><option>90</option><option>120</option></select></label>
         <label><span>Quick response<span class="dim">Less delay between your hands and the screen. Most can cost a few FPS. Applies at the next start.</span></span><select id="sQuick"><option value="off">Off</option><option value="on">Automatic</option><option value="max">Most</option></select></label>
         <label><span>Wait for the screen<span class="dim">Every picture is shown whole. Off is a trace quicker, but the picture looks torn when you turn the camera.</span></span><input id="sSync" type="checkbox"></label>
         <label><span>Smooth loading<span class="dim">Something new in the world may show up a few frames late, so that the picture need not stand still while its shaders are made. For the Winepress engine and DXVK.</span></span><input id="sSmooth" type="checkbox"></label>
-        <label><span>Lean drawing (trial)<span class="dim">Spares the graphics chip from fetching pictures that are painted over right away. Not yet seen on a real Apple chip: turn it off if parts of the picture flash black. For the Winepress engine.</span></span><input id="sLean" type="checkbox"></label>
+        <label><span>Lean drawing (trial, DirectX 10 and 11)<span class="dim">Spares the graphics chip from fetching pictures that are painted over right away. Not yet seen on a real Apple chip: turn it off if parts of the picture flash black. For the Winepress engine.</span></span><input id="sLean" type="checkbox"></label>
       </div></div>
 
       <div class="group"><h2>In the Game</h2><div class="list">
@@ -343,7 +344,7 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
       <div class="group"><h2>Game</h2><div class="list">
         <label><span>Name</span><input id="sName" type="text"></label>
         <div><span>Picture in the library</span><button id="noCover" class="push">Remove</button><button id="cover" class="push">Choose…</button></div>
-        <label><span>Graphics</span><select id="sMode"><option value="auto">Automatic</option><option value="d3dmetal">Apple D3DMetal (DirectX 11, 12)</option><option value="dxmt">Winepress engine (DirectX 10, 11)</option><option value="dxvk">DXVK (DirectX 10, 11)</option><option value="d9vk">D9VK (DirectX 8, 9)</option><option value="wined3d">WineD3D (older)</option></select></label>
+        <label><span>Graphics</span><select id="sMode"><option value="auto">Automatic</option><option value="d3dmetal">Apple D3DMetal (DirectX 11, 12)</option><option value="dxmt">Winepress engine (DirectX 10, 11, 12)</option><option value="dxvk">DXVK (DirectX 10, 11)</option><option value="d9vk">D9VK (DirectX 8, 9)</option><option value="wined3d">WineD3D (older)</option></select></label>
         <div id="versusHint"><span>Which engine is faster?<span class="dim">Ask the game itself. In the Winepress menu, choose Compare engines here: it measures ten seconds, starts the game with the other engine, and measures the same place again. The faster one stays.</span></span></div>
         <label id="programRow" hidden><span>Program to start</span><select id="sProgram"></select></label>
         <label><span>Launch options</span><input id="sArgs" type="text" spellcheck="false" placeholder="-windowed"></label>
@@ -394,7 +395,7 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
       <h1>Settings</h1>
       <div class="group"><div class="list">
         <div><span>Version</span><span class="dim" id="version" style="font-size:13px"></span></div>
-        <div><span>DirectX 10 and 11 engine<span class="dim" id="engineText"></span></span></div>
+        <div><span>Winepress engine<span class="dim" id="engineText"></span></span></div>
       </div></div>
       <div class="group"><div class="list">
         <div><span>Uninstall Winepress<span class="dim">Removes Winepress, Steam for Windows and everything they downloaded. Your games stay.</span></span><button id="uninstall" class="push red">Uninstall…</button></div>
@@ -649,7 +650,7 @@ function draw() {
   const overlay = g.overlay !== 'off';
   $('menuHint').hidden = !overlay; $('sOverlay').checked = overlay;
   $('sBoost').checked = overlay && /^(on|early)$/.test(g.boost); $('sSharp').checked = overlay && g.sharp === 'on';
-  $('sLimit').value = g.limit || '0'; $('sQuick').value = g.quick || 'on'; $('sSync').checked = g.sync !== 'off'; $('sSmooth').checked = g.smooth !== 'off'; $('sLean').checked = g.lean === 'on'; $('sFps').checked = g.fps === 'on';
+  $('sLimit').value = g.limit || '0'; $('sQuick').value = g.quick || 'on'; $('sHdr').value = g.hdr || 'on'; $('sSync').checked = g.sync !== 'off'; $('sSmooth').checked = g.smooth !== 'off'; $('sLean').checked = g.lean === 'on'; $('sFps').checked = g.fps === 'on';
   for (const id of ['sBoost', 'sSharp', 'sLimit', 'sQuick', 'sSync', 'sFps']) $(id).disabled = !overlay;
   drawSizes(g); $('versusHint').hidden = !overlay || !/^dx1[012]$/.test(g.api);
   const now = preset(g);
@@ -767,19 +768,18 @@ async function change(args) { const r = await run(args); if (r.code !== 0) probl
 
 // ---- speed test
 function drawTest(out) {
-  const all = [...out.matchAll(/^RESULT (\S+) (\d+) (\d+) (\d+) ?(.*)$/gm)].map(([, mode, fps, pixels, objects, why]) => ({mode, fps: +fps, pixels, objects, why}));
-  const engine = (out.match(/^ENGINE (\S+)$/m) || [])[1], most = Math.max(1, ...all.map(r => r.fps));
+  const all = [...out.matchAll(/^RESULT (\S+) (\d+) (\d+) (\d+) ?(.*)$/gm)].map(([, mode, fps, pixels, objects, why]) => ({mode: mode.replace('.12', ''), new: mode.endsWith('.12'), fps: +fps, pixels, objects, why}));
+  const engine = (out.match(/^ENGINE (\S+)$/m) || [])[1], twelve = (out.match(/^ENGINE12 (\S+)$/m) || [])[1], most = Math.max(1, ...all.map(r => r.fps));
   $('bars').hidden = !all.length;
-  $('bars').replaceChildren(...all.sort((a, b) => b.fps - a.fps).map(r => {
-    const top = make('div', {className: 'top'}, make('b', {textContent: TESTED[r.mode] || r.mode}));
-    const used = engine === 'tuned' && r.mode === 'tuned' || engine === 'standard' && r.mode === 'dxmt';
-    if (used) top.append(make('span', {className: 'tag', textContent: 'In use for DirectX 10 and 11'}));
+  $('bars').replaceChildren(...all.sort((a, b) => a.new - b.new || b.fps - a.fps).map(r => {
+    const top = make('div', {className: 'top'}, make('b', {textContent: (TESTED[r.mode] || r.mode) + (r.new ? ', DirectX 12' : '')}));
+    const used = r.new ? twelve && r.mode === (twelve === 'yes' ? 'tuned' : 'd3dmetal') : engine === 'tuned' && r.mode === 'tuned' || engine === 'standard' && r.mode === 'dxmt';
+    if (used) top.append(make('span', {className: 'tag', textContent: r.new ? 'Starts DirectX 12 games' : 'In use for DirectX 10 and 11'}));
     top.append(make('span', {className: 'fps', textContent: r.fps ? r.fps + ' FPS' : 'Did not run'}));
     const line = make('i'); line.style.setProperty('--w', r.fps / most * 100 + '%');
     return make('div', {className: 'bar' + (used ? ' best' : '')}, top, line, make('span', {className: 'dim', textContent: r.fps ? r.pixels + ' FPS with many pixels, ' + r.objects + ' FPS with many objects' : 'It reported: ' + r.why}));
   }));
-  const d3d = all.find(r => r.mode === 'd3dmetal');
-  $('speedNote').textContent = !all.length ? 'Not tested yet.' : 'The scene uses DirectX 11. ' + (d3d && !d3d.fps ? 'D3DMetal not running it does not affect DirectX 12 games, which reach it another way.' : 'DirectX 12 games start with D3DMetal.');
+  $('speedNote').textContent = !all.length ? 'Not tested yet.' : 'The same scene, once with DirectX 11 and once with DirectX 12. ' + (twelve === 'yes' ? 'In a slow DirectX 12 game, Winepress tries Apple’s engine as well and keeps the faster one.' : twelve ? 'DirectX 12 games start with D3DMetal.' : '');
 }
 async function lastTest() { if (testing) return; const r = await run(['speedtest', '--last']); if (r.code === 0 && !testing) drawTest(r.out); }
 function speedTest(first) {
@@ -974,7 +974,7 @@ $('sName').onchange = e => save('name', e.target.value.trim());
 $('sArgs').onchange = e => save('args', e.target.value);
 $('sProgram').onchange = e => { icons.delete(selected); save('program', e.target.value); };
 $('sMode').onchange = e => save('mode', e.target.value);
-for (const [id, key] of [['sSpeed', 'speed'], ['sLimit', 'limit'], ['sQuick', 'quick'], ['sButton', 'button']]) $(id).onchange = e => save(key, e.target.value);
+for (const [id, key] of [['sSpeed', 'speed'], ['sLimit', 'limit'], ['sQuick', 'quick'], ['sButton', 'button'], ['sHdr', 'hdr']]) $(id).onchange = e => save(key, e.target.value);
 for (const [id, key] of [['sHud', 'hud'], ['sSharp', 'sharp'], ['sBoost', 'boost'], ['sSync', 'sync'], ['sSmooth', 'smooth'], ['sLean', 'lean'], ['sFps', 'fps'], ['sOverlay', 'overlay'], ['sDxr', 'dxr'], ['sMetalfx', 'metalfx']]) $(id).onchange = e => save(key, e.target.checked ? 'on' : 'off');
 for (const b of $('presets').children) b.onclick = () => change(['preset', selected, b.dataset.preset]);
 async function checkUp() { // what else slows games down right now

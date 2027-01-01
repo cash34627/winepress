@@ -1,13 +1,13 @@
 # Builds the Windows half of Winepress's engine from source.tar.xz, which is DXMT
-# 0.81 with winepress.patch applied.
+# with winepress.patch applied (see README.md for the version).
 #   python3 build.py SOURCE LLVM_MINGW STANDARD OUT
 # LLVM_MINGW is an unpacked llvm-mingw (20260908 was used), STANDARD the folder
-# with the standard x86_64 DXMT DLLs, whose Metal shaders and winemetal.dll are
-# taken over unchanged.
+# with the standard x86_64 DXMT DLLs, of which winemetal.dll
+# is taken over unchanged. The Mac half, winemetal.so, is built by unix.sh on a Mac.
 import os,sys,re,subprocess,concurrent.futures as cf
 src,T,R,out=[os.path.abspath(a) for a in sys.argv[1:5]]; T+='/bin/'; R+='/'
 flags=['-O3','-march=x86-64-v2','-flto=thin','-fprofile-instr-use='+os.path.join(os.path.dirname(os.path.abspath(__file__)),'profile.profdata')]
-want=['dxgi','d3d11','d3d10core']; obj=out+'/obj'; gen=out+'/gen'
+want=['dxgi','d3d11','d3d10core','d3d12']; obj=out+'/obj'; gen=out+'/gen'
 os.makedirs(obj,exist_ok=True); os.makedirs(gen,exist_ok=True)
 if not os.path.exists(gen+'/dxmt_command.h'):
     d=open(R+'d3d11.dll','rb').read(); m=d[2809856:2809856+165774]
@@ -15,14 +15,14 @@ if not os.path.exists(gen+'/dxmt_command.h'):
     e=subprocess.run([T+'llvm-readobj','--coff-exports',R+'winemetal.dll'],capture_output=True,text=True).stdout
     names=re.findall(r'Name: (\S+)',e); open(gen+'/winemetal.def','w').write('LIBRARY winemetal.dll\nEXPORTS\n'+'\n'.join(n for n in names if n!='winemetal.dll')+'\n')
     subprocess.run([T+'llvm-dlltool','-m','i386:x86-64','-d',gen+'/winemetal.def','-l',gen+'/libwinemetal.a'],check=True)
-open(gen+'/version.h','w').write('#pragma once\n\n#define DXMT_VERSION "v0.81-winepress5"\n')
+open(gen+'/version.h','w').write('#pragma once\n\n#define DXMT_VERSION "v0.81-winepress6"\n')
 def meson(p,name):
     s=re.search(name+r"\s*\+?= (?:files\()?\[(.*?)\]",open(f'{src}/src/{p}/meson.build').read(),re.S).group(1)
     return [os.path.normpath(f'{src}/src/{p}/{f}') for f in re.findall(r"^\s*'([^']+)'",s,re.M)]
 util=meson('util','util_src')+[f'{src}/src/util/'+f for f in ('wsi_monitor_win32.cpp','wsi_window_win32.cpp','wsi_platform_win32.cpp')]
 parser=[f'{src}/libs/DXBCParser/'+f for f in ('DXBCUtils.cpp','BlobContainer.cpp','ShaderBinary.cpp')]
 dxmt=meson('dxmt','dxmt_src')
-sets={'dxgi':meson('dxgi','dxgi_src'),'d3d11':meson('d3d11','d3d11_src')+meson('d3d11','d3d10_src'),'d3d10core':meson('d3d10','d3d10core_src')}
+sets={'dxgi':meson('dxgi','dxgi_src'),'d3d11':meson('d3d11','d3d11_src')+meson('d3d11','d3d10_src'),'d3d10core':meson('d3d10','d3d10core_src'),'d3d12':meson('d3d12','d3d12_src')}
 inc=['-I'+src+x for x in ('/include','/libs','/src/util','/src/airconv','/src/winemetal','/src/dxmt','/src/dxgi','/src/d3d11','/src/d3d10','/src/d3d12')]+['-I'+gen]
 base='-DNDEBUG -DNOMINMAX -D_WIN32_WINNT=0xa00 -DDXMT_PAGE_SIZE=4096 -fblocks -w'.split()+[f'-fmacro-prefix-map={src}/=']
 def o(f): return obj+'/'+os.path.relpath(f,src).replace('/','_').replace('..','up')+'.o'

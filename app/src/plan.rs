@@ -229,11 +229,12 @@ pub fn look_at(program: &Path, root: &Path, engine: &str) -> Game {
 /// What Winepress knows apart from the files: the usual engine for this game, if
 /// another one is possible too, and how its own engine did in the speed test.
 #[derive(Clone, Debug, Default)]
-pub struct Known<'a> { pub api: &'a str, pub mode: &'a str, pub two_ways: bool, pub own_works: bool, pub fps: &'a str }
+pub struct Known<'a> { pub api: &'a str, pub mode: &'a str, pub two_ways: bool, pub own_works: bool, pub own12: bool, pub fps: &'a str }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
-    /// dx11, dx12, or nothing where there is no choice; `sure` if the other one is out.
+    /// dx11 (the Winepress engine), straight (the same, as DirectX 12), dx12 (Apple's),
+    /// or nothing where there is no choice; `sure` if the other one is out.
     pub way: &'static str,
     pub sure: bool,
     /// From 1, the full picture, to 3, the smallest.
@@ -247,7 +248,7 @@ pub fn plan(mac: &Mac, game: &Game, known: &Known) -> Plan {
     let (way, sure, engine) = if !known.two_ways {
         let engine = match known.mode {
             "dxmt" if !known.fps.is_empty() => format!("The Winepress engine. It reached {} FPS in the test on this Mac.", known.fps),
-            "dxmt" => "The Winepress engine, made for DirectX 10 and 11.".into(),
+            "dxmt" => "The Winepress engine, made for DirectX 10, 11 and 12.".into(),
             "d3dmetal" => "Apple D3DMetal, the one that knows DirectX 12.".into(),
             "dxvk" if !known.fps.is_empty() => format!("DXVK. It was the fastest in the test on this Mac, with {} FPS.", known.fps),
             "dxvk" => "DXVK, as chosen.".into(),
@@ -255,6 +256,8 @@ pub fn plan(mac: &Mac, game: &Game, known: &Known) -> Plan {
             _ => "WineD3D, which suits old games.".into(),
         };
         ("", true, engine)
+    } else if known.own12 && (game.sm6 && !game.sm5 || !matches!(game.engine.as_str(), "unreal" | "unity")) {
+        ("straight", false, "The Winepress engine, straight from DirectX 12 to Metal. If the first session is slow, Apple’s engine gets its turn, and the faster one stays.".into())
     } else if game.sm6 && !game.sm5 {
         ("dx12", true, "Apple D3DMetal, because this game only brings shaders for DirectX 12.".into())
     } else if known.own_works && (old_unreal || game.engine == "unity" || (game.sm5 && !game.sm6)) {
@@ -281,7 +284,7 @@ pub fn plan(mac: &Mac, game: &Game, known: &Known) -> Plan {
     Plan { way, sure, level, why }
 }
 
-/// `plan PROGRAM ROOT ENGINE API MODE TWO_WAYS OWN_WORKS FPS MEMORY-FILE`
+/// `plan PROGRAM ROOT ENGINE API MODE TWO_WAYS OWN_WORKS FPS MEMORY-FILE`; OWN_WORKS is 12 if it knows DirectX 12 too
 pub fn main(args: &[&str]) -> i32 {
     let [program, root, engine, api, mode, two_ways, own_works, fps, cache] = args else { return 2 };
     let program = Path::new(program);
@@ -297,7 +300,7 @@ pub fn main(args: &[&str]) -> i32 {
         let _ = fs::write(cache, format!("{stamp}\n{}\n", g.line()));
         g
     });
-    let p = plan(&crate::screen::mac(), &game, &Known { api, mode, two_ways: *two_ways == "1", own_works: *own_works == "1", fps });
+    let p = plan(&crate::screen::mac(), &game, &Known { api, mode, two_ways: *two_ways == "1", own_works: *own_works != "0", own12: *own_works == "12", fps });
     println!("WAY {}{}", if p.way.is_empty() { "-" } else { p.way }, if p.sure { " sure" } else { "" });
     println!("LEVEL {}", p.level);
     for (title, text) in &p.why { println!("WHY {title}\t{text}"); }
@@ -312,7 +315,7 @@ mod tests {
         Mac { chip: chip.into(), cores, memory, width, height, hertz: 60, ..Mac::default() }
     }
     fn unreal(version: &str, sm5: bool, sm6: bool) -> Game { Game { engine: "unreal".into(), version: version.into(), sm5, sm6, gigabytes: 9.0, ..Game::default() } }
-    const DX12: Known = Known { api: "dx12", mode: "d3dmetal", two_ways: true, own_works: true, fps: "" };
+    const DX12: Known = Known { api: "dx12", mode: "d3dmetal", two_ways: true, own_works: true, own12: false, fps: "" };
 
     #[test]
     fn picks_the_engine_for_the_game() {
@@ -324,6 +327,11 @@ mod tests {
         assert_eq!(way(&unreal("5.3", false, true), &DX12), ("dx12", true));
         assert_eq!(way(&unreal("", false, false), &DX12), ("dx12", false));
         assert_eq!(way(&unreal("4.27", true, false), &Known { own_works: false, ..DX12 }), ("dx12", false));
+        let own = Known { own12: true, ..DX12 };
+        assert_eq!(way(&Game::default(), &own), ("straight", false));
+        assert_eq!(way(&Game::default(), &DX12), ("dx12", false));
+        assert_eq!(way(&unreal("5.3", false, true), &own), ("straight", false));
+        assert_eq!(way(&unreal("4.27", true, false), &own), ("dx11", false), "its DirectX 11 half costs less");
         assert_eq!(way(&unreal("4.27", true, false), &Known { two_ways: false, ..DX12 }), ("", true));
     }
 

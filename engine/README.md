@@ -1,7 +1,7 @@
 # The Winepress engine
 
 This is a modified build of [DXMT](https://github.com/3Shain/dxmt) 0.81, which
-translates DirectX 10 and 11 to Metal. DXMT is by Feifan He and contributors, for
+translates DirectX 10 and 11 to Metal, with DirectX 12 in its beginnings. DXMT is by Feifan He and contributors, for
 CodeWeavers, under the GNU LGPL 2.1 or newer (LICENSE, COPYING.LIB). The changes are
 under the same license.
 
@@ -47,8 +47,22 @@ What is different (winepress.patch):
 - Asking for the time no longer splits a pass in two.
 - Fixed: after a buffer was bound a second time with another offset, a draw could read its
   constants from the old place. Version 0.81 itself has this fault.
+- DirectX 12 was filled in for games:
+  - Passes that go on where the last one stopped become one, across command lists too, and
+    empty ones go. Each pass more makes Apple's chips write their picture out and read it
+    back. What is cleared next isn't written out, and barriers only wait for the stages
+    they name.
+  - Work on the copy and compute queues runs beside the picture, with fences between them.
+  - Textures that only the chip uses stay compressed in private memory.
+  - Bundles, render passes, pipeline libraries, query heaps, root signatures of every version,
+    placed and aliased memory, and a cache for translated shaders on disk.
+  - The shaders fetch a whole structure at once instead of number by number, and read
+    vertices without branches.
+- HDR: what is brighter than the screen can show is rolled off at the top, and everything
+  below keeps its brightness. The limits a game tells (SetHDRMetaData) are used.
 - It is built for x86-64-v2 with link-time and profile-guided optimization.
 
-`source.tar.xz` is the complete modified source of these three DLLs. `build.py` builds
-them, using `profile.profdata`. To use your own build, replace the files in
+`source.tar.xz` is the complete modified source. `build.py` builds the four DLLs, using
+`profile.profdata`, and `unix.sh` the Mac half (`winemetal.so`, which holds the shader
+translator) on a Mac. To use your own build, replace the files in
 `Winepress.app/Contents/Resources/metal`, then run the speed test in Winepress.

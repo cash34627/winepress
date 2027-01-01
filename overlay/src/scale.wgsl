@@ -8,15 +8,24 @@ fn quarter(q: vec2i) -> f32 {
     let at = clamp(q, vec2i(0), vec2i(p.size) * 2 - 1);
     return textureLoad(prev, at / 2, 0)[(at.y % 2) * 2 + at.x % 2];
 }
+// Crisp, but without bright and dark seams: what is added may take a spot a little beyond
+// the four pixels around it, in proportion to how different those are, and no further.
+fn kept(c: vec3f, more: f32, uv: vec2f) -> vec4f {
+    let four = textureGather(1, cur, smp, uv);
+    let least = min(min(four.x, four.y), min(four.z, four.w));
+    let most = max(max(four.x, four.y), max(four.z, four.w));
+    let room = (most - least) * 0.3 + 0.004;
+    return vec4f(c + clamp(more, least - room - c.g, most + room - c.g), 1.0);
+}
 @fragment fn enlarge(in: Out) -> @location(0) vec4f {
     let c = textureSampleLevel(cur, smp, in.uv, 0.0).rgb;
     // Twice the size is the usual case: each of the screen's pixels is one of those quarters.
     let at = in.uv * p.size * 2.0 - 0.5;
     let whole_ = floor(at + 0.5);
-    if (p.t > 1.5) { return vec4f(c + quarter(vec2i(whole_)), 1.0); }
+    if (p.t > 1.5) { return kept(c, quarter(vec2i(whole_)), in.uv); }
     let o = floor(at); let f = at - o; let k = vec2i(o);
     let more = mix(mix(quarter(k), quarter(k + vec2i(1, 0)), f.x), mix(quarter(k + vec2i(0, 1)), quarter(k + 1), f.x), f.y);
-    return vec4f(c + more, 1.0);
+    return kept(c, more, in.uv);
 }
 
 // The sharpening in here is a port of a step of AMD FidelityFX Super Resolution 1.0

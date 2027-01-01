@@ -2,7 +2,7 @@ name: Mac half of the engine
 on:
   push:
     branches: [bench]
-    paths: ['test/unix/**', '.github/workflows/unix.yml']
+    paths: ['engine/unix.sh', 'engine/source.tar.xz', '.github/workflows/unix.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -16,7 +16,7 @@ jobs:
         with:
           path: /tmp/wpnative/llvm
           key: llvm-15.0.7-x86_64
-      - run: bash test/unix/build.sh test/unix/source.tar.xz "$PWD/unix" 2>&1 | tee unix.log; exit ${PIPESTATUS[0]}
+      - run: bash engine/unix.sh engine/source.tar.xz "$PWD/unix" 2>&1 | tee unix.log; exit ${PIPESTATUS[0]}
       - name: Keep the result on a branch of its own, without history
         run: |
           cd unix; rm -rf .git; git init -q; git checkout -q -b built

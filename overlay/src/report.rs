@@ -72,14 +72,16 @@ pub fn passes(all: &[Pass]) -> Vec<String> {
     let (Some(first), Some(last)) = (all.iter().map(|p| p.frame).min(), all.iter().map(|p| p.frame).max()) else { return vec![] };
     let whole: Vec<&Pass> = all.iter().filter(|p| last - first < 2 || (p.frame > first && p.frame < last)).collect();
     let frames = if last - first < 2 { last - first + 1 } else { last - first - 1 } as f64;
-    let mut sorts: Vec<(&str, usize, f64, f64)> = vec![];
+    // Only some passes get timed. What is not known takes as long as others of its kind.
+    let mut sorts: Vec<(&str, usize, f64, f64, usize)> = vec![];
     for p in &whole {
         let (a, b) = p.took.unwrap_or_default();
         match sorts.iter_mut().find(|s| s.0 == p.what) {
-            Some(s) => { s.1 += 1; s.2 += a; s.3 += b; }
-            None => sorts.push((&p.what, 1, a, b)),
+            Some(s) => { s.1 += 1; s.2 += a; s.3 += b; s.4 += p.took.is_some() as usize; }
+            None => sorts.push((&p.what, 1, a, b, p.took.is_some() as usize)),
         }
     }
+    for s in &mut sorts { if s.4 > 0 { let share = s.1 as f64 / s.4 as f64; s.2 *= share; s.3 *= share; } }
     let timed = whole.iter().filter(|p| p.took.is_some()).count();
     let sum: f64 = sorts.iter().map(|s| s.2 + s.3).sum();
     let mut out = vec![format!("{:.0} passes in a frame, {timed} of {} timed, together {:.2} ms (some run side by side)", whole.len() as f64 / frames, whole.len(), sum / frames * 1e3)];
@@ -134,6 +136,10 @@ mod tests {
                 all.push(Pass { what: if n == 0 { "shadow" } else { "light" }.into(), frame, took: Some((0.001, 0.002)) });
             }
         }
+        // Every other one not timed: the same answer, from half as much knowledge.
+        let mut half = all.clone();
+        for p in half.iter_mut().filter(|p| p.frame % 2 == 0) { p.took = None; }
+        assert!(passes(&half)[0].starts_with("3 passes in a frame, 3 of 9 timed, together 9.00 ms"), "{}", passes(&half)[0]);
         let text = passes(&all);
         assert!(text[0].starts_with("3 passes in a frame, 9 of 9 timed, together 9.00 ms"), "{}", text[0]);
         assert!(text[2].contains("1.0    1.000    2.000  shadow"), "{}", text[2]);

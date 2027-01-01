@@ -9,7 +9,7 @@
 set -u
 set -o pipefail
 
-VERSION="1.5.0"
+VERSION="1.6.0"
 
 # An app opened from Finder gets no language settings, and without them file
 # names with accents or non-Latin letters come out garbled.
@@ -167,7 +167,7 @@ need_engine() { engine_ready || die "the engine is not installed. Run: winepress
 
 # Graphics modes and the Macs that can run them.
 #   d3dmetal  Apple's translator, DirectX 11 and 12, 64-bit
-#   dxmt      DirectX 10 and 11 straight to Metal
+#   dxmt      DirectX 10 and 11 straight to Metal; Winepress's own build knows 12 too
 #   dxvk      DirectX 10 and 11 through Vulkan
 #   d9vk      DirectX 8 and 9 through Vulkan
 #   wined3d   Wine's own OpenGL translator, for everything older
@@ -337,7 +337,7 @@ cmd_detect() {
 }
 
 print_warnings() { # print_warnings API ANTICHEAT
-  if [ "$1" = dx12 ] && ! can_d3dmetal; then warn "DirectX 12 games need Apple silicon and macOS 15 or newer."; fi
+  if [ "$1" = dx12 ] && ! can_d3dmetal && ! can_dx12; then warn "DirectX 12 games need Apple silicon and macOS 15 or newer."; fi
   if [ -n "$2" ]; then warn "$2 found. Online play will almost certainly be refused."; fi
 }
 
@@ -555,7 +555,7 @@ cmd_list() {
     for g in "$GAMES"/*/; do
       [ -f "$g/path" ] || continue
       id=$(basename "$g"); printf '%s{"id":%s' "$sep" "$(json_str "$id")"; sep=,
-      for k in name path bottle arch api auto mode anticheat hud dxr metalfx speed smooth lean boost sharp upscaler pilot limit quick sync fps overlay button favorite args played load waits cause way engine problem plan plan.level sessions time versus versus.result; do
+      for k in name path bottle arch api auto mode anticheat hud dxr metalfx speed smooth lean boost sharp upscaler pilot limit quick sync hdr fps overlay button favorite args played load waits cause way engine problem plan plan.level sessions time versus versus.result; do
         if [ $k = auto ]; then printf ',"auto":%s' "$(json_str "$(auto_mode "$id")")"
         else printf ',"%s":%s' "$k" "$(json_str "$(get "$id" "$k")")"; fi
       done
@@ -590,8 +590,21 @@ effective_mode() {
 # A DirectX 12 game built with Unreal or Unity usually has a DirectX 11 half too,
 # which goes through Winepress's own engine instead of Apple's. Which is faster
 # differs by game, so the automatic settings try both and keep the better one.
+# Every other DirectX 12 game has the same choice where Winepress's own engine passed
+# the DirectX 12 half of the speed test: it then translates DirectX 12 itself.
+# The file "way" names them: dx11 for the Winepress engine, dx12 for Apple's.
 two_ways() {
-  [ "$(get "$1" mode auto)" = auto ] && [ "$(get "$1" auto)" = d3dmetal ] && [ "$(get "$1" api)" = dx12 ] && [ -n "$(engine_of "$(get "$1" path)")" ]
+  [ "$(get "$1" mode auto)" = auto ] && [ "$(get "$1" auto)" = d3dmetal ] && [ "$(get "$1" api)" = dx12 ] &&
+    { [ -n "$(engine_of "$(get "$1" path)")" ] || straight "$1"; }
+}
+can_dx12() { # whether Winepress's engine drew the DirectX 12 scene right on this Mac
+  local mark ours
+  read -r mark ours _ 2>/dev/null < "$SPEED_DIR/dx12" || return 1
+  [ "${ours:-0}" -gt 0 ] && [ "$mark" = "$(tuned_mark | tr ' ' .)" ]
+}
+straight() { # whether GAME goes through the Winepress engine as DirectX 12
+  [ "$(get "$1" api)" = dx12 ] && [ "$(get "$1" arch)" = x64 ] && can_dx12 && use_tuned "$1" &&
+    { [ -z "$(engine_of "$(get "$1" path)")" ] || [ -n "$(get "$1" only12)" ]; }
 }
 
 # "Compare engines" in the game's menu measures the same place with two engines, one
@@ -600,7 +613,7 @@ two_ways() {
 versus_engines() { # versus_engines GAME MODE: what can be compared, MODE among them
   local two=""
   case "$(get "$1" arch):$(get "$1" api)" in
-    x64:dx12) if can_d3dmetal && [ -n "$(engine_of "$(get "$1" path)")" ]; then two="dxmt d3dmetal"; fi ;;
+    x64:dx12) if can_d3dmetal && { [ -n "$(engine_of "$(get "$1" path)")" ] || straight "$1"; }; then two="dxmt d3dmetal"; fi ;;
     x64:dx11|x64:dx10) if can_d3dmetal; then two="dxmt d3dmetal"; else two="dxmt dxvk"; fi ;;
     x86:dx11|x86:dx10) two="dxmt dxvk" ;;
   esac
@@ -674,12 +687,17 @@ level() { # the picture that the automatic preset uses at LEVEL, from pretty to 
 }
 # Before a game starts: what this Mac and the game's own files call for.
 make_plan() { # make_plan GAME; sets P_WAY and P_LEVEL, and leaves the reasons for the app
-  local file mode fps ways=0 own=1 out
+  local file mode fps ways=0 own=1 out ours apple
   P_WAY=""; P_LEVEL=2
   file=$(get "$1" path); mode=$(get "$1" auto wined3d)
   if two_ways "$1"; then ways=1; else mode=$(auto_mode "$1"); fi
   fps=$(sed -n "s/^$mode \([1-9][0-9]*\)$/\1/p" "$SPEED_DIR/result" 2>/dev/null)
-  if grep -qx 'dxmt 0' "$SPEED_DIR/result" 2>/dev/null; then own=0; fi
+  if grep -qx 'dxmt 0' "$SPEED_DIR/result" 2>/dev/null; then own=0
+  elif [ "$(get "$1" arch)" = x64 ] && can_dx12 && use_tuned "$1"; then
+    # Its own DirectX 12 goes first, unless Apple's was clearly faster in the test.
+    read -r _ ours apple < "$SPEED_DIR/dx12"
+    if [ $((ours * 115)) -ge $((${apple:-0} * 100)) ]; then own=12; fi
+  fi
   out=$(helper plan "$file" "$(game_root "$1")" "$(engine_of "$file")" "$(get "$1" api)" "$mode" $ways $own "$fps" "$GAMES/$1/facts" 2>/dev/null)
   case "$out" in WAY*LEVEL\ [1-3]*) ;; *) return 1 ;; esac
   P_WAY=$(printf '%s\n' "$out" | sed -n 's/^WAY //p'); P_LEVEL=$(printf '%s\n' "$out" | sed -n 's/^LEVEL //p')
@@ -695,7 +713,8 @@ make_plan() { # make_plan GAME; sets P_WAY and P_LEVEL, and leaves the reasons f
 }
 take_way() { # which engine gets the first try; "first" and "try" are not decided yet
   rm -f "${GAMES:?}/$1/way" "${GAMES:?}/$1/way.fps"
-  case "$P_WAY" in dx11) put "$1" way first ;; "dx12 sure") put "$1" way dx12 ;; esac
+  rm -f "${GAMES:?}/$1/only12"
+  case "$P_WAY" in dx11) put "$1" way first ;; straight) put "$1" only12 1; put "$1" way first ;; "dx12 sure") put "$1" way dx12 ;; esac
 }
 # Before every start: another screen, Low Power Mode or a hot Mac move the picture
 # up or down from what the last sessions taught, and back again later.
@@ -703,6 +722,10 @@ adapt() { # adapt GAME
   local was at now line
   ! own_size "$1" || return 0
   make_plan "$1" || return 0
+  # A DirectX 12 game from before Winepress's own engine knew DirectX 12.
+  if [ "$P_WAY" = straight ] && [ -z "$(get "$1" only12)" ]; then
+    take_way "$1"; line="$(get "$1" name) gets the Winepress engine now, which knows DirectX 12."
+  else line=""; fi
   at=$(get "$1" pilot off); was=$(get "$1" plan.level)
   if [ ! -e "$GAMES/$1/hand" ]; then
     # Until 1.1, turning on the upscaler or Frame Boost switched Automatic off as well,
@@ -718,6 +741,7 @@ adapt() { # adapt GAME
       fi ;;
     esac
   fi
+  if [ -n "$line" ]; then say "PLAN $line"; fi
   case "$at" in [1-3]) ;; *) return 0 ;; esac
   [ "$(picture "$1")" = "$(level "$at")" ] || return 0
   put "$1" plan.level "$P_LEVEL"
@@ -820,7 +844,7 @@ EOT
     case "$(get "$1" way)" in
       first) if [ "$fps" -lt 58 ]; then
           put "$1" way try12; put "$1" way.fps "$fps"; put "$1" way.with "$with"
-          say "PILOT $name ran at $fps FPS with the Winepress engine. Next time Apple's gets its turn, through DirectX 12, and Winepress keeps whichever is faster."; return 0
+          say "PILOT $name ran at $fps FPS with the Winepress engine. Next time Apple's gets its turn, and Winepress keeps whichever is faster."; return 0
         fi ;;
       try12) was=$(get "$1" way.fps 0)
         if [ $((fps * 100)) -ge $((was * 105)) ]; then
@@ -829,7 +853,7 @@ EOT
         return 0 ;;
       '') if [ "$fps" -lt 58 ]; then
           put "$1" way try; put "$1" way.fps "$fps"; put "$1" way.with "$with"
-          say "PILOT $name ran at $fps FPS through DirectX 12. Next time Winepress tries its own engine with DirectX 11, and keeps whichever is faster."; return 0
+          say "PILOT $name ran at $fps FPS with Apple's engine. Next time Winepress tries its own, and keeps whichever is faster."; return 0
         fi ;;
       try) was=$(get "$1" way.fps 0)
         if [ $((fps * 100)) -ge $((was * 105)) ]; then
@@ -860,7 +884,7 @@ EOT
 }
 
 cmd_set() {
-  [ $# -eq 3 ] || die "usage: winepress set GAME name|mode|program|bottle|hud|dxr|metalfx|speed|boost|sharp|limit|quick|smooth|lean|sync|fps|overlay|button|favorite|args VALUE"
+  [ $# -eq 3 ] || die "usage: winepress set GAME name|mode|program|bottle|hud|dxr|metalfx|speed|boost|sharp|limit|quick|smooth|lean|sync|hdr|fps|overlay|button|favorite|args VALUE"
   need_game "$1"
   case "$2" in
     name) [ -n "$3" ] || die "the name cannot be empty" ;;
@@ -877,6 +901,7 @@ cmd_set() {
     limit) case "$3" in 0|30|40|60|90|120) ;; *) die "limit must be 0, 30, 40, 60, 90 or 120" ;; esac ;;
         button) case "$3" in on|auto|off) ;; *) die "button must be on, auto or off" ;; esac ;;
     quick) case "$3" in on|max|off) ;; *) die "quick must be on, max or off" ;; esac ;;
+    hdr) case "$3" in on|all|off) ;; *) die "hdr must be on, all or off" ;; esac ;;
     hud|dxr|metalfx|boost|sharp|smooth|lean|sync|fps|overlay|favorite) case "$3" in on|off) ;; *) die "$2 must be on or off" ;; esac ;;
     *) die "unknown setting '$2'" ;;
   esac
@@ -908,9 +933,9 @@ overlay_ready() { # copied out of the app: macOS may refuse to load it from ther
 }
 
 # Winepress's own build of DXMT, the open-source translator from DirectX 10 and 11
-# to Metal: tuned to need less processor time for every object a game draws. Only
-# its Windows half differs, so the rest is taken from the standard one.
-tuned_mark() { printf '%s %s' "$(cat "$PARTS"/metal/*.dll 2>/dev/null | cksum | tr ' ' -)" "$PARTS_SHA"; }
+# to Metal: tuned to need less processor time for every object a game draws, and with
+# DirectX 12 added. What it does not bring is taken from the standard one.
+tuned_mark() { printf '%s %s' "$(cat "$PARTS"/metal/* 2>/dev/null | cksum | tr ' ' -)" "$PARTS_SHA"; }
 tuned_ready() {
   local f mark
   [ -f "$PARTS/metal/d3d11.dll" ] && [ -d "$RENDERERS/dxmt/wine/x86_64-windows" ] || return 1
@@ -918,6 +943,12 @@ tuned_ready() {
   [ "$(cat "$TUNED/.version" 2>/dev/null)" != "$mark" ] || return 0
   rm -rf "${ROOT:?}/tools/metal"; mkdir -p "$TUNED"
   cp -Rpc "$RENDERERS/dxmt/wine" "$TUNED/wine" 2>/dev/null || { rm -rf "${ROOT:?}/tools/metal/wine"; cp -Rp "$RENDERERS/dxmt/wine" "$TUNED/wine"; } || return 1
+  # Its Mac half, which has to fit the Windows half. The file is new, never written over:
+  # macOS remembers the code it has checked, and ends programs whose code changed.
+  if [ -f "$PARTS/metal/winemetal.so" ]; then
+    f="$TUNED/wine/x86_64-unix"; rm -f "${ROOT:?}/tools/metal/wine/x86_64-unix/winemetal.so"
+    mkdir -p "$f"; cat "$PARTS/metal/winemetal.so" > "$f/winemetal.so" && chmod 755 "$f/winemetal.so" || return 1
+  fi
   for f in "$PARTS"/metal/*.dll; do
     rm -f "${ROOT:?}/tools/metal/wine/x86_64-windows/$(basename "$f")"
     cat "$f" > "$TUNED/wine/x86_64-windows/$(basename "$f")" || return 1
@@ -925,9 +956,10 @@ tuned_ready() {
   printf '%s' "$mark" > "$TUNED/.version"
 }
 # It is used once the speed test saw it draw the same picture as the standard one
-# on this Mac, and not for a game that only runs with the standard one.
+# on this Mac, and not for a game that only runs with the standard one, nor for 32-bit
+# games, whose half of it is the standard one's anyway.
 engine_tested() { case "$(cat "$SPEED_DIR/engine" 2>/dev/null)" in "tuned $(tuned_mark)"|"standard $(tuned_mark)") ;; *) false ;; esac; }
-use_tuned() { [ "$(get "$1" engine)" != standard ] && [ "$(cat "$SPEED_DIR/engine" 2>/dev/null)" = "tuned $(tuned_mark)" ] && tuned_ready; }
+use_tuned() { [ "$(get "$1" engine)" != standard ] && [ "$(get "$1" arch)" != x86 ] && [ "$(cat "$SPEED_DIR/engine" 2>/dev/null)" = "tuned $(tuned_mark)" ] && tuned_ready; }
 
 overlay_env() { # overlay_env FOLDER MODE: loads the menu, frame counter and Frame Boost
   local modes="dxmt dxvk wined3d"
@@ -960,6 +992,7 @@ graphics_env() { # graphics_env MODE DXR METALFX
     dxmt)
       # What is new in the world comes a few frames late, instead of the picture standing still for it.
       if [ "${SMOOTH:-on}" = off ]; then export DXMT_WAIT_FOR_PIPELINES=1; fi
+      if [ "${HDR:-on}" = off ]; then export DXMT_CONFIG="dxgi.forceSDR=True"; fi # games see a plain screen
       if [ "${LEAN:-off}" = on ]; then export DXMT_KEEP_LOADS=0; fi # a trial: see the engine's README
       if [ -n "${USE_TUNED:-}" ]; then export WINEDLLPATH_DXMT="$TUNED/wine"; else export WINEDLLPATH_DXMT="$RENDERERS/dxmt/wine"; fi ;;
     dxvk) export WINEDLLPATH_DXVK="$RENDERERS/dxvk/wine" DXVK_LOG_PATH=none
@@ -1148,10 +1181,12 @@ cmd_play() {
       fi
     fi
     if [ -f "$GAMES/$id/load.mean" ]; then mv -f "${GAMES:?}/$id/load.mean" "$GAMES/$id/load"; put "$id" load.mean "$(cat "$GAMES/$id/load")"; else rm -f "${GAMES:?}/$id/load"; fi
-    if [ $took -lt 60 ] && { [ $rc -ne 0 ] || { [ -n "$GAME_FOLDER" ] && [ -s "$GAMES/$id/overlay.log" ] && [ ! -s "$GAMES/$id/drawn" ]; }; } && [ -z "$(get "$id" request)$(missing_components "$id")" ]; then
+    # An engine that is new to DirectX 12 gets less trust: ten minutes instead of one.
+    line=60; if [ $rc -ne 0 ] && [ $rc -ne 143 ] && [ $rc -ne 137 ]; then case "$(get "$id" way)" in first|try) if straight "$id"; then line=600; fi ;; esac; fi
+    if [ $took -lt $line ] && { [ $rc -ne 0 ] || { [ -n "$GAME_FOLDER" ] && [ -s "$GAMES/$id/overlay.log" ] && [ ! -s "$GAMES/$id/drawn" ]; }; } && [ -z "$(get "$id" request)$(missing_components "$id")" ]; then
       case "$(get "$id" way)" in # it did not get far this way
-        first|try) put "$id" way dx12; line="Does not run with DirectX 11, so it uses DirectX 12." ;;
-        try12) put "$id" way dx11; line="Does not run with DirectX 12, so it uses DirectX 11." ;;
+        first|try) put "$id" way dx12; line="Does not run with the Winepress engine, so it uses Apple’s." ;;
+        try12) put "$id" way dx11; line="Does not run with Apple’s engine, so it uses Winepress’s." ;;
         *) line="" ;;
       esac
       if [ -n "$line" ]; then
@@ -1176,7 +1211,7 @@ cmd_play() {
     # 143 and 137 are no crashes; something ended the game from outside.
     [ $rc -ne 0 ] && [ $rc -ne 143 ] && [ $rc -ne 137 ] && [ $took -lt 25 ] && [ -z "$(missing_components "$id")" ] || break
     # Should a part that Winepress adds be the culprit, do without it.
-    if [ -n "$USE_TUNED" ]; then
+    if [ -n "$USE_TUNED" ] && ! straight "$id"; then
       say "It stopped right away. Trying once more with the standard engine..."; standard=1; continue
     fi
     if [ -z "$plain" ] && grep -q . "$GAMES/$id/overlay.log" 2>/dev/null; then
@@ -1257,17 +1292,20 @@ diagnose() { # diagnose GAME CODE SECONDS
 }
 
 play_once() { # play_once GAME PLAIN STANDARD
-  local id=$1 mode bottle file
+  local id=$1 mode bottle file way
   file=$(get "$id" path); [ -f "$file" ] || die "the game's file has moved: $file"
   mode=${TRIAL:-$(effective_mode "$id")}; bottle=$(get "$id" bottle)
   split_args "$(get "$id" args)"
   put "$id" played "$(date +%s)"
   say "Starting $(get "$id" name) ($mode)..."
   LAUNCH_DIR=$(get "$id" workdir)
-  SPEED=$(get "$id" speed normal); GAME_ENGINE=$(engine_of "$file"); FRAME_BOOST=off; NATIVE=off; SIZES=$(helper screen sizes 2>/dev/null); SMOOTH=$(get "$id" smooth on); LEAN=$(get "$id" lean off)
+  SPEED=$(get "$id" speed normal); GAME_ENGINE=$(engine_of "$file"); FRAME_BOOST=off; NATIVE=off; SIZES=$(helper screen sizes 2>/dev/null); SMOOTH=$(get "$id" smooth on); LEAN=$(get "$id" lean off); HDR=$(get "$id" hdr on)
   USE_TUNED=""; if [ "$mode" = dxmt ] && [ -z "${3:-}" ] && use_tuned "$id"; then USE_TUNED=1; fi
-  # These two translators know nothing newer than DirectX 11, so ask for that.
-  case "$mode:$(get "$id" api):$GAME_ENGINE" in
+  # DXVK knows nothing newer than DirectX 11, and where a game has both, that one costs
+  # the processor less in Winepress's engine as well. So ask for it.
+  way="$mode:$(get "$id" api):$GAME_ENGINE"
+  if [ "$mode" = dxmt ] && [ -n "$USE_TUNED" ] && straight "$id"; then way=straight; fi
+  case "$way" in
     dxmt:dx12*:unreal|dxvk:dx12*:unreal) SPLIT=(${SPLIT[@]+"${SPLIT[@]}"} -dx11) ;;
     dxmt:dx12*:unity|dxvk:dx12*:unity) SPLIT=(${SPLIT[@]+"${SPLIT[@]}"} -force-d3d11) ;;
   esac
@@ -1314,7 +1352,7 @@ advise() { # advise GAME MODE SECONDS: lines that let the app offer the next ste
   [ "$3" -lt 60 ] || return 0 # it ran for a while, so the graphics worked
   api=$(get "$1" api)
   case "$api:$2" in
-    dx12:d3dmetal) [ -n "$(engine_of "$(get "$1" path)")" ] && next=dxmt ;;
+    dx12:d3dmetal) if [ -n "$(engine_of "$(get "$1" path)")" ] || straight "$1"; then next=dxmt; fi ;;
     dx12:*) can_d3dmetal && next=d3dmetal ;;
     dx1[01]:dxmt) if can_d3dmetal && [ "$(get "$1" arch)" = x64 ]; then next=d3dmetal; else next=dxvk; fi ;;
     dx1[01]:d3dmetal) next=dxvk ;; dx1[01]:dxvk) next=wined3d ;;
@@ -2005,7 +2043,7 @@ cmd_report() { # report [--copy] [TEXT]: everything needed to understand a failu
     if [ -n "$f" ]; then
       printf '\n--- In-game menu, last game\n'; cat "$f"
       cd "$(dirname "$f")" && {
-        for k in api mode auto way engine plan.level speed smooth lean boost sharp upscaler limit quick sync pilot cause load waits; do [ ! -f $k ] || printf '%s=%s ' $k "$(cat $k)"; done
+        for k in api mode auto way only12 engine plan.level speed smooth lean boost sharp upscaler limit quick sync hdr pilot cause load waits; do [ ! -f $k ] || printf '%s=%s ' $k "$(cat $k)"; done
         printf '\n'; if [ -s stalls ]; then cat stalls; fi; tail -n 1 facts 2>/dev/null; grep -H . results/* 2>/dev/null
       }
     fi
@@ -2421,19 +2459,21 @@ cmd_checkup() { # what else on this Mac would slow a game down
 }
 
 cmd_speedtest() { # play the test scene with every translator and compare
-  local SMOOTH=off modes="dxmt dxvk" mode line fps pixels objects best=0 name="" standard=0 tuned=0 want="" got="" why n=0
+  local SMOOTH=off modes="dxmt dxvk" mode line fps pixels objects best=0 name="" standard=0 tuned=0 want="" got="" why n=0 ours=0 apple=0
   if [ "${1:-}" = --last ]; then cat "$SPEED_DIR/shown" 2>/dev/null; return 0; fi
   shown() { say "$1"; printf '%s\n' "$1" >> "$SPEED_DIR/shown"; }
   need_engine; template_ready || die "Windows is not set up yet. Run: winepress setup"
   [ -f "$PARTS/speedtest.exe" ] || die "Winepress is incomplete. Download it again."
   if tuned_ready; then modes="dxmt tuned dxvk"; fi
   if can_d3dmetal; then modes="$modes d3dmetal"; fi
+  if tuned_ready && [ -f "$PARTS/metal/d3d12.dll" ]; then modes="$modes tuned.12"; fi
+  if can_d3dmetal; then modes="$modes d3dmetal.12"; fi
   mkdir -p "$SPEED_DIR"; rm -f "${ROOT:?}/speedtest"/*
   cat "$PARTS/speedtest.exe" > "$SPEED_DIR/speedtest.exe"
   # shellcheck disable=SC2086 # a list of plain words
   set -- $modes
   for mode in "$@"; do
-    say "PROGRESS $((n * 100 / $#)) Measuring $(mode_name "$mode")"; n=$((n + 1))
+    say "PROGRESS $((n * 100 / $#)) Measuring $(mode_name "${mode%.12}")$(case "$mode" in *.12) printf ' with DirectX 12' ;; esac)"; n=$((n + 1))
     # It draws into memory, without a window. A translator that hangs must not
     # stop the rest, so there is a time limit.
     run_limited "${WINEPRESS_LIMIT:-25}" scene "$mode" || server "$TEMPLATE" -k
@@ -2451,6 +2491,8 @@ EOT
     fi
     got=$(grep -a '^PICTURE' "$SPEED_DIR/$mode.log" | tail -1 | tr -d '\r'); got=${got:-none 0}
     case "$mode" in
+      tuned.12) if [ "$fps" -gt 0 ] && [ "$got" = "$want" ]; then ours=$fps; fi; continue ;;
+      d3dmetal.12) apple=$fps; continue ;;
       dxmt) standard=$fps; want=$got ;;
       tuned) # the same picture to the last pixel, more than an empty one, and not clearly slower
         if [ "$fps" -gt 0 ] && [ "${got##* }" -gt 500 ] && { [ "$got" = "$want" ] || [ "$standard" -eq 0 ]; } && [ $((fps * 100)) -ge $((standard * 92)) ]; then tuned=$fps; fi ;;
@@ -2463,17 +2505,20 @@ EOT
   if [ "$tuned" -gt 0 ]; then printf 'tuned %s' "$(tuned_mark)" > "$SPEED_DIR/engine"; standard=$tuned; shown "ENGINE tuned"
   else printf 'standard %s' "$(tuned_mark)" > "$SPEED_DIR/engine"; shown "ENGINE standard"; fi
   printf 'dxmt %s\n' "$standard" >> "$SPEED_DIR/result"
+  printf '%s %s %s\n' "$(tuned_mark | tr ' ' .)" "$ours" "$apple" > "$SPEED_DIR/dx12"
+  if can_dx12; then shown "ENGINE12 yes"; else shown "ENGINE12 no"; fi
   [ "$best" -gt 0 ] || die "none of the graphics translators could run the test scene. Open Health for the details."
   printf '%s %s\n' "$name" "$best" > "$SPEED_DIR/fastest"
   say "Done."
 }
 scene() { # run by cmd_speedtest in a process of its own
-  local mode=$1
+  local mode=${1%.12} half=""
+  case "$1" in *.12) half=" dx12" ;; esac
   USE_TUNED=""; if [ "$mode" = tuned ]; then USE_TUNED=1; mode=dxmt; fi
   cd "$SPEED_DIR" || exit 1
   wine_env "$TEMPLATE"; FRAME_BOOST=off; graphics_env "$mode" off off
   export WINEDLLOVERRIDES="winemenubuilder.exe=d" WINEDEBUG=fixme-all
-  exec "$WINE" "$SPEED_DIR/speedtest.exe" "${WINEPRESS_SCENE:-900 300 6000}" >"$SPEED_DIR/$1.log" 2>&1
+  exec "$WINE" "$SPEED_DIR/speedtest.exe" "${WINEPRESS_SCENE:-900 300 6000}$half" >"$SPEED_DIR/$1.log" 2>&1
 }
 mode_name() {
   case "$1" in d3dmetal) printf D3DMetal ;; tuned) printf 'Winepress engine' ;; dxmt) printf 'standard DXMT' ;; dxvk) printf DXVK ;; d9vk) printf D9VK ;; *) printf WineD3D ;; esac
@@ -2506,7 +2551,7 @@ cmd_health() {
       else
         if [ -z "$found" ]; then row ok "Graphics" "Every graphics engine works"
         else row note "Graphics" "Did not run the DirectX 11 test: $found. The others take its place." speedtest; fi
-        if grep -q '^tuned' "$SPEED_DIR/engine"; then row ok "Winepress engine" "In use for DirectX 10 and 11"
+        if grep -q '^tuned' "$SPEED_DIR/engine"; then row ok "Winepress engine" "In use for DirectX 10 and 11$(if can_dx12; then printf ', and for DirectX 12'; fi)"
         elif grep -q '^tuned [1-9]' "$SPEED_DIR/measured"; then row note "Winepress engine" "Not used, because the standard one did better in the test on this Mac" speedtest
         else row note "Winepress engine" "Not used, because it did not pass the test on this Mac" speedtest; fi
       fi
@@ -2561,7 +2606,7 @@ cmd_doctor() {
     has_runtime "$TEMPLATE"; check "Microsoft Visual C++ Runtime" $? "$LOGS/runtime-$TEMPLATE.log"
     server "$TEMPLATE" -k
   else false; check "Windows is set up" $?; fi
-  if can_d3dmetal; then say "  ok    DirectX 12 supported"; else say "  note  DirectX 12 needs macOS 15 or newer"; fi
+  if can_d3dmetal; then say "  ok    DirectX 12 supported"; elif can_dx12; then say "  ok    DirectX 12 supported by the Winepress engine"; else say "  note  DirectX 12 needs macOS 15 or newer"; fi
   [ $bad -eq 0 ] || say "Something is missing. Run: winepress setup"
   return $bad
 }
@@ -2590,7 +2635,8 @@ Winepress $VERSION - run Windows games on a Mac
                                       sharp (the upscaler), limit, fps,
                                       quick (less delay: off, on, max),
                                       smooth (new things a little late rather
-                                      than a standstill), sync,
+                                      than a standstill), sync, hdr (on for games
+                                      that have it, all for every game, off),
                                       lean (a trial: the Winepress engine
                                       fetches less),
                                       overlay (the menu inside games),

@@ -27,3 +27,16 @@ jobs:
         with:
           name: engine
           path: results
+  upscaler: # how like the real thing its pictures are, next to Apple's MetalFX
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: PROBE=1 bash test/native/run.sh none
+      - if: always()
+        run: grep -v "^CROP" results/native.md >> "$GITHUB_STEP_SUMMARY" || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upscaler
+          path: results

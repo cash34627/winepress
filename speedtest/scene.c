@@ -8,6 +8,7 @@
 #include <d3d11.h>
 #include <stdio.h>
 #include <math.h>
+#include <string.h>
 #include "code.h"
 #define AHEAD 3
 static ID3D11Device*dev;static ID3D11DeviceContext*x;static ID3D11VertexShader*vs;static ID3D11PixelShader*ps;static ID3D11Buffer*cb;static ID3D11RasterizerState*rs;
@@ -22,6 +23,7 @@ static HRESULT target(Target*t,int w,int h){
   d.Format=DXGI_FORMAT_D32_FLOAT;d.BindFlags=D3D11_BIND_DEPTH_STENCIL;
   if(FAILED(r=ID3D11Device_CreateTexture2D(dev,&d,0,&t->depth)))return r;
   return ID3D11Device_CreateDepthStencilView(dev,(ID3D11Resource*)t->depth,0,&t->dv);}
+static void place(float*v,int i,double now,float turn){unsigned r=i*2654435761u;v[0]=(float)(i%40-20)*4;v[1]=0;v[2]=(float)((i/40)%60-19)*4;v[3]=0.6f+(r>>24)/70.0f;v[4]=2+(float)sin(now*0.7)*0.6f;v[5]=(float)fmod(now,4)*3-30;v[6]=(float)cos(turn);v[7]=(float)sin(turn);}
 static void draw(Target*t,int objects,double now){
   float sky[4]={0.62f,0.72f,0.86f,1};D3D11_VIEWPORT vp={0,0,t->w,t->h,0,1};
   ID3D11DeviceContext_ClearRenderTargetView(x,t->rt,sky);ID3D11DeviceContext_ClearDepthStencilView(x,t->dv,D3D11_CLEAR_DEPTH,1,0);
@@ -29,7 +31,7 @@ static void draw(Target*t,int objects,double now){
   ID3D11DeviceContext_IASetPrimitiveTopology(x,D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);ID3D11DeviceContext_VSSetShader(x,vs,0,0);ID3D11DeviceContext_PSSetShader(x,ps,0,0);ID3D11DeviceContext_VSSetConstantBuffers(x,0,1,&cb);
   float turn=(float)sin(now*0.4)*0.9f;
   for(int i=0;i<objects;i++){D3D11_MAPPED_SUBRESOURCE ms;if(FAILED(ID3D11DeviceContext_Map(x,(ID3D11Resource*)cb,0,D3D11_MAP_WRITE_DISCARD,0,&ms)))return;
-    unsigned r=i*2654435761u;float*v=ms.pData;v[0]=(float)(i%40-20)*4;v[1]=0;v[2]=(float)((i/40)%60-19)*4;v[3]=0.6f+(r>>24)/70.0f;v[4]=2+(float)sin(now*0.7)*0.6f;v[5]=(float)fmod(now,4)*3-30;v[6]=(float)cos(turn);v[7]=(float)sin(turn);
+    place(ms.pData,i,now,turn);
     ID3D11DeviceContext_Unmap(x,(ID3D11Resource*)cb,0);ID3D11DeviceContext_Draw(x,36,0);}}
 /* Frames per second with at most AHEAD frames under way: the middle one of three
    short measurements in a row, so that a hiccup elsewhere on the Mac spoils nothing. */
@@ -53,8 +55,9 @@ static HRESULT picture(unsigned*sum,int*colors){
   *sum=2166136261u;*colors=0;
   for(int y=0;y<t.h;y++){unsigned*row=(unsigned*)((char*)m.pData+y*m.RowPitch);for(int i=0;i<t.w;i++){*sum=(*sum^row[i])*16777619u;if(row[i]!=last){++*colors;last=row[i];}}}
   ID3D11DeviceContext_Unmap(x,(ID3D11Resource*)out,0);return S_OK;}
+#include "scene12.h"
 int WINAPI WinMain(HINSTANCE inst,HINSTANCE p,LPSTR cmd,int show){
-  int ms=900,few=300,many=6000;sscanf(cmd,"%d %d %d",&ms,&few,&many);
+  int ms=900,few=300,many=6000;sscanf(cmd,"%d %d %d",&ms,&few,&many);if(strstr(cmd,"dx12"))return twelve(ms,few,many);
   D3D_FEATURE_LEVEL want=D3D_FEATURE_LEVEL_11_0;HRESULT h;Target big,small;unsigned sum;int colors;
   if(FAILED(h=D3D11CreateDevice(0,D3D_DRIVER_TYPE_HARDWARE,0,0,&want,1,D3D11_SDK_VERSION,&dev,0,&x)))return fail("device",h);
   if(FAILED(h=target(&big,2560,1600))||FAILED(h=target(&small,1280,800)))return fail("picture memory",h);
