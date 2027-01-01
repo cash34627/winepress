@@ -3,21 +3,23 @@
 
 pub const SOURCE: &str = concat!(include_str!("flow.wgsl"), include_str!("scale.wgsl"));
 /// The steps' shaders, in the order of `Step::shader`.
-pub const SHADERS: [&str; 12] = ["shrink", "halve", "search", "agree", "choose", "draw", "enlarge", "sharpen", "rest", "settle", "judge", "refine"];
+pub const SHADERS: [&str; 12] = ["shrink", "halve", "search", "agree", "choose", "draw", "enlarge", "sense", "rest", "settle", "judge", "refine"];
 const SHRINK: usize = 0;
 const HALVE: usize = 1;
 const SEARCH: usize = 2;
 const AGREE: usize = 3;
 const CHOOSE: usize = 4;
 const DRAW: usize = 5;
-pub const ENLARGE: usize = 6;
+const ENLARGE: usize = 6;
+const SENSE: usize = 7;
 const REST: usize = 8;
 const SETTLE: usize = 9;
 const JUDGE: usize = 10;
 pub const REFINE: usize = 11;
-/// How wide the picture is in which motion is looked for.
-const BASE_WIDTH: u32 = 640;
-const LIGHT_WIDTH: u32 = 352;
+/// The picture in which motion is looked for is so many times smaller, and no wider than this.
+/// Larger ones cost far more and find no more: small things mislead more often.
+const SMALLER: u32 = 4;
+const WIDEST: u32 = 480;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Image {
@@ -36,16 +38,22 @@ pub enum Image {
     /// The picture being made, and one that was cleaned and sharpened for enlarging.
     Made,
     Clean,
+    /// What the upscaler knows about each pixel of the game's picture, and its filters.
+    Sense,
+    Filters,
     /// The screen.
     Output,
     None,
 }
 
+/// The function that places a shader's result: one of them has to know something first.
+pub fn placed_by(shader: usize) -> &'static str { if shader == CHOOSE { "scene" } else { "whole" } }
+
 /// What kind of texture a shader draws to.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind { Rest, Luma, Motion, Color }
+pub enum Kind { Rest, Luma, Motion, Sense, Color }
 pub fn kind(shader: usize) -> Kind {
-    match shader { REST => Kind::Rest, SHRINK | HALVE => Kind::Luma, SEARCH | AGREE | CHOOSE | SETTLE | JUDGE => Kind::Motion, _ => Kind::Color }
+    match shader { REST => Kind::Rest, SENSE => Kind::Sense, SHRINK | HALVE => Kind::Luma, SEARCH | AGREE | CHOOSE | SETTLE | JUDGE => Kind::Motion, _ => Kind::Color }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -65,8 +73,6 @@ pub struct Step {
 pub struct Plan {
     pub input: (u32, u32),
     pub output: (u32, u32),
-    /// Coarser, for a chip that has little time to spare.
-    pub light: bool,
     /// Width and height of each brightness level.
     pub levels: Vec<(u32, u32)>,
     /// Once for each of the game's pictures, the first step only if there is one before it.
@@ -79,10 +85,9 @@ fn one((w, h): (u32, u32)) -> [f32; 2] { [1.0 / w as f32, 1.0 / h as f32] }
 const BLANK: Step = Step { shader: 0, cur: Image::None, prev: Image::None, motion: Image::None, back: Image::None, mask: Image::None, into: Image::None, texel: [0.0; 2], parent: [0.0; 2], size: (1, 1) };
 
 impl Plan {
-    pub fn new(input: (u32, u32), output: (u32, u32)) -> Plan { Plan::with(input, output, false) }
-    pub fn with(input: (u32, u32), output: (u32, u32), light: bool) -> Plan {
+    pub fn new(input: (u32, u32), output: (u32, u32)) -> Plan {
         let (width, height) = input;
-        let base = (width / 2).clamp(64, if light { LIGHT_WIDTH } else { BASE_WIDTH });
+        let base = (width / SMALLER).clamp(64, WIDEST);
         let mut levels = vec![(base, (base as u64 * height as u64 / width.max(1) as u64).max(4) as u32)];
         while levels[levels.len() - 1].0 > 40 {
             let (w, h) = levels[levels.len() - 1];
@@ -105,7 +110,7 @@ impl Plan {
                 compare.push(Step { shader: AGREE, motion: found, into: Image::Motion { level, smooth: true, back }, texel: one(levels[level]), parent: one(Plan::motion_size(&levels, level)), ..BLANK });
             }
         }
-        Plan { input, output, light, levels, learn, compare }
+        Plan { input, output, levels, learn, compare }
     }
 
     /// The finest motion is stored at half that level's size, to save time.
@@ -114,8 +119,9 @@ impl Plan {
     }
     pub fn chosen_size(&self) -> (u32, u32) { Plan::motion_size(&self.levels, 0) }
 
-    /// The steps that show a real picture, or make one if `made`.
-    pub fn show(&self, made: bool, sharp: bool) -> Vec<Step> {
+    /// The steps that show a real picture, or make one if `made`. `clean`: take noise out
+    /// before enlarging.
+    pub fn show(&self, made: bool, sharp: bool, clean: bool) -> Vec<Step> {
         let mut steps = vec![];
         let large = self.output != self.input;
         let after = |last: bool| if last { Image::Output } else { Image::Made };
@@ -126,21 +132,52 @@ impl Plan {
             let texel = one(self.input);
             steps.push(Step { shader: CHOOSE, cur, prev, motion: field(false), back: field(true), mask: Image::Rest { newest: true }, into: Image::Chosen { smooth: false }, texel, parent: one(Plan::motion_size(&self.levels, 0)), ..BLANK });
             for (shader, smooth) in [(SETTLE, true), (SETTLE, false), (JUDGE, true)] {
-                steps.push(Step { shader, motion: Image::Chosen { smooth: !smooth }, into: Image::Chosen { smooth }, parent: one(self.chosen_size()), ..BLANK });
+                let cur = if shader == JUDGE { Image::Luma { level: 1.min(self.levels.len() - 1), newest: true } } else { Image::None };
+                steps.push(Step { shader, cur, motion: Image::Chosen { smooth: !smooth }, into: Image::Chosen { smooth }, parent: one(self.chosen_size()), ..BLANK });
             }
             let into = after(!large && !sharp);
-            steps.push(Step { shader: DRAW, cur, prev, motion: Image::Chosen { smooth: true }, mask: Image::Rest { newest: true }, into, texel, parent: one(self.chosen_size()), size: if self.light { (0, 0) } else { self.input }, ..BLANK });
+            steps.push(Step { shader: DRAW, cur, prev, motion: Image::Chosen { smooth: true }, mask: Image::Rest { newest: true }, into, texel, parent: one(self.chosen_size()), size: self.input, ..BLANK });
             from = into;
         }
-        if sharp {
-            // Small first: a pixel costs the same in both places, and here there are fewer.
+        // Enlarging sharpens by itself.
+        if sharp && (clean || !large) {
             let into = if large { Image::Clean } else { Image::Output };
             steps.push(Step { shader: REFINE, cur: from, into, size: self.input, ..BLANK });
             from = into;
         }
-        if large { steps.push(Step { shader: ENLARGE, cur: from, into: Image::Output, size: self.input, ..BLANK }); }
+        if large {
+            steps.push(Step { shader: SENSE, cur: from, into: Image::Sense, size: self.input, ..BLANK });
+            steps.push(Step { shader: ENLARGE, cur: from, prev: Image::Sense, motion: Image::Filters, into: Image::Output, size: self.input, ..BLANK });
+        }
         steps
     }
+}
+
+/// The upscaler's filters: one row for each kind of edge, and in it 17x17 places between
+/// two pixels with 16 numbers each.
+pub const FILTERS: (usize, usize) = (17 * 17 * 4, 12 * 4 * 3);
+pub fn filters() -> Vec<f32> {
+    // Each of the 16 numbers is a curve over the place, kept as 9 whole numbers.
+    let raw = include_bytes!("filters.bin");
+    let scale = f32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+    let curves: Vec<f32> = raw[4..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 * scale).collect();
+    let mut out = Vec::with_capacity(FILTERS.0 * FILTERS.1 * 4);
+    for edge in curves.chunks_exact(16 * 9) {
+        for place in 0..17 * 17 {
+            let (u, v) = ((place % 17) as f32 / 16.0 - 0.5, (place / 17) as f32 / 16.0 - 0.5);
+            let terms = [1.0, u, v, u * v, u * u, v * v, u * u * v, u * v * v, u * u * v * v];
+            out.extend(edge.chunks_exact(9).map(|c| c.iter().zip(terms).map(|(c, t)| c * t).sum::<f32>()));
+        }
+    }
+    out
+}
+
+/// A number in 16 bits, as textures keep them. For the filters' sizes only.
+pub fn half(v: f32) -> u16 {
+    let (sign, v) = ((v < 0.0) as u16, v.abs());
+    if v < 6.2e-5 { return sign << 15 | (v * 16_777_216.0).round() as u16; }
+    let bits = v.to_bits() + (1 << 12); // rounds
+    sign << 15 | ((bits >> 13) - (112 << 10)).min(0x7bff) as u16
 }
 
 /// The shaders' `Params`.
@@ -156,10 +193,10 @@ mod tests {
     fn every_step_reads_what_an_earlier_one_made() {
         for output in [(1280, 800), (2560, 1600)] {
             let plan = Plan::new((1280, 800), output);
-            for (made, sharp) in [(true, true), (true, false), (false, true)] {
-                let mut there = vec![Image::Color { newest: true }, Image::Color { newest: false }, Image::Rest { newest: false }, Image::None, Image::Past { back: false }, Image::Past { back: true }];
+            for (made, sharp, clean) in [(true, true, false), (true, true, true), (true, false, false), (false, true, false), (false, true, true)] {
+                let mut there = vec![Image::Color { newest: true }, Image::Color { newest: false }, Image::Rest { newest: false }, Image::None, Image::Filters, Image::Past { back: false }, Image::Past { back: true }];
                 there.extend((0..plan.levels.len()).map(|level| Image::Luma { level, newest: false }));
-                let steps: Vec<_> = plan.learn.iter().chain(&plan.compare).copied().chain(plan.show(made, sharp)).collect();
+                let steps: Vec<_> = plan.learn.iter().chain(&plan.compare).copied().chain(plan.show(made, sharp, clean)).collect();
                 for s in &steps {
                     for i in [s.cur, s.prev, s.motion, s.back, s.mask] { assert!(there.contains(&i), "{s:?}"); assert!(i == Image::None || i != s.into); }
                     there.push(s.into);
@@ -167,5 +204,25 @@ mod tests {
                 assert_eq!(steps.last().unwrap().into, Image::Output);
             }
         }
+    }
+
+    #[test]
+    fn filters_leave_a_plain_picture_alone_and_follow_an_edge() {
+        let f = filters();
+        assert_eq!(f.len(), FILTERS.0 * FILTERS.1 * 4);
+        assert!(f.iter().all(|v| v.abs() < 4.0));
+        // Applied to a brightness that rises evenly from left to right, and to one that rises
+        // downwards, every filter stays close to that.
+        for row in 0..FILTERS.1 { for place in [0, 72, 144, 216, 288] {
+            let (u, v) = ((place % 17) as f32 / 16.0, (place / 17) as f32 / 16.0);
+            let w = &f[(row * 17 * 17 + place) * 16..][..16];
+            let (x, y) = (0..16).fold((u, v), |s, k| (s.0 + w[k] * ((k % 4) as f32 - 1.0 - u), s.1 + w[k] * ((k / 4) as f32 - 1.0 - v)));
+            assert!((x - u).abs() < 0.9 && (y - v).abs() < 0.9, "{row} {place}: {u} {v} became {x} {y}");
+        } }
+    }
+
+    #[test]
+    fn numbers_survive_in_half_the_room() {
+        for (v, bits) in [(0.0, 0), (1.0, 0x3c00), (-2.0, 0xc000), (0.5, 0x3800), (0.333_333_34, 0x3555), (65504.0, 0x7bff), (0.000_061_035_156, 0x0400)] { assert_eq!(half(v), bits, "{v}"); }
     }
 }

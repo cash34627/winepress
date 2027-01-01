@@ -1,7 +1,7 @@
 // Makes the pictures that a game did not draw, from the ones it did, without any
 // help from the game. First it finds how each part of the picture moved between
 // "prev" and "cur". Then it draws the picture at any moment t, where 0 is prev
-// and 1 is cur: between the two, or (t > 1) a little into the future.
+// and 1 is cur.
 // Motion is stored as a fraction of the picture's size.
 
 struct Params {
@@ -21,13 +21,17 @@ struct Params {
 
 struct Out { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 
-@vertex fn whole(@builtin(vertex_index) i: u32) -> Out {
+fn corner(i: u32) -> Out {
     let uv = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
     return Out(vec4f(uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), 0.0, 1.0), uv);
 }
+@vertex fn whole(@builtin(vertex_index) i: u32) -> Out { return corner(i); }
 fn inside(at: vec2f) -> bool { return all(at >= vec2f(0.0)) && all(at <= vec2f(1.0)); }
 fn light(c: vec3f) -> f32 { return dot(c, vec3f(0.299, 0.587, 0.114)); }
 
+const SAME = 0.4;
+const EDGE = 0.1;
+const PLAIN = 0.01;
 fn rests(at: vec2f) -> bool { return textureSampleLevel(mask, smp, at, 0.0).r > 0.8; }
 
 // Brightness of the picture, shrunk, and how much of each place a score display
@@ -61,7 +65,7 @@ fn rests(at: vec2f) -> bool { return textureSampleLevel(mask, smp, at, 0.0).r > 
     return vec4f(select(0.0, min(count + 0.17, 1.0), max(d.r, max(d.g, d.b)) < 0.006), 0.0, 0.0, 1.0);
 }
 
-const TAPS = 13;
+const TAPS = 9;
 const TRUE = 0.02;
 const LOST = 0.04;
 const DOUBT = 0.045;
@@ -92,6 +96,11 @@ fn differs(uv: vec2f, v: vec2f) -> f32 {
     return sum / all;
 }
 
+// Where between two neighbours, at -1 and 1, the value is least.
+fn lowest(left: f32, here_: f32, right: f32) -> f32 {
+    return clamp((left - right) / max(2.0 * (max(left, right) - here_), 0.0005), -1.0, 1.0);
+}
+
 // Finds the motion at one level, starting from what the coarser level found.
 @fragment fn search(in: Out) -> @location(0) vec4f {
     for (var i = 0; i < TAPS; i++) { here[i] = textureSampleLevel(cur, smp, in.uv + tap[i] * p.texel, 0.0).rg; }
@@ -104,11 +113,11 @@ fn differs(uv: vec2f, v: vec2f) -> f32 {
             if (c < cost) { cost = c; best = v; }
         } }
     } else {
-        for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
-            let v = textureSampleLevel(motion, smp, cell(in.uv + vec2f(f32(x), f32(y)) * p.parent), 0.0).xy;
-            let c = differs(in.uv, v) + 0.0005 * f32(abs(x) + abs(y));
+        for (var i = 0; i < 5; i++) {
+            let v = textureSampleLevel(motion, smp, cell(in.uv + tap[i] * p.parent), 0.0).xy;
+            let c = differs(in.uv, v) + 0.0005 * f32(min(i, 1));
             if (c < cost) { cost = c; best = v; }
-        } }
+        }
         // Railings and signs look the same one step further, so what the coarser
         // level saw as a whole counts too.
         let whole_ = textureSampleLevel(motion, smp, cell(in.uv), 0.0).xy;
@@ -118,21 +127,23 @@ fn differs(uv: vec2f, v: vec2f) -> f32 {
         // What moved here a moment ago most likely still does, so that wins a tie. "t" is
         // 0 if nothing is known about that.
         if (p.t > 0.0) {
-            for (var i = 0; i < 5; i++) {
-                let v = textureSampleLevel(back, smp, in.uv + tap[i] * p.parent, 0.0).xy;
+            for (var i = 0; i < 2; i++) {
+                let v = textureSampleLevel(back, smp, in.uv + tap[i * 5] * p.parent, 0.0).xy;
                 let c = differs(in.uv, v) - LASTS;
                 if (c < cost) { cost = c; best = v; }
             }
         }
-        for (var step = 1.0; step > 0.3; step *= 0.5) {
-            let start = best;
-            for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
-                if (x == 0 && y == 0) { continue; }
-                let v = start + vec2f(f32(x), f32(y)) * step * p.texel;
-                let c = differs(in.uv, v) + 0.0005 * step + NEAR * min(length((v - whole_) / p.texel), 4.0);
-                if (c < cost) { cost = c; best = v; }
-            } }
+        let start = best;
+        for (var i = 1; i < 9; i++) {
+            var o = tap[i]; if (i > 4) { o *= 0.5; }
+            let v = start + o * p.texel;
+            let c = differs(in.uv, v) + 0.0005 + NEAR * min(length((v - whole_) / p.texel), 4.0);
+            if (c < cost) { cost = c; best = v; }
         }
+        // Between the pixels, from how fast it gets worse to either side.
+        let m = differs(in.uv, best);
+        let side = vec4f(differs(in.uv, best - vec2f(0.5, 0.0) * p.texel), differs(in.uv, best + vec2f(0.5, 0.0) * p.texel), differs(in.uv, best - vec2f(0.0, 0.5) * p.texel), differs(in.uv, best + vec2f(0.0, 0.5) * p.texel));
+        best += 0.5 * vec2f(lowest(side.x, m, side.y), lowest(side.z, m, side.w)) * p.texel;
     }
     return vec4f(best, max(cost, 0.0), 1.0);
 }
@@ -161,17 +172,23 @@ fn far(a: vec3f, b: vec3f) -> f32 { let d = abs(a - b) / (0.35 + 0.65 * max(a, b
 // The middle of the motion texture's pixel here: two motions must not mix.
 fn cell(uv: vec2f) -> vec2f { return (floor(uv / p.parent) + 0.5) * p.parent; }
 
-// How badly motion v explains what is at uv at the moment t.
-fn misfit(uv: vec2f, v: vec2f, n: i32, spread: f32) -> f32 {
+// How much there was to see in what "misfit" compared last.
+var<private> seen: f32;
+// How badly motion v explains what is at uv at the moment t. "near": a score
+// display is near.
+fn misfit(uv: vec2f, v: vec2f, n: i32, spread: f32, near: bool) -> f32 {
     let a = uv - v * p.t;
     let b = uv + v * (1.0 - p.t);
     if (!inside(a) || !inside(b)) { return 0.3; }
-    if (rests(a) || rests(b)) { return 0.04; }
-    var sum = 0.0;
+    if (near && (rests(a) || rests(b))) { return 0.04; }
+    var sum = 0.0; var low = vec3f(1.0); var high = vec3f(0.0);
     for (var i = 0; i < n; i++) {
         let o = tap[i] * spread * p.texel;
-        sum += far(before(a + o), after(b + o));
+        let c = after(b + o);
+        sum += far(before(a + o), c);
+        low = min(low, c); high = max(high, c);
     }
+    seen = far(low, high);
     return sum / f32(n);
 }
 
@@ -188,7 +205,7 @@ fn apart(a: vec2f, b: vec2f) -> f32 { return length((a - b) / p.parent); }
 fn appears(at: vec2f) -> f32 { let m = in_cur(at); return smoothstep(1.0, 3.0, apart(m.xy, in_prev(at - m.xy).xy)) + m.z * 8.0; }
 fn vanishes(at: vec2f) -> f32 { let m = in_prev(at); return smoothstep(1.0, 3.0, apart(m.xy, in_cur(at + m.xy).xy)) + m.z * 8.0; }
 
-// Whether this is another scene: then nothing matches well, and neighbouring
+// Whether this is another scene, asked once for the whole picture: then nothing matches well, and neighbouring
 // parts of the picture seem to move in unrelated ways.
 fn is_cut() -> bool {
     var bad = 0;
@@ -205,8 +222,13 @@ fn is_cut() -> bool {
 
 // For the moment t: which motion passes through here, and whether it can only be
 // seen in one of the pictures. Result: motion, share of "cur", misfit (9 at a cut).
-@fragment fn choose(in: Out) -> @location(0) vec4f {
-    if (is_cut()) { return vec4f(0.0, 0.0, step(0.5, p.t), 9.0); }
+struct Scene { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) @interpolate(flat) cut: u32 }
+@vertex fn scene(@builtin(vertex_index) i: u32) -> Scene {
+    let at = corner(i);
+    return Scene(at.pos, at.uv, select(0u, 1u, is_cut()));
+}
+@fragment fn choose(in: Scene) -> @location(0) vec4f {
+    if (in.cut == 1u) { return vec4f(0.0, 0.0, step(0.5, p.t), 9.0); }
     let first = in_cur(in.uv).xy;
     let second = in_prev(in.uv).xy;
     var best = first;
@@ -220,7 +242,8 @@ fn is_cut() -> bool {
         else { v = in_cur(in.uv + ring[i - 4] * p.parent).xy; }
         // Things there must really move that way, or it is only a likeness.
         let true_ = min(apart(v, in_cur(in.uv + v * (1.0 - p.t)).xy), apart(v, in_prev(in.uv - v * p.t).xy));
-        let c = misfit(in.uv, v, 9, 1.6) + TRUE * min(true_ * 0.5, 1.0);
+        // Both an edge that passes and the plain sky behind it can fit. Then the edge is in front.
+        let c = misfit(in.uv, v, 9, 1.6, true) + TRUE * min(true_ * 0.5, 1.0) + PLAIN * (1.0 - min(seen * 6.0, 1.0));
         if (c < cost - 0.0005) { cost = c; best = v; }
     }
     var share = clamp(p.t, 0.0, 1.0);
@@ -241,7 +264,25 @@ fn is_cut() -> bool {
             if (c < one) { one = c; best = m.xy; share = select(0.0, 1.0, new_ > gone); }
         }
     }
-    if (p.t > 1.0) { share = 1.0; }
+    // What leaves the picture or comes into it can only be seen once, and what is found for it
+    // means little. It moves like the next thing further in that is seen in both.
+    let from_ = in.uv - best * p.t; let to = in.uv + best * (1.0 - p.t);
+    let sure = apart(best, in_cur(to).xy) + apart(best, in_prev(from_).xy) < 2.0 && cost < 0.02;
+    let rim = select(vec2f(EDGE), vec2f(0.0), sure);
+    let out_x = select(0.0, 1.0, min(from_.x, to.x) < 0.0 || in.uv.x < rim.x) - select(0.0, 1.0, max(from_.x, to.x) > 1.0 || in.uv.x > 1.0 - rim.x);
+    let out_y = select(0.0, 1.0, min(from_.y, to.y) < 0.0 || in.uv.y < rim.y) - select(0.0, 1.0, max(from_.y, to.y) > 1.0 || in.uv.y > 1.0 - rim.y);
+    if (out_x != 0.0 || out_y != 0.0) {
+        for (var i = 1; i < 16; i++) {
+            let at = in.uv + vec2f(out_x, out_y) * f32(i) * 2.0 * p.parent;
+            let m = in_cur(at);
+            let a = at - m.xy * p.t; let b = at + m.xy * (1.0 - p.t);
+            if (inside(a) && inside(b) && m.z < 0.02 && apart(m.xy, in_prev(at).xy) < 3.0) {
+                let a_in = inside(in.uv - m.xy * p.t); let b_in = inside(in.uv + m.xy * (1.0 - p.t));
+                if (a_in != b_in) { best = m.xy; share = select(0.0, 1.0, b_in); cost = 0.01; }
+                break;
+            }
+        }
+    }
     return vec4f(best, share, cost);
 }
 
@@ -281,40 +322,64 @@ fn doubt(uv: vec2f) -> f32 {
 // The last round also stores the doubt, in place of the misfit.
 @fragment fn judge(in: Out) -> @location(0) vec4f {
     let m = settled(in);
-    return vec4f(m.xyz, select(doubt(in.uv), 9.0, m.w > 5.0));
+    // What "draw" needs to know: whether motions meet here (2), and whether a score
+    // display is near, or near where this comes from and goes to (4). "cur" is the
+    // brightness here, which knows how much of each place such a display covers.
+    var flags = 0.0; var covered = 0.0;
+    for (var i = 0; i < 9; i++) {
+        let n = textureSampleLevel(motion, smp, cell(in.uv + vec2f(f32(i % 3 - 1), f32(i / 3 - 1)) * p.parent), 0.0);
+        if (apart(n.xy, m.xy) > SAME || n.w > 0.05 || abs(n.z - m.z) > 0.01) { flags = 2.0; }
+    }
+    for (var i = 0; i < 5; i++) {
+        let o = tap[i] * p.parent;
+        covered += textureSampleLevel(cur, smp, in.uv + o, 0.0).g + textureSampleLevel(cur, smp, in.uv + o - m.xy * p.t, 0.0).g + textureSampleLevel(cur, smp, in.uv + o + m.xy * (1.0 - p.t), 0.0).g;
+    }
+    if (covered > 0.0) { flags += 4.0; }
+    return vec4f(m.xy, m.z + flags, select(doubt(in.uv), 9.0, m.w > 5.0));
+}
+
+// Whether a score display is at this pixel or the one beside it, where its edge fades.
+fn covers(at: vec2f) -> bool {
+    var most = 0.0;
+    for (var i = 0; i < 5; i++) { most = max(most, textureSampleLevel(mask, smp, at + tap[i] * p.texel, 0.0).r); }
+    return most > 0.6;
 }
 
 // The picture at the moment t. Every pixel picks the motion that explains it best,
 // so edges stay as sharp as in the real pictures; two that disagree never mix.
 @fragment fn draw(in: Out) -> @location(0) vec4f {
-    if (textureSampleLevel(motion, smp, in.uv, 0.0).w > 5.0) { return vec4f(select(before(in.uv), after(in.uv), p.t >= 0.5), 1.0); }
-    if (rests(in.uv)) { return vec4f(after(in.uv), 1.0); }
+    let real = select(before(in.uv), after(in.uv), p.t >= 0.5);
     var best = textureSampleLevel(motion, smp, cell(in.uv), 0.0);
-    var cost = misfit(in.uv, best.xy, 3, 0.7) - 0.006;
-    // The light way, told by a size of 0, trusts the motion here as it is.
-    let tries = select(5, 1, p.size.x == 0.0);
-    for (var i = 1; i < tries; i++) {
-        let m = textureSampleLevel(motion, smp, cell(in.uv + tap[i] * p.parent), 0.0);
-        let c = misfit(in.uv, m.xy, 3, 0.7);
-        if (c < cost) { cost = c; best = m; }
+    if (best.w > 5.0) { return vec4f(real, 1.0); }
+    let near = best.z > 3.5;
+    if (near) { best.z -= 4.0; if (covers(in.uv)) { return vec4f(real, 1.0); } }
+    if (best.z > 1.5) {
+        // Motions meet here.
+        best.z -= 2.0;
+        var cost = misfit(in.uv, best.xy, 3, 0.7, near) - 0.006;
+        let usual = best;
+        for (var i = 1; i < 5; i++) {
+            let m = textureSampleLevel(motion, smp, cell(in.uv + tap[i] * p.parent), 0.0);
+            let c = misfit(in.uv, m.xy, 3, 0.7, near);
+            if (c < cost) { cost = c; best = vec4f(m.xy, m.z - 2.0 * floor(m.z * 0.5), m.w); }
+        }
+        if (cost > 0.06) { best = usual; }
+    } else {
+        best = vec4f(textureSampleLevel(motion, smp, in.uv, 0.0).xy, best.zw);
     }
-    if (cost > 0.06) { best = textureSampleLevel(motion, smp, cell(in.uv), 0.0); }
     let a_at = in.uv - best.xy * p.t;
     let b_at = in.uv + best.xy * (1.0 - p.t);
     let a = before(a_at);
     let b = after(b_at);
     var share = clamp(p.t, 0.0, 1.0);
-    if (p.t < 1.0) {
-        let one = select(step(0.5, p.t), best.z, best.z < 0.01 || best.z > 0.99);
-        share = mix(share, one, smoothstep(0.03, 0.09, far(a, b)));
-        // A score display above it is no part of what moves.
-        if (!inside(a_at) || rests(a_at)) { share = 1.0; }
-        if (!inside(b_at) || rests(b_at)) {
-            if (share == 1.0 && inside(a_at)) { return vec4f(after(in.uv), 1.0); }
-            share = 0.0;
-        }
-    } else if (!inside(b_at) || rests(b_at)) { return vec4f(after(in.uv), 1.0); }
+    let one = select(step(0.5, p.t), best.z, best.z < 0.01 || best.z > 0.99);
+    share = mix(share, one, smoothstep(0.03, 0.09, far(a, b)));
+    // A score display above it is no part of what moves.
+    let no_a = !inside(a_at) || (near && covers(a_at));
+    let no_b = !inside(b_at) || (near && covers(b_at));
+    if (no_a && no_b) { return vec4f(real, 1.0); }
+    if (no_a) { share = 1.0; }
+    if (no_b) { share = 0.0; }
     // Better a spot that moves late than one that flickers.
-    let real = select(before(in.uv), after(in.uv), p.t >= 0.5);
     return vec4f(mix(mix(a, b, share), real, clamp(textureSampleLevel(motion, smp, in.uv, 0.0).w, 0.0, 1.0)), 1.0);
 }

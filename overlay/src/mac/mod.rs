@@ -6,7 +6,7 @@ mod stalls;
 mod sys;
 mod ui;
 
-use crate::pace::{Fill, Hold, Limiter, Meter, Waits};
+use crate::pace::{Hold, Limiter, Meter, Waits};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{class, msg_send, sel};
@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicU8, AtomicUsize,
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use sys::{now, Obj};
 
-pub struct Setup { folder: PathBuf, mode: String, setup: String, modes: String, can: String, share: String }
+pub struct Setup { folder: PathBuf, mode: String, setup: String, modes: String, share: String }
 static SETUP: OnceLock<Setup> = OnceLock::new();
 fn setup() -> &'static Setup { SETUP.get().expect("set at the start") }
 
@@ -25,8 +25,8 @@ static LAYER_AT: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
 static GAME: Mutex<Option<Meter>> = Mutex::new(None);
 static WAITS: Mutex<Option<Waits>> = Mutex::new(None);
 static LIMITER: Mutex<Limiter> = Mutex::new(Limiter { next: 0.0 });
-/// Frame Boost: 0 off, 1 pictures between, 2 pictures ahead.
-static FILL: AtomicU8 = AtomicU8::new(0);
+/// Frame Boost.
+static BOOST: AtomicBool = AtomicBool::new(false);
 /// The upscaler.
 static SHARP: AtomicBool = AtomicBool::new(false);
 /// Pixels per point of the screen, as an f64's bits. Retina until known better.
@@ -44,7 +44,7 @@ static HOLD: (Mutex<Option<Hold>>, Condvar) = (Mutex::new(None), Condvar::new())
 /// DXVK has a setting for it.
 fn holds() -> bool { QUICK.load(Relaxed) != 0 && SETUP.get().is_some_and(|s| s.mode == "d3dmetal") }
 
-fn boost_on() -> bool { FILL.load(Relaxed) != 0 }
+fn boost_on() -> bool { BOOST.load(Relaxed) }
 /// Whether the game's pictures are needed.
 fn wanted() -> bool { SHARP.load(Relaxed) || (boost_on() && !boost::resting()) }
 
@@ -74,7 +74,7 @@ extern "C" fn start() {
     let folder = PathBuf::from(env("WINEPRESS_GAME"));
     let program = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
     if !program.starts_with("wine") || program.starts_with("wineserver") || !folder.is_absolute() || !folder.is_dir() { return; }
-    let _ = SETUP.set(Setup { folder, mode: env("WINEPRESS_MODE"), setup: env("WINEPRESS_SETUP"), modes: env("WINEPRESS_MODES"), can: env("WINEPRESS_CAN"), share: env("WINEPRESS_SHARE") });
+    let _ = SETUP.set(Setup { folder, mode: env("WINEPRESS_MODE"), setup: env("WINEPRESS_SETUP"), modes: env("WINEPRESS_MODES"), share: env("WINEPRESS_SHARE") });
     let _ = std::thread::Builder::new().name("winepress".into()).spawn(|| {
         // Wine loads its Mac part only once a program opens a window.
         let app = loop {
@@ -201,16 +201,15 @@ fn hurry() {
 
 fn apply_settings() -> crate::menu::Live {
     let live = crate::menu::live(&setup().folder);
-    let fill = match live.boost { Fill::Off => 0, Fill::Between => 1, Fill::Ahead => 2 };
     let quick = QUICK.swap(live.quick, Relaxed) != live.quick;
     if quick { if let Some(h) = lock(&HOLD.0).as_mut() { h.forget(); } }
-    let changed = (FILL.swap(fill, Relaxed) != fill)
+    let changed = (BOOST.swap(live.boost, Relaxed) != live.boost)
         | (SHARP.swap(live.sharp, Relaxed) != live.sharp)
         | quick
         | (FREE.swap(live.free, Relaxed) != live.free)
         | (LIMIT.swap(live.limit.to_bits(), Relaxed) != live.limit.to_bits());
     if changed { if let Some(m) = lock(&GAME).as_mut() { m.restart(); } }
-    if live.boost != Fill::Off || live.sharp { boost::start(); }
+    if live.boost || live.sharp { boost::start(); }
     live
 }
 
@@ -244,7 +243,7 @@ fn save_results(live: &crate::menu::Live) {
     let Some((typical, low, seconds)) = lock(&GAME).as_ref().and_then(Meter::summary) else { return };
     let folder = setup().folder.join("results");
     let _ = std::fs::create_dir_all(&folder);
-    let boost = match live.boost { Fill::Off => "", Fill::Between => ".boost", Fill::Ahead => ".early" };
+    let boost = if live.boost { ".boost" } else { "" };
     let name = format!("{}{boost}{}", setup().setup, if live.sharp { ".sharp" } else { "" });
     let part = folder.join(format!(".{name}.{}", std::process::id()));
     if std::fs::write(&part, format!("{typical:.0} {low:.0} {seconds}\n")).is_ok() { let _ = std::fs::rename(&part, folder.join(name)); }

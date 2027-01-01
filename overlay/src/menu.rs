@@ -1,6 +1,5 @@
 //! The menu inside the game: what it holds and how it reacts. Settings are the
 //! same small files that the Winepress app uses, one per setting.
-use crate::pace::Fill;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -15,7 +14,7 @@ pub enum Row {
 
 /// Settings that take effect while the game runs.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub struct Live { pub boost: Fill, pub sharp: bool, pub limit: f64, pub fps: bool, pub quick: u8, pub free: bool }
+pub struct Live { pub boost: bool, pub sharp: bool, pub limit: f64, pub fps: bool, pub quick: u8, pub free: bool }
 
 pub struct Menu {
     folder: PathBuf,
@@ -35,7 +34,8 @@ fn read(folder: &Path, key: &str) -> String {
 
 pub fn live(folder: &Path) -> Live {
     Live {
-        boost: match read(folder, "boost").as_str() { "on" => Fill::Between, "early" => Fill::Ahead, _ => Fill::Off },
+        // "early" was a second way, up to 1.4
+        boost: matches!(read(folder, "boost").as_str(), "on" | "early"),
         sharp: read(folder, "sharp") == "on",
         limit: read(folder, "limit").parse().unwrap_or(0.0),
         fps: read(folder, "fps") == "on",
@@ -49,10 +49,9 @@ fn choices(list: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 impl Menu {
-    /// `modes` lists the translators this Mac can use, `can` what this game supports.
-    pub fn new(folder: PathBuf, modes: &str, can: &str) -> Menu {
+    /// `modes` lists the translators this Mac can use.
+    pub fn new(folder: PathBuf, modes: &str) -> Menu {
         let on_off = || choices(&[("off", "Off"), ("on", "On")]);
-        let can = |what| can.split(' ').any(|c| c == what);
         let mut rows = vec![
             Row::Button { label: "Resume", act: Act::Close },
             Row::Heading("Right now"),
@@ -65,17 +64,15 @@ impl Menu {
             Row::Setting { key: "native", label: "Full native resolution", choices: on_off(), live: false },
             Row::Setting { key: "quick", label: "Quick response", choices: choices(&[("on", "Automatic"), ("max", "Most"), ("off", "Off")]), live: false },
             Row::Setting { key: "smooth", label: "Smooth loading", choices: choices(&[("on", "On"), ("off", "Off")]), live: false },
+            Row::Setting { key: "lean", label: "Lean drawing (trial)", choices: on_off(), live: false },
         ];
-        if can("tune") {
-            rows.push(Row::Setting { key: "tune", label: "Unreal tuning", choices: choices(&[("off", "Off"), ("light", "Light"), ("strong", "Strong"), ("max", "Maximum")]), live: false });
-        }
         let mut list = vec![("auto".to_string(), "Automatic".to_string())];
         for (mode, name) in [("d3dmetal", "Apple D3DMetal"), ("dxmt", "Winepress engine"), ("dxvk", "DXVK"), ("d9vk", "D9VK"), ("wined3d", "WineD3D")] {
             if modes.split(' ').any(|m| m == mode) { list.push((mode.into(), name.into())); }
         }
         rows.push(Row::Setting { key: "mode", label: "Graphics", choices: list, live: false });
         rows.push(Row::Heading("Smoother and sharper"));
-        rows.push(Row::Setting { key: "boost", label: "Frame Boost", choices: choices(&[("off", "Off"), ("on", "Clean"), ("early", "Low delay")]), live: true });
+        rows.push(Row::Setting { key: "boost", label: "Frame Boost", choices: on_off(), live: true });
         rows.push(Row::Setting { key: "sharp", label: "Winepress upscaler", choices: on_off(), live: true });
         rows.push(Row::Heading(""));
         rows.push(Row::Button { label: "Take a report", act: Act::Report });
@@ -158,7 +155,7 @@ pub fn advice(load: &str, game: f64, hz: f64, limit: f64, w: Option<crate::pace:
         if w.wait * 5.0 >= w.frame { return "The game waits for the screen. Turn off waiting for the screen below."; }
         return "The game holds itself to this speed. Look for a limit in its own settings.";
     }
-    if cpu >= 85.0 && gpu < 75.0 { return "The processor is the limit. Unreal tuning helps."; }
+    if cpu >= 85.0 && gpu < 75.0 { return "The processor is the limit. Frame Boost helps."; }
     ""
 }
 
@@ -192,13 +189,13 @@ mod tests {
     fn changes_settings_and_asks_before_quitting() {
         let d = folder("a");
         std::fs::write(d.join("name"), "Some Game").unwrap();
-        let mut m = Menu::new(d.clone(), "d3dmetal dxmt wined3d", "tune");
+        let mut m = Menu::new(d.clone(), "d3dmetal dxmt wined3d");
         assert_eq!(m.title, "Some Game");
         let plain = Live { quick: 1, ..Live::default() };
         assert_eq!(live(&d), plain);
         go(&mut m, "boost"); assert_eq!(m.press(1, false), Act::Changed);
         go(&mut m, "limit"); m.press(-1, true);
-        assert_eq!(live(&d), Live { boost: Fill::Between, limit: 120.0, ..plain });
+        assert_eq!(live(&d), Live { boost: true, limit: 120.0, ..plain });
         assert!(!m.pending);
         go(&mut m, "mode"); m.press(1, true);
         assert_eq!(std::fs::read_to_string(d.join("mode")).unwrap(), "d3dmetal");
@@ -226,7 +223,7 @@ mod tests {
     #[test]
     fn steps_over_headings() {
         let d = folder("b");
-        let mut m = Menu::new(d.clone(), "dxmt", "tune");
+        let mut m = Menu::new(d.clone(), "dxmt");
         for by in [1, -1] { for _ in 0..40 { m.step(by); assert!(!matches!(m.rows[m.at], Row::Heading(_))); } }
         std::fs::remove_dir_all(d).unwrap();
     }

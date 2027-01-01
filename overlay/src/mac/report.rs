@@ -383,7 +383,8 @@ unsafe fn write_down(mut r: Record) -> String {
     say("\n-- Picture".into());
     say(format!("Way to the screen: {}", super::way()));
     say(boost::upscaler().text());
-    say(format!("Frame Boost: {} {}", match read("boost").as_str() { "on" => "clean", "early" => "low delay", _ => "off" }, boost::note_text()));
+    let (made, late) = boost::counts();
+    say(format!("Frame Boost: {}, {made} pictures made, {late} came late. {}", if super::boost_on() { "on" } else { "off" }, boost::note_text()));
     say(format!("One picture of Winepress's own costs {:.2} ms", boost::pure_cost() * 1e3));
     if let Some(layer) = lock(&LAYER).clone() {
         let (size, f, count, sync, scale): (Size, usize, usize, bool, f64) = (msg_send![&*layer, drawableSize], msg_send![&*layer, pixelFormat], msg_send![&*layer, maximumDrawableCount], msg_send![&*layer, displaySyncEnabled], msg_send![&*layer, contentsScale]);
@@ -416,7 +417,7 @@ unsafe fn write_down(mut r: Record) -> String {
     }
 
     say("\n-- Settings".into());
-    const KEYS: [&str; 27] = ["api", "arch", "mode", "auto", "way", "engine", "plan.level", "pilot", "speed", "tune", "pixels", "boost", "sharp", "quick", "smooth", "sync", "limit", "fps", "button", "hud", "dxr", "metalfx", "cause", "load.mean", "waits", "drawn", "args"];
+    const KEYS: [&str; 28] = ["api", "arch", "mode", "auto", "way", "engine", "plan.level", "pilot", "speed", "tune", "pixels", "boost", "sharp", "quick", "smooth", "lean", "sync", "limit", "fps", "button", "hud", "dxr", "metalfx", "cause", "load.mean", "waits", "drawn", "args"];
     say(KEYS.iter().filter_map(|k| { let v = read(k); (!v.is_empty()).then(|| format!("{k}={v}")) }).collect::<Vec<_>>().join("  "));
     if let Some((typical, low, seconds)) = lock(&GAME).as_ref().and_then(crate::pace::Meter::summary) { say(format!("This session so far: typically {typical:.0} FPS, slower moments {low:.0}, over {seconds} seconds")); }
     if let Ok(dir) = std::fs::read_dir(s.folder.join("results")) {

@@ -48,7 +48,9 @@ const MOVED: usize = 5; const DRAGGED: usize = 6; const KEY_DOWN: usize = 10; co
 unsafe fn take(event: &AnyObject) -> bool {
     let kind: usize = msg_send![event, type];
     static CHECKED: Mutex<f64> = Mutex::new(0.0);
-    if kind == KEY_DOWN || kind == LEFT_DOWN {
+    // The first event of any kind too: someone who plays with a gamepad may never press a key.
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if kind == KEY_DOWN || kind == LEFT_DOWN || !ASKED.swap(true, Relaxed) {
         let mut at = lock(&CHECKED);
         if now() - *at > 2.0 { *at = now(); super::update_screen(); }
     }
@@ -242,7 +244,7 @@ unsafe fn place(layer: &AnyObject, parent: &AnyObject, x: f64, y: f64, w: f64, h
 unsafe fn open(s: &mut State) -> bool {
     let Some(game) = lock(&LAYER).clone() else { return false };
     let font = s.font.get_or_insert_with(paint::font);
-    let menu = s.menu.get_or_insert_with(|| Menu::new(setup().folder.clone(), &setup().modes, &setup().can));
+    let menu = s.menu.get_or_insert_with(|| Menu::new(setup().folder.clone(), &setup().modes));
     menu.opened();
     let bounds: Rect = msg_send![&*game, bounds];
     let (w, h) = (paint::WIDTH as f64, paint::height(menu) as f64);
