@@ -35,7 +35,7 @@ pub enum Image {
     Lit { newest: bool },
     /// Their brightness, at a level (0 is the finest).
     Luma { level: usize, newest: bool },
-    /// How long each pixel stood still.
+    /// How long each pixel stood still, four pixels in one.
     Rest { newest: bool },
     /// Where things in one picture were in the other. `back`: from old to new.
     Motion { level: usize, smooth: bool, back: bool },
@@ -118,7 +118,7 @@ impl Plan {
         let luma = |level, newest| Image::Luma { level, newest };
         let last = levels.len() - 1;
         let mut learn = Plan::lifts(input, lift);
-        learn.push(Step { shader: REST, cur: of(true), prev: of(false), motion: Image::Rest { newest: false }, into: Image::Rest { newest: true }, ..BLANK });
+        learn.push(Step { shader: REST, cur: of(true), prev: of(false), motion: Image::Rest { newest: false }, into: Image::Rest { newest: true }, texel: one(input), ..BLANK });
         learn.push(Step { shader: SHRINK, cur: of(true), mask: Image::Rest { newest: true }, into: luma(0, true), texel: one(levels[0]), ..BLANK });
         for level in 1..=last {
             learn.push(Step { shader: HALVE, cur: luma(level - 1, true), into: luma(level, true), texel: one(levels[level]), ..BLANK });
@@ -133,7 +133,7 @@ impl Plan {
                 compare.push(Step { shader: AGREE, motion: found, into: Image::Motion { level, smooth: true, back }, texel: one(levels[level]), parent: one(Plan::motion_size(&levels, level)), ..BLANK });
                 if !back && (level == 0 || level == 2.min(last)) { compare.push(Step { shader: CAMERA, motion: Image::Motion { level, smooth: true, back }, into: Image::Camera, parent: one(Plan::motion_size(&levels, level)), ..BLANK }); }
             }
-            let (full, spot) = (one(input), one(((input.0 / 2).max(1), (input.1 / 2).max(1))));
+            let (full, spot) = (one(input), one(((input.0 / 4).max(1), (input.1 / 4).max(1))));
             compare.push(Step { shader: OUTLINE, cur: of(!back), prev: of(back), motion: Image::Motion { level: 0, smooth: true, back }, back: luma(1.min(last), !back), mask: Image::Camera, swapped: back, into: Image::Fine { smooth: false, back }, texel: full, parent: one(Plan::motion_size(&levels, 0)), size: input, ..BLANK });
             compare.push(Step { shader: SMOOTH, motion: Image::Fine { smooth: false, back }, into: Image::Fine { smooth: true, back }, parent: spot, size: input, ..BLANK });
         }
@@ -144,7 +144,12 @@ impl Plan {
     pub fn motion_size(levels: &[(u32, u32)], level: usize) -> (u32, u32) {
         levels[level.max(1).min(levels.len() - 1)]
     }
-    pub fn chosen_size(&self) -> (u32, u32) { ((self.input.0 / 2).max(1), (self.input.1 / 2).max(1)) }
+    /// Motion with true outlines and what is chosen from it: one spot for 4x4 pixels. Spots of 2x2 cost four
+    /// times as much and came 0.03 dB closer to the true pictures.
+    pub fn chosen_size(&self) -> (u32, u32) { ((self.input.0 / 4).max(1), (self.input.1 / 4).max(1)) }
+
+    /// How long things stood still is kept for four pixels in one.
+    pub fn rest_size(&self) -> (u32, u32) { ((self.input.0 / 2).max(1), (self.input.1 / 2).max(1)) }
 
     fn lifts(size: (u32, u32), lift: bool) -> Vec<Step> {
         if lift { vec![Step { shader: LIFT, cur: Image::Color { newest: true }, into: Image::Lit { newest: true }, size, ..BLANK }] } else { vec![] }
@@ -189,7 +194,7 @@ impl Plan {
         let base = Step { texel, parent: spot, size: self.input, ..BLANK };
         vec![
             Step { shader: CHOOSE, cur: self.picture(true), prev: self.picture(false), motion: Image::Fine { smooth: true, back: false }, back: Image::Fine { smooth: true, back: true }, mask, into: Image::Chosen { smooth: false }, ..base },
-            Step { shader: SETTLE, motion: Image::Chosen { smooth: false }, into: Image::Chosen { smooth: true }, ..base },
+            Step { shader: SETTLE, motion: Image::Chosen { smooth: false }, mask, into: Image::Chosen { smooth: true }, ..base },
             Step { shader: DRAW, cur: Image::Polished { newest: true }, prev: Image::Polished { newest: false }, motion: Image::Chosen { smooth: true }, mask, into: Image::Output, ..base },
         ]
     }

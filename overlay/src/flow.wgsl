@@ -32,7 +32,6 @@ fn light(c: vec3f) -> f32 { return dot(c, vec3f(0.299, 0.587, 0.114)); }
 const SAME = 0.4;
 const EDGE = 0.1;
 const PLAIN = 0.01;
-fn rests(at: vec2f) -> bool { return textureSampleLevel(mask, smp, at, 0.0).r > 0.8; }
 
 // Brightness of the picture, shrunk, and how much of each place a score display
 // covers, which is left out. "texel" is one pixel of the result here.
@@ -41,7 +40,7 @@ fn rests(at: vec2f) -> bool { return textureSampleLevel(mask, smp, at, 0.0).r > 
     var sum = 0.0; var covered = 0.0;
     for (var y = 0; y < 2; y++) { for (var x = 0; x < 2; x++) {
         let at = in.uv + (vec2f(f32(x), f32(y)) - 0.5) * 0.5 * p.texel;
-        let hide = smoothstep(0.6, 0.9, textureSampleLevel(mask, smp, at, 0.0).r) * 0.999;
+        let hide = dot(smoothstep(vec4f(0.6), vec4f(0.9), textureSampleLevel(mask, smp, at, 0.0)), vec4f(0.25)) * 0.999;
         sum += light(textureSampleLevel(cur, smp, at, 0.0).rgb) * (1.0 - hide);
         covered += hide;
     } }
@@ -56,13 +55,15 @@ fn rests(at: vec2f) -> bool { return textureSampleLevel(mask, smp, at, 0.0).r > 
     return vec4f(sum / (4.004 - covered), covered / 4.0, 0.0, 1.0);
 }
 
-// How long each pixel stood still, up to 1: after a few pictures only score
+// How long each pixel stood still, up to 1, in steps that grow: what stood still only for a moment hardly
+// shows, even where several pixels are read as one. After a few pictures only score
 // displays and the like are left, because everything else moves at times. "t" is 0
 // if there is no count from before.
+// Four pixels share one spot of the result, in the order of textureGather, which saves most of the reading.
 @fragment fn rest(in: Out) -> @location(0) vec4f {
-    let d = abs(textureSampleLevel(cur, smp, in.uv, 0.0).rgb - textureSampleLevel(prev, smp, in.uv, 0.0).rgb);
-    let count = textureSampleLevel(motion, smp, in.uv, 0.0).r * p.t;
-    return vec4f(select(0.0, min(count + 0.17, 1.0), max(d.r, max(d.g, d.b)) < 0.006), 0.0, 0.0, 1.0);
+    let moved_ = abs(textureGather(1, cur, smp, in.uv) - textureGather(1, prev, smp, in.uv));
+    let count = textureLoad(motion, vec2i(in.pos.xy), 0) * p.t;
+    return select(vec4f(0.0), min(count * 3.0 + 0.02, vec4f(1.0)), moved_ < vec4f(0.006));
 }
 
 const TAPS = 9;
@@ -356,7 +357,7 @@ var<private> round: array<vec2f, 12> = array<vec2f, 12>(
     let c2 = in_cur(uv + c0 * (1.0 - p.t)).xy; let c3 = in_prev(uv - c1 * p.t).xy;
     var best = c2; var cost = 1e9; var share = p.t; var near = in_cur(uv).w > 0.0;
     let easy = long(c0 - c1) + long(c0 - c2) + long(c0 - c3) < 1.0;
-    let n = select(16, 1, easy);
+    let n = select(8, 1, easy);
     for (var i = 0; i < n; i++) {
         var v = c2;
         if (i == 1) { v = c3; } else if (i == 2) { v = c0; } else if (i == 3) { v = c1; }
@@ -379,28 +380,47 @@ var<private> round: array<vec2f, 12> = array<vec2f, 12>(
 }
 const REACH = 6.0;
 
-// Tidies the choice up: a spot that differs from all around it is a mistake.
+const CALM = 3.0;
+const ALIKE = 2.0;
+// Whether anything that stands still may be within the pixels that are mixed from this spot.
+fn still_near(at: vec2f) -> bool {
+    let spot = 2.0 / p.size; let o = floor(at / spot + 0.5);
+    var most = vec4f(0.0);
+    for (var i = 0; i < 9; i++) { most = max(most, textureSampleLevel(mask, smp, (o + vec2f(f32(i % 3 - 1), f32(i / 3 - 1)) * 2.0) * spot, 0.0)); }
+    return max(max(most.x, most.y), max(most.z, most.w)) > 0.19;
+}
+// Tidies the choice up: a spot that differs from all around it is a mistake. The last number of the result says
+// how "draw" has to look at a spot: below 0 if there is something near that stands still, CALM if all around moves alike.
 @fragment fn settle(in: Out) -> @location(0) vec4f {
-    var all: array<vec4f, 9>; var apart_ = 0.0;
+    var all: array<vec4f, 9>; var apart_ = 0.0; var shares = 0.0;
+    let mid = textureSampleLevel(motion, smp, in.uv, 0.0);
+    if (mid.w > 5.0) { return mid; }
     for (var i = 0; i < 9; i++) {
         all[i] = textureSampleLevel(motion, smp, in.uv + vec2f(f32(i % 3 - 1), f32(i / 3 - 1)) * p.parent, 0.0);
-        apart_ = max(apart_, long(all[i].xy - all[0].xy) + 9.0 * abs(all[i].z - all[0].z));
+        apart_ = max(apart_, long(all[i].xy - mid.xy)); shares = max(shares, abs(all[i].z - mid.z));
     }
-    if (apart_ < 0.35) { return all[4]; }
-    var best = all[4]; var least = 1e9; var low = 9.0;
-    for (var i = 0; i < 9; i++) {
-        var sum = 0.0; low = min(low, all[i].w);
-        for (var j = 0; j < 9; j++) { sum += (min(long(all[i].xy - all[j].xy), 8.0) + 3.0 * abs(all[i].z - all[j].z)) / (0.02 + abs(all[j].w)); }
-        if (i == 4) { sum *= 0.8; }
-        if (sum < least) { least = sum; best = all[i]; }
+    var best = mid;
+    if (apart_ + 9.0 * shares >= 0.35) {
+        var least = 1e9;
+        for (var i = 0; i < 9; i++) {
+            var sum = 0.0;
+            for (var j = 0; j < 9; j++) { sum += (min(long(all[i].xy - all[j].xy), 8.0) + 3.0 * abs(all[i].z - all[j].z)) / (0.02 + abs(all[j].w)); }
+            if (i == 4) { sum *= 0.8; }
+            if (sum < least) { least = sum; best = all[i]; }
+        }
     }
-    return vec4f(best.xyz, select(abs(best.w), -1.0, low < 0.0));
+    if (still_near(in.uv) || still_near(in.uv - best.xy * p.t) || still_near(in.uv + best.xy * (1.0 - p.t))) { return vec4f(best.xyz, -1.0); }
+    if (apart_ < ALIKE && shares < 0.001 && best.z > 0.001 && best.z < 0.999) { return vec4f(best.xyz, CALM); }
+    return vec4f(best.xyz, 0.0);
 }
 
+// The pixel here or one next to it stands still.
 fn covers(at: vec2f) -> bool {
-    var most = 0.0;
-    for (var i = 0; i < 5; i++) { most = max(most, textureSampleLevel(mask, smp, at + tap[i] * p.texel, 0.0).r); }
-    return most > 0.6;
+    let pixel = at * p.size; let spot = 2.0 / p.size;
+    let a = textureSampleLevel(mask, smp, (floor((pixel - 0.5) * 0.5) + 0.5) * spot, 0.0);
+    let b = textureSampleLevel(mask, smp, (floor((pixel + 0.5) * 0.5) + 0.5) * spot, 0.0);
+    let m = max(a, b);
+    return max(max(m.x, m.y), max(m.z, m.w)) > 0.6;
 }
 fn moved(uv: vec2f, m: vec4f) -> vec4f {
     let a_at = uv - m.xy * p.t; let b_at = uv + m.xy * (1.0 - p.t);
@@ -421,6 +441,11 @@ fn real(uv: vec2f) -> vec4f { if (p.t < 0.5) { return vec4f(before(uv), 1.0); } 
 // The picture at the moment t. Where motions meet, each pixel is mixed from the spots
 // around it, which smooths outlines.
 @fragment fn draw(in: Out) -> @location(0) vec4f {
+    let all_ = textureSampleLevel(motion, smp, in.uv, 0.0);
+    if (abs(all_.w - CALM) < 0.01) {
+        let a = before(in.uv - all_.xy * p.t); let b = after(in.uv + all_.xy * (1.0 - p.t));
+        return vec4f(mix(a, b, mix(p.t, step(0.5, p.t), smoothstep(0.03, 0.09, far(a, b)))), 1.0);
+    }
     let at = in.uv / p.parent - 0.5; let o = (floor(at) + 0.5) * p.parent; let f = fract(at);
     let m00 = textureSampleLevel(motion, smp, o, 0.0);
     let m10 = textureSampleLevel(motion, smp, o + vec2f(p.parent.x, 0.0), 0.0);

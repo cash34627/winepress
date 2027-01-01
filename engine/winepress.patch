@@ -1,6 +1,6 @@
 diff -ruN a/src/airconv/airconv_public.h b/src/airconv/airconv_public.h
 --- a/src/airconv/airconv_public.h	2026-12-31 03:35:06.347416660 +0000
-+++ b/src/airconv/airconv_public.h	2027-01-01 07:57:00.077968968 +0000
++++ b/src/airconv/airconv_public.h	2027-01-01 20:36:02.236208245 +0000
 @@ -5,7 +5,7 @@
  #ifndef __AIRCONV_H
  #define __AIRCONV_H
@@ -10,7 +10,7 @@ diff -ruN a/src/airconv/airconv_public.h b/src/airconv/airconv_public.h
  
  #ifdef __cplusplus
  #include <string>
-@@ -123,8 +123,15 @@
+@@ -123,8 +123,18 @@
    uint32_t NumOutputElement;
    uint32_t ThreadsPerPatch;
    uint32_t ArgumentTableQwords;
@@ -22,11 +22,14 @@ diff -ruN a/src/airconv/airconv_public.h b/src/airconv/airconv_public.h
 +#define MTL_SHADER_ACCESS_READS_TEXTURE 2u
 +#define MTL_SHADER_ACCESS_WRITES_UAV 4u
 +#define MTL_SHADER_ACCESS_READS_UAV 8u
++// whether it looks at anything that the root signature hands over, and whether that is known
++#define MTL_SHADER_ACCESS_BINDINGS_KNOWN 16u
++#define MTL_SHADER_ACCESS_BINDINGS 32u
 +
  #if defined(__LP64__) || defined(_WIN64)
  typedef void *sm50_ptr64_t;
  #else
-@@ -237,6 +244,7 @@
+@@ -237,6 +247,7 @@
  enum SM50_SHADER_FLAG {
    SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO = 1 << 0,
    SM50_SHADER_FLAG_DEFUSE_FMA = 1 << 1,
@@ -36,7 +39,7 @@ diff -ruN a/src/airconv/airconv_public.h b/src/airconv/airconv_public.h
  struct SM50_SHADER_COMMON_DATA {
 diff -ruN a/src/airconv/dxbc_converter.cpp b/src/airconv/dxbc_converter.cpp
 --- a/src/airconv/dxbc_converter.cpp	2026-12-31 03:35:06.347416660 +0000
-+++ b/src/airconv/dxbc_converter.cpp	2027-01-01 07:57:00.082474258 +0000
++++ b/src/airconv/dxbc_converter.cpp	2027-01-01 20:36:02.238408693 +0000
 @@ -387,6 +387,7 @@
        {
            .sampleNaNToZero = bool(shader_flags & SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO),
@@ -71,15 +74,17 @@ diff -ruN a/src/airconv/dxbc_converter.cpp b/src/airconv/dxbc_converter.cpp
      pRefl->ArgumentBufferBindIndex =
 diff -ruN a/src/airconv/dxbc_converter.hpp b/src/airconv/dxbc_converter.hpp
 --- a/src/airconv/dxbc_converter.hpp	2026-12-31 03:35:06.347416660 +0000
-+++ b/src/airconv/dxbc_converter.hpp	2027-01-01 07:57:00.079113120 +0000
-@@ -480,4 +480,20 @@
++++ b/src/airconv/dxbc_converter.hpp	2027-01-01 20:36:02.236506630 +0000
+@@ -480,4 +480,22 @@
    return false;
  }
  
 +
 +inline uint32_t
 +shader_access(const ShaderInfo &info) {
-+  uint32_t access = MTL_SHADER_ACCESS_KNOWN;
++  uint32_t access = MTL_SHADER_ACCESS_KNOWN | MTL_SHADER_ACCESS_BINDINGS_KNOWN;
++  if (!info.cbufferMap.empty() || !info.srvMap.empty() || !info.uavMap.empty() || !info.samplerMap.empty())
++    access |= MTL_SHADER_ACCESS_BINDINGS;
 +  for (auto &[_, srv] : info.srvMap)
 +    if (srv.resource_type != shader::common::ResourceType::NonApplicable)
 +      access |= MTL_SHADER_ACCESS_READS_TEXTURE;
@@ -95,7 +100,7 @@ diff -ruN a/src/airconv/dxbc_converter.hpp b/src/airconv/dxbc_converter.hpp
  } // namespace dxmt::dxbc
 diff -ruN a/src/airconv/dxbc_converter_gs.cpp b/src/airconv/dxbc_converter_gs.cpp
 --- a/src/airconv/dxbc_converter_gs.cpp	2026-12-31 03:35:06.347416660 +0000
-+++ b/src/airconv/dxbc_converter_gs.cpp	2027-01-01 07:57:00.082618743 +0000
++++ b/src/airconv/dxbc_converter_gs.cpp	2027-01-01 20:36:02.238438933 +0000
 @@ -180,6 +180,7 @@
        {
            .sampleNaNToZero = bool(shader_flags & SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO),
@@ -114,7 +119,7 @@ diff -ruN a/src/airconv/dxbc_converter_gs.cpp b/src/airconv/dxbc_converter_gs.cp
    );
 diff -ruN a/src/airconv/dxbc_converter_ts.cpp b/src/airconv/dxbc_converter_ts.cpp
 --- a/src/airconv/dxbc_converter_ts.cpp	2026-12-31 03:35:06.347416660 +0000
-+++ b/src/airconv/dxbc_converter_ts.cpp	2027-01-01 07:57:00.082748083 +0000
++++ b/src/airconv/dxbc_converter_ts.cpp	2027-01-01 20:36:02.238466866 +0000
 @@ -330,6 +330,7 @@
        {
            .sampleNaNToZero = bool(shader_flags & SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO),
@@ -133,7 +138,7 @@ diff -ruN a/src/airconv/dxbc_converter_ts.cpp b/src/airconv/dxbc_converter_ts.cp
    );
 diff -ruN a/src/airconv/dxbc_instructions.cpp b/src/airconv/dxbc_instructions.cpp
 --- a/src/airconv/dxbc_instructions.cpp	2026-12-31 03:35:06.347416660 +0000
-+++ b/src/airconv/dxbc_instructions.cpp	2027-01-01 07:57:00.082894107 +0000
++++ b/src/airconv/dxbc_instructions.cpp	2027-01-01 20:36:02.238516205 +0000
 @@ -188,10 +188,9 @@
        .w = (uint8_t)O.m_ComponentName,
      };
@@ -149,7 +154,7 @@ diff -ruN a/src/airconv/dxbc_instructions.cpp b/src/airconv/dxbc_instructions.cp
  }
 diff -ruN a/src/airconv/dxil_converter.cpp b/src/airconv/dxil_converter.cpp
 --- a/src/airconv/dxil_converter.cpp	2026-12-31 03:35:06.347416660 +0000
-+++ b/src/airconv/dxil_converter.cpp	2027-01-01 07:57:00.079817505 +0000
++++ b/src/airconv/dxil_converter.cpp	2027-01-01 20:36:02.236623845 +0000
 @@ -1205,6 +1205,7 @@
  
    if (pRefl) {
@@ -160,7 +165,7 @@ diff -ruN a/src/airconv/dxil_converter.cpp b/src/airconv/dxil_converter.cpp
      pRefl->NumOutputElement = shader->max_output_register;
 diff -ruN a/src/airconv/nt/air_builder.cpp b/src/airconv/nt/air_builder.cpp
 --- a/src/airconv/nt/air_builder.cpp	2026-12-31 03:35:06.347416660 +0000
-+++ b/src/airconv/nt/air_builder.cpp	2027-01-01 07:57:00.080460766 +0000
++++ b/src/airconv/nt/air_builder.cpp	2027-01-01 20:36:02.236781566 +0000
 @@ -20,7 +20,9 @@
    bool is_mipmaped;
  };
@@ -480,7 +485,7 @@ diff -ruN a/src/airconv/nt/air_builder.cpp b/src/airconv/nt/air_builder.cpp
    return builder.CreateSelect(ValidPos, Pos, PosClipped);
 diff -ruN a/src/airconv/nt/air_builder.hpp b/src/airconv/nt/air_builder.hpp
 --- a/src/airconv/nt/air_builder.hpp	2026-12-31 03:35:06.350970592 +0000
-+++ b/src/airconv/nt/air_builder.hpp	2027-01-01 07:57:00.081313091 +0000
++++ b/src/airconv/nt/air_builder.hpp	2027-01-01 20:36:02.238084347 +0000
 @@ -109,8 +109,11 @@
  public:
    bool sampleNaNToZero = false;
@@ -546,7 +551,7 @@ diff -ruN a/src/airconv/nt/air_builder.hpp b/src/airconv/nt/air_builder.hpp
        return getInt(ImmOffset[0]);
 diff -ruN a/src/airconv/nt/air_vertex_puller.cpp b/src/airconv/nt/air_vertex_puller.cpp
 --- a/src/airconv/nt/air_vertex_puller.cpp	2026-12-31 03:35:06.350970592 +0000
-+++ b/src/airconv/nt/air_vertex_puller.cpp	2027-01-01 07:57:00.080619977 +0000
++++ b/src/airconv/nt/air_vertex_puller.cpp	2027-01-01 20:36:02.236835172 +0000
 @@ -30,24 +30,19 @@
  VertexPuller::PullVec4(MTLVertexFormat format, llvm::Value *BaseAddress, llvm::Value *ByteOffset) {
    using namespace llvm;
@@ -587,7 +592,7 @@ diff -ruN a/src/airconv/nt/air_vertex_puller.cpp b/src/airconv/nt/air_vertex_pul
  llvm::Value *
 diff -ruN a/src/airconv/nt/dxbc_converter_base.cpp b/src/airconv/nt/dxbc_converter_base.cpp
 --- a/src/airconv/nt/dxbc_converter_base.cpp	2026-12-31 03:35:06.350970592 +0000
-+++ b/src/airconv/nt/dxbc_converter_base.cpp	2027-01-01 07:57:00.081431548 +0000
++++ b/src/airconv/nt/dxbc_converter_base.cpp	2027-01-01 20:36:02.238102376 +0000
 @@ -1259,22 +1259,27 @@
        StoreOperand(bin.dst_low, ir.CreateMul(Src0Lo, Src1Lo));
      break;
@@ -776,7 +781,7 @@ diff -ruN a/src/airconv/nt/dxbc_converter_base.cpp b/src/airconv/nt/dxbc_convert
    auto Addr = ir.CreateGEP(ir.getInt32Ty(), Buffer.Pointer, {Index});
 diff -ruN a/src/airconv/nt/dxbc_converter_base.hpp b/src/airconv/nt/dxbc_converter_base.hpp
 --- a/src/airconv/nt/dxbc_converter_base.hpp	2026-12-31 03:35:06.350970592 +0000
-+++ b/src/airconv/nt/dxbc_converter_base.hpp	2027-01-01 07:57:00.080828677 +0000
++++ b/src/airconv/nt/dxbc_converter_base.hpp	2027-01-01 20:36:02.237992171 +0000
 @@ -499,6 +499,8 @@
  
    llvm::Value * CreateGEPInt32WithBoundCheck(BufferResourceHandle &Buffer, llvm::Value* Index);
@@ -788,7 +793,7 @@ diff -ruN a/src/airconv/nt/dxbc_converter_base.hpp b/src/airconv/nt/dxbc_convert
    [[nodiscard]]
 diff -ruN a/src/airconv/nt/dxil_converter_base.cpp b/src/airconv/nt/dxil_converter_base.cpp
 --- a/src/airconv/nt/dxil_converter_base.cpp	2026-12-31 03:35:06.350970592 +0000
-+++ b/src/airconv/nt/dxil_converter_base.cpp	2027-01-01 07:57:00.081564929 +0000
++++ b/src/airconv/nt/dxil_converter_base.cpp	2027-01-01 20:36:02.238149408 +0000
 @@ -425,6 +425,17 @@
    return llvm::Error::success();
  }
@@ -1034,7 +1039,7 @@ diff -ruN a/src/airconv/nt/dxil_converter_base.cpp b/src/airconv/nt/dxil_convert
    case kOpUMul: {
 diff -ruN a/src/airconv/nt/dxil_converter_base.hpp b/src/airconv/nt/dxil_converter_base.hpp
 --- a/src/airconv/nt/dxil_converter_base.hpp	2026-12-31 03:35:06.350970592 +0000
-+++ b/src/airconv/nt/dxil_converter_base.hpp	2027-01-01 07:57:00.081192347 +0000
++++ b/src/airconv/nt/dxil_converter_base.hpp	2027-01-01 20:36:02.238070517 +0000
 @@ -75,6 +75,7 @@
    llvm::Value *CreateGEPInt32WithBoundCheck(dxbc::BufferDescriptor &Buffer, llvm::Value *Index);
  
@@ -1045,7 +1050,7 @@ diff -ruN a/src/airconv/nt/dxil_converter_base.hpp b/src/airconv/nt/dxil_convert
  
 diff -ruN a/src/d3d11/d3d11_buffer.cpp b/src/d3d11/d3d11_buffer.cpp
 --- a/src/d3d11/d3d11_buffer.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_buffer.cpp	2027-01-01 07:57:00.085102608 +0000
++++ b/src/d3d11/d3d11_buffer.cpp	2027-01-01 20:36:02.240386677 +0000
 @@ -109,12 +109,15 @@
      } else if (flags.test(BufferAllocationFlag::GpuPrivate)) {
        initializer.initWithZero(allocation.ptr(), 0, buffer_->length());
@@ -1097,7 +1102,7 @@ diff -ruN a/src/d3d11/d3d11_buffer.cpp b/src/d3d11/d3d11_buffer.cpp
        return E_INVALIDARG;
 diff -ruN a/src/d3d11/d3d11_constant_stream.hpp b/src/d3d11/d3d11_constant_stream.hpp
 --- a/src/d3d11/d3d11_constant_stream.hpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/d3d11/d3d11_constant_stream.hpp	2027-01-01 07:57:00.084607061 +0000
++++ b/src/d3d11/d3d11_constant_stream.hpp	2027-01-01 20:36:02.240119845 +0000
 @@ -0,0 +1,170 @@
 +/*
 + * Winepress: where constant buffers live that are written again and again.
@@ -1271,7 +1276,7 @@ diff -ruN a/src/d3d11/d3d11_constant_stream.hpp b/src/d3d11/d3d11_constant_strea
 +} // namespace dxmt
 diff -ruN a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
 --- a/src/d3d11/d3d11_context_def.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_context_def.cpp	2027-01-01 07:57:00.085450923 +0000
++++ b/src/d3d11/d3d11_context_def.cpp	2027-01-01 20:36:02.240641908 +0000
 @@ -15,6 +15,7 @@
  
  struct DeferredContextInternalState {
@@ -1438,7 +1443,7 @@ diff -ruN a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
    }
 diff -ruN a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
 --- a/src/d3d11/d3d11_context_imm.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_context_imm.cpp	2027-01-01 07:57:00.089147432 +0000
++++ b/src/d3d11/d3d11_context_imm.cpp	2027-01-01 20:36:02.241711143 +0000
 @@ -1,4 +1,5 @@
  #include "config/config.hpp"
 +#include "d3d11_constant_stream.hpp"
@@ -1704,7 +1709,7 @@ diff -ruN a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
  std::unique_ptr<MTLD3D11DeviceContextBase>
 diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
 --- a/src/d3d11/d3d11_context_impl.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_context_impl.cpp	2027-01-01 07:57:00.089397247 +0000
++++ b/src/d3d11/d3d11_context_impl.cpp	2027-01-01 20:36:02.241747678 +0000
 @@ -46,6 +46,13 @@
  
  template<typename Object> Rc<Object> forward_rc(Rc<Object>& obj);
@@ -2714,7 +2719,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
    uint32_t visibility_query_count = 0;
 diff -ruN a/src/d3d11/d3d11_context_state.hpp b/src/d3d11/d3d11_context_state.hpp
 --- a/src/d3d11/d3d11_context_state.hpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_context_state.hpp	2027-01-01 07:57:00.085523083 +0000
++++ b/src/d3d11/d3d11_context_state.hpp	2027-01-01 20:36:02.240691429 +0000
 @@ -13,6 +13,58 @@
  
  namespace dxmt {
@@ -2923,7 +2928,7 @@ diff -ruN a/src/d3d11/d3d11_context_state.hpp b/src/d3d11/d3d11_context_state.hp
 \ No newline at end of file
 diff -ruN a/src/d3d11/d3d11_multithread.cpp b/src/d3d11/d3d11_multithread.cpp
 --- a/src/d3d11/d3d11_multithread.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_multithread.cpp	2027-01-01 07:57:00.086628804 +0000
++++ b/src/d3d11/d3d11_multithread.cpp	2027-01-01 20:36:02.241262142 +0000
 @@ -6,9 +6,7 @@
  
  namespace dxmt {
@@ -2948,7 +2953,7 @@ diff -ruN a/src/d3d11/d3d11_multithread.cpp b/src/d3d11/d3d11_multithread.cpp
      owner_.store(0, std::memory_order_release);
 diff -ruN a/src/d3d11/d3d11_multithread.hpp b/src/d3d11/d3d11_multithread.hpp
 --- a/src/d3d11/d3d11_multithread.hpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_multithread.hpp	2027-01-01 07:57:00.086685468 +0000
++++ b/src/d3d11/d3d11_multithread.hpp	2027-01-01 20:36:02.241272057 +0000
 @@ -6,13 +6,23 @@
  
  class d3d11_device_mutex {
@@ -2977,7 +2982,7 @@ diff -ruN a/src/d3d11/d3d11_multithread.hpp b/src/d3d11/d3d11_multithread.hpp
    uint32_t counter_ = 0;
 diff -ruN a/src/d3d11/d3d11_pipeline.cpp b/src/d3d11/d3d11_pipeline.cpp
 --- a/src/d3d11/d3d11_pipeline.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_pipeline.cpp	2027-01-01 07:57:00.086747403 +0000
++++ b/src/d3d11/d3d11_pipeline.cpp	2027-01-01 20:36:02.241282082 +0000
 @@ -46,6 +46,8 @@
      }
    }
@@ -2989,7 +2994,7 @@ diff -ruN a/src/d3d11/d3d11_pipeline.cpp b/src/d3d11/d3d11_pipeline.cpp
      *pPipeline = {state_};
 diff -ruN a/src/d3d11/d3d11_pipeline.hpp b/src/d3d11/d3d11_pipeline.hpp
 --- a/src/d3d11/d3d11_pipeline.hpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_pipeline.hpp	2027-01-01 07:57:00.086837787 +0000
++++ b/src/d3d11/d3d11_pipeline.hpp	2027-01-01 20:36:02.241313734 +0000
 @@ -145,6 +145,7 @@
    /**
    NOTE: the current thread is blocked if it's not ready
@@ -3000,7 +3005,7 @@ diff -ruN a/src/d3d11/d3d11_pipeline.hpp b/src/d3d11/d3d11_pipeline.hpp
  
 diff -ruN a/src/d3d11/d3d11_resource.hpp b/src/d3d11/d3d11_resource.hpp
 --- a/src/d3d11/d3d11_resource.hpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_resource.hpp	2027-01-01 07:57:00.089729629 +0000
++++ b/src/d3d11/d3d11_resource.hpp	2027-01-01 20:36:02.241850525 +0000
 @@ -107,6 +107,47 @@
    static constexpr std::string_view debug_name = "tex3d";
  };
@@ -3106,7 +3111,7 @@ diff -ruN a/src/d3d11/d3d11_resource.hpp b/src/d3d11/d3d11_resource.hpp
      VIEW_DESC &ViewDesc, MTL_RENDER_PASS_ATTACHMENT_DESC &AttachmentDesc, TextureViewDescriptor &Descriptor
 diff -ruN a/src/d3d11/d3d11_resource_helper.cpp b/src/d3d11/d3d11_resource_helper.cpp
 --- a/src/d3d11/d3d11_resource_helper.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_resource_helper.cpp	2027-01-01 07:57:00.087568535 +0000
++++ b/src/d3d11/d3d11_resource_helper.cpp	2027-01-01 20:36:02.241427459 +0000
 @@ -297,6 +297,29 @@
    return S_OK;
  }
@@ -3148,7 +3153,7 @@ diff -ruN a/src/d3d11/d3d11_resource_helper.cpp b/src/d3d11/d3d11_resource_helpe
    }
 diff -ruN a/src/d3d11/d3d11_resource_staging.cpp b/src/d3d11/d3d11_resource_staging.cpp
 --- a/src/d3d11/d3d11_resource_staging.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_resource_staging.cpp	2027-01-01 07:57:00.087715018 +0000
++++ b/src/d3d11/d3d11_resource_staging.cpp	2027-01-01 20:36:02.241452717 +0000
 @@ -25,17 +25,17 @@
      assert(Subresource == 0);
      return internal;
@@ -3199,7 +3204,7 @@ diff -ruN a/src/d3d11/d3d11_resource_staging.cpp b/src/d3d11/d3d11_resource_stag
    HRESULT CreateSubresourceSurface(UINT Index, IDXGISurface2 **ppSurface) override {
 diff -ruN a/src/d3d11/d3d11_resource_view_helper.cpp b/src/d3d11/d3d11_resource_view_helper.cpp
 --- a/src/d3d11/d3d11_resource_view_helper.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_resource_view_helper.cpp	2027-01-01 07:57:00.089853538 +0000
++++ b/src/d3d11/d3d11_resource_view_helper.cpp	2027-01-01 20:36:02.241870355 +0000
 @@ -216,11 +216,16 @@
    return E_FAIL;
  }
@@ -3250,7 +3255,7 @@ diff -ruN a/src/d3d11/d3d11_resource_view_helper.cpp b/src/d3d11/d3d11_resource_
    }
 diff -ruN a/src/d3d11/d3d11_state_object.cpp b/src/d3d11/d3d11_state_object.cpp
 --- a/src/d3d11/d3d11_state_object.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_state_object.cpp	2027-01-01 07:57:00.088010092 +0000
++++ b/src/d3d11/d3d11_state_object.cpp	2027-01-01 20:36:02.241500355 +0000
 @@ -239,7 +239,7 @@
      *pDesc = desc_;
    }
@@ -3291,7 +3296,7 @@ diff -ruN a/src/d3d11/d3d11_state_object.cpp b/src/d3d11/d3d11_state_object.cpp
  
 diff -ruN a/src/d3d11/d3d11_state_object.hpp b/src/d3d11/d3d11_state_object.hpp
 --- a/src/d3d11/d3d11_state_object.hpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_state_object.hpp	2027-01-01 07:57:00.088172687 +0000
++++ b/src/d3d11/d3d11_state_object.hpp	2027-01-01 20:36:02.241521930 +0000
 @@ -26,6 +26,8 @@
  DEFINE_COM_INTERFACE("279a1d66-2fc1-460c-a0a7-a7a5f2b7a48f",
                       IMTLD3D11BlendState)
@@ -3312,7 +3317,7 @@ diff -ruN a/src/d3d11/d3d11_state_object.hpp b/src/d3d11/d3d11_state_object.hpp
  template <typename DESC, typename Object> class StateObjectCache {
 diff -ruN a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
 --- a/src/d3d11/d3d11_swapchain.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_swapchain.cpp	2027-01-01 07:57:00.088382558 +0000
++++ b/src/d3d11/d3d11_swapchain.cpp	2027-01-01 20:36:02.241566034 +0000
 @@ -1049,13 +1049,12 @@
    HRESULT STDMETHODCALLTYPE SetHDRMetaData(DXGI_HDR_METADATA_TYPE Type,
                                             UINT Size,
@@ -3330,7 +3335,7 @@ diff -ruN a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
        return S_OK;
 diff -ruN a/src/d3d11/d3d11_texture_device.cpp b/src/d3d11/d3d11_texture_device.cpp
 --- a/src/d3d11/d3d11_texture_device.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_texture_device.cpp	2027-01-01 07:57:00.089970641 +0000
++++ b/src/d3d11/d3d11_texture_device.cpp	2027-01-01 20:36:02.241902214 +0000
 @@ -62,10 +62,11 @@
        TResourceViewBase<tag_unordered_access_view<DeviceTexture<tag_texture>>>;
    class TextureUAV : public UAVBase {
@@ -3390,7 +3395,7 @@ diff -ruN a/src/d3d11/d3d11_texture_device.cpp b/src/d3d11/d3d11_texture_device.
  
 diff -ruN a/src/d3d11/d3d11_texture_dynamic.cpp b/src/d3d11/d3d11_texture_dynamic.cpp
 --- a/src/d3d11/d3d11_texture_dynamic.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_texture_dynamic.cpp	2027-01-01 07:57:00.088986916 +0000
++++ b/src/d3d11/d3d11_texture_dynamic.cpp	2027-01-01 20:36:02.241696999 +0000
 @@ -51,15 +51,15 @@
      this->texture_ = std::move(u_texture);
    }
@@ -3413,7 +3418,7 @@ diff -ruN a/src/d3d11/d3d11_texture_dynamic.cpp b/src/d3d11/d3d11_texture_dynami
    };
 diff -ruN a/src/d3d11/d3d11_texture_linear.cpp b/src/d3d11/d3d11_texture_linear.cpp
 --- a/src/d3d11/d3d11_texture_linear.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_texture_linear.cpp	2027-01-01 07:57:00.088707653 +0000
++++ b/src/d3d11/d3d11_texture_linear.cpp	2027-01-01 20:36:02.241656620 +0000
 @@ -74,13 +74,13 @@
      dynamic_ = new DynamicLinearTexture(this->texture_.ptr(), flags);
    }
@@ -3434,7 +3439,7 @@ diff -ruN a/src/d3d11/d3d11_texture_linear.cpp b/src/d3d11/d3d11_texture_linear.
    STDMETHODCALLTYPE
 diff -ruN a/src/d3d11/d3d11_view.hpp b/src/d3d11/d3d11_view.hpp
 --- a/src/d3d11/d3d11_view.hpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_view.hpp	2027-01-01 07:57:00.090041073 +0000
++++ b/src/d3d11/d3d11_view.hpp	2027-01-01 20:36:02.241922684 +0000
 @@ -42,10 +42,12 @@
    BufferSlice slice_{};
    Texture *texture_{};
@@ -3508,7 +3513,7 @@ diff -ruN a/src/d3d11/d3d11_view.hpp b/src/d3d11/d3d11_view.hpp
    texture() const {
 diff -ruN a/src/d3d12/d3d12_buffer.cpp b/src/d3d12/d3d12_buffer.cpp
 --- a/src/d3d12/d3d12_buffer.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_buffer.cpp	2027-01-01 07:57:00.090753147 +0000
++++ b/src/d3d12/d3d12_buffer.cpp	2027-01-01 20:36:02.244345612 +0000
 @@ -55,7 +55,9 @@
        return E_INVALIDARG;
  
@@ -3572,7 +3577,7 @@ diff -ruN a/src/d3d12/d3d12_buffer.cpp b/src/d3d12/d3d12_buffer.cpp
  
 diff -ruN a/src/d3d12/d3d12_command_allocator.cpp b/src/d3d12/d3d12_command_allocator.cpp
 --- a/src/d3d12/d3d12_command_allocator.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_command_allocator.cpp	2027-01-01 07:57:00.090768585 +0000
++++ b/src/d3d12/d3d12_command_allocator.cpp	2027-01-01 20:36:02.244384087 +0000
 @@ -18,6 +18,7 @@
  
  #include "d3d12_command_allocator.hpp"
@@ -3840,7 +3845,7 @@ diff -ruN a/src/d3d12/d3d12_command_allocator.cpp b/src/d3d12/d3d12_command_allo
    }
 diff -ruN a/src/d3d12/d3d12_command_allocator.hpp b/src/d3d12/d3d12_command_allocator.hpp
 --- a/src/d3d12/d3d12_command_allocator.hpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_command_allocator.hpp	2027-01-01 07:57:00.090787808 +0000
++++ b/src/d3d12/d3d12_command_allocator.hpp	2027-01-01 20:36:02.244427233 +0000
 @@ -24,15 +24,9 @@
  
  namespace dxmt {
@@ -4073,7 +4078,7 @@ diff -ruN a/src/d3d12/d3d12_command_allocator.hpp b/src/d3d12/d3d12_command_allo
    IndirectRenderCommandData * EncodeIndirectRenderCommand(
 diff -ruN a/src/d3d12/d3d12_command_bundle.cpp b/src/d3d12/d3d12_command_bundle.cpp
 --- a/src/d3d12/d3d12_command_bundle.cpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/d3d12/d3d12_command_bundle.cpp	2027-01-01 07:57:00.090508635 +0000
++++ b/src/d3d12/d3d12_command_bundle.cpp	2027-01-01 20:36:02.243848974 +0000
 @@ -0,0 +1,437 @@
 +/*
 + * Copyright 2026 the Winepress project
@@ -4514,7 +4519,7 @@ diff -ruN a/src/d3d12/d3d12_command_bundle.cpp b/src/d3d12/d3d12_command_bundle.
 +} // namespace dxmt
 diff -ruN a/src/d3d12/d3d12_command_encoder.hpp b/src/d3d12/d3d12_command_encoder.hpp
 --- a/src/d3d12/d3d12_command_encoder.hpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_command_encoder.hpp	2027-01-01 07:57:00.090801348 +0000
++++ b/src/d3d12/d3d12_command_encoder.hpp	2027-01-01 20:36:02.244511753 +0000
 @@ -34,9 +34,52 @@
    OcclusionQueryResolve,
  };
@@ -4620,7 +4625,7 @@ diff -ruN a/src/d3d12/d3d12_command_encoder.hpp b/src/d3d12/d3d12_command_encode
      type = EncoderType::Compute;
 diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
 --- a/src/d3d12/d3d12_command_list.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_command_list.cpp	2027-01-01 07:57:00.090822761 +0000
++++ b/src/d3d12/d3d12_command_list.cpp	2027-01-01 20:36:02.244526865 +0000
 @@ -192,10 +192,95 @@
    return {}; // unreachable
  }
@@ -4717,7 +4722,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
  
    EncoderType list_current_encoder_type_ = EncoderType::Null;
  
-@@ -211,8 +296,19 @@
+@@ -211,8 +296,22 @@
    uint64_t index_offset;
  
    UINT num_rtvs;
@@ -4728,6 +4733,9 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
 +  BoundRenderTarget dsv;
 +
 +  uint8_t bound_argument_stages_ = 0;
++  enum class BoundStage : unsigned { Vertex, Fragment, Object, Mesh };
++  // the blocks of the allocator that are bound in this pass, by stage and index
++  std::array<std::array<obj_handle_t, SM50_BINDING_INDEX_VERTEX_BUFFER + 1>, 4> bound_heaps_{};
 +  bool late_needs_ = false; // a barrier came while a pass was open
 +
 +  struct DeferredWrite {
@@ -4739,7 +4747,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
  
    D3D12_PRIMITIVE_TOPOLOGY topology_;
  
-@@ -241,7 +337,9 @@
+@@ -241,7 +340,9 @@
    CommandListOcclusionQueryState occlusion_query_state_;
  
  public:
@@ -4750,7 +4758,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
  
    ~MTLD3D12GraphicsCommandListImpl() {}
  
-@@ -257,7 +355,7 @@
+@@ -257,7 +358,7 @@
      }
  
      num_rtvs = {};
@@ -4759,7 +4767,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
      dsv = {};
  
      topology_ = {};
-@@ -290,6 +388,16 @@
+@@ -290,6 +391,16 @@
      dirty_state_.clrAll();
    }
  
@@ -4776,7 +4784,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
    HRESULT
    Initialize(ID3D12CommandAllocator *pAllocator, ID3D12PipelineState *pInitialPipelineState) {
      auto allocator = static_cast<MTLD3D12CommandAllocatorImpl *>(pAllocator);
-@@ -301,6 +409,7 @@
+@@ -301,6 +412,7 @@
  
      encoder_count = std::numeric_limits<size_t>::max();
      visibility_result_count = 0;
@@ -4784,7 +4792,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
      return allocator_->StartRecord(&entry);
    }
  
-@@ -314,7 +423,9 @@
+@@ -314,7 +426,9 @@
  
      if (riid == __uuidof(IUnknown) || riid == __uuidof(ID3D12Object) || riid == __uuidof(ID3D12DeviceChild) ||
          riid == __uuidof(ID3D12CommandList) || riid == __uuidof(ID3D12GraphicsCommandList) ||
@@ -4795,7 +4803,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
        *ppvObject = ref(this);
        return S_OK;
      }
-@@ -328,7 +439,7 @@
+@@ -328,7 +442,7 @@
  
    D3D12_COMMAND_LIST_TYPE STDMETHODCALLTYPE
    GetType() {
@@ -4804,7 +4812,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
    }
  
    HRESULT STDMETHODCALLTYPE
-@@ -373,10 +484,46 @@
+@@ -373,8 +487,44 @@
        if (list_current_encoder_type_ == EncoderType::Render)
          vro_state_.endEncoder();
        list_current_encoder_type_ = EncoderType::Null;
@@ -4812,9 +4820,9 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
        allocator_->InvalidateCurrentPass();
 +      if (!deferred_writes_.empty())
 +        FlushDeferredWrites();
-     }
-   }
- 
++    }
++  }
++
 +  void
 +  AddNeeds(const SyncNeeds &needs) {
 +    auto pass = allocator_->encoder_current;
@@ -4843,36 +4851,56 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
 +      return;
 +    default:
 +      break;
-+    }
+     }
 +    EndCommandListPass();
 +    allocator_->pending_needs_ |= needs;
-+  }
-+
+   }
+ 
    template <typename EncoderDataType>
-   EncoderDataType *
-   StartCommandListPass() {
-@@ -419,8 +566,38 @@
+@@ -419,8 +569,60 @@
      return {offset, stride};
    }
  
 +  void
 +  SetRenderArgumentBuffer(uint64_t Offset, uint8_t Index) {
-+    auto set = [&](WMTRenderCommandType type) {
-+      auto &cmd = allocator_->EncodeRenderCommand<wmtcmd_render_setbuffer>();
-+      cmd.type = type;
-+      cmd.buffer = allocator_->gpu_heap_buffer_;
-+      cmd.offset = Offset;
-+      cmd.index = Index;
-+    };
 +    auto stages = pso_graphics_->argument_stages;
 +    if (stages & WMTRenderStageVertex)
-+      set(WMTRenderCommandSetVertexBuffer);
++      BindGPUHeap(BoundStage::Vertex, Offset, Index);
 +    if (stages & WMTRenderStageFragment)
-+      set(WMTRenderCommandSetFragmentBuffer);
++      BindGPUHeap(BoundStage::Fragment, Offset, Index);
 +    if (stages & WMTRenderStageObject)
-+      set(WMTRenderCommandSetObjectBuffer);
++      BindGPUHeap(BoundStage::Object, Offset, Index);
 +    if (stages & WMTRenderStageMesh)
-+      set(WMTRenderCommandSetMeshBuffer);
++      BindGPUHeap(BoundStage::Mesh, Offset, Index);
++  }
++
++  // Binds a place in the allocator's current block. Nearly always the block is bound there already; then only the
++  // offset changes, which Metal does in a fraction of the time.
++  void
++  BindGPUHeap(BoundStage Stage, uint64_t Offset, uint8_t Index) {
++    static constexpr WMTRenderCommandType kSet[] = {
++        WMTRenderCommandSetVertexBuffer, WMTRenderCommandSetFragmentBuffer, WMTRenderCommandSetObjectBuffer,
++        WMTRenderCommandSetMeshBuffer
++    };
++    static constexpr WMTRenderCommandType kSetOffset[] = {
++        WMTRenderCommandSetVertexBufferOffset, WMTRenderCommandSetFragmentBufferOffset,
++        WMTRenderCommandSetObjectBufferOffset, WMTRenderCommandSetMeshBufferOffset
++    };
++    auto heap = allocator_->gpu_heap_buffer_.handle;
++    auto &bound = bound_heaps_[unsigned(Stage)][Index];
++    if (bound == heap) {
++      auto &cmd = allocator_->EncodeRenderCommand<wmtcmd_render_setbufferoffset>();
++      cmd.type = kSetOffset[unsigned(Stage)];
++      cmd.offset = Offset;
++      cmd.index = Index;
++      return;
++    }
++    bound = heap;
++    auto &cmd = allocator_->EncodeRenderCommand<wmtcmd_render_setbuffer>();
++    cmd.type = kSet[unsigned(Stage)];
++    cmd.buffer = allocator_->gpu_heap_buffer_;
++    cmd.offset = Offset;
++    cmd.index = Index;
 +  }
 +
    DrawCallStatus
@@ -4890,7 +4918,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
      if (list_current_encoder_type_ != EncoderType::Render) {
  
        auto render = StartCommandListPass<RenderEncoderData>();
-@@ -428,58 +605,53 @@
+@@ -428,68 +630,78 @@
  
        unsigned render_target_width = 16384, render_target_height = 16384, render_target_array_length = 0;
  
@@ -4974,8 +5002,10 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
  
        dirty_state_.set(DirtyState::VertexBuffer, DirtyState::GraphicsRootArguments, DirtyState::GraphicsRootSignature);
        dirty_state_.set(DirtyState::Viewport, DirtyState::ScissorRect);
-@@ -488,8 +660,19 @@
+       dirty_state_.set(DirtyState::BlendFactor, DirtyState::StencilRef);
+       dirty_state_.set(DirtyState::Topology);
        dirty_state_.set(DirtyState::GraphicsPipelineState);
++      bound_heaps_ = {};
      }
  
 -    if (!pso_graphics_)
@@ -4990,13 +5020,16 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
 +    render->uav_stages |= pso_graphics_->uav_stages;
 +
 +    if (bound_argument_stages_ != pso_graphics_->argument_stages) {
++      // a stage that joins has not seen what changed meanwhile
++      const bool joins = pso_graphics_->argument_stages & ~bound_argument_stages_;
 +      bound_argument_stages_ = pso_graphics_->argument_stages;
-+      dirty_state_.set(DirtyState::VertexBuffer, DirtyState::GraphicsRootArguments, DirtyState::GraphicsRootSignature);
++      if (joins)
++        dirty_state_.set(DirtyState::VertexBuffer, DirtyState::GraphicsRootArguments, DirtyState::GraphicsRootSignature);
 +    }
  
      if (pso_graphics_->is_geometry && dirty_state_.test(DirtyState::Topology)) {
        dirty_state_.set(DirtyState::GraphicsPipelineState);
-@@ -528,16 +711,12 @@
+@@ -528,16 +740,8 @@
      if (dirty_state_.test(DirtyState::VertexBuffer)) {
        auto [Offset, Stride] = PopulateVertexBufferTable(1);
        if (Stride) {
@@ -5011,15 +5044,11 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
 -        cmd_osvb.offset = Offset;
 -        cmd_osvb.index = SM50_BINDING_INDEX_VERTEX_BUFFER;
 +        const bool mesh = pso_graphics_->argument_stages & WMTRenderStageObject;
-+        auto &cmd_vb = allocator_->EncodeRenderCommand<wmtcmd_render_setbuffer>();
-+        cmd_vb.type = mesh ? WMTRenderCommandSetObjectBuffer : WMTRenderCommandSetVertexBuffer;
-+        cmd_vb.buffer = allocator_->gpu_heap_buffer_;
-+        cmd_vb.offset = Offset;
-+        cmd_vb.index = SM50_BINDING_INDEX_VERTEX_BUFFER;
++        BindGPUHeap(mesh ? BoundStage::Object : BoundStage::Vertex, Offset, SM50_BINDING_INDEX_VERTEX_BUFFER);
        }
        dirty_state_.clr(DirtyState::VertexBuffer);
      }
-@@ -545,53 +724,17 @@
+@@ -545,53 +749,17 @@
      if (dirty_state_.test(DirtyState::GraphicsRootArguments) && !SkipResourceBinding) {
        if (rootsig_graphics_) {
          auto Offset = EncodeRootArgument(rootsig_graphics_.ptr(), rootarg_graphics_staging_);
@@ -5078,7 +5107,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
        }
        dirty_state_.clr(DirtyState::GraphicsRootSignature);
      }
-@@ -612,16 +755,17 @@
+@@ -612,16 +780,17 @@
  
      if (dirty_state_.test(DirtyState::ScissorRect)) {
        auto metal_scissors = allocator_->AllocateCommandData<WMTScissorRect>(num_viewports /* yes */);
@@ -5101,7 +5130,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
          }
        }
        auto &cmd = allocator_->EncodeRenderCommand<wmtcmd_render_setscissorrects>();
-@@ -855,7 +999,19 @@
+@@ -855,7 +1024,19 @@
      }
  
      if (!pso_compute_)
@@ -5122,7 +5151,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
  
      if (dirty_state_.test(DirtyState::ComputePipelineState)) {
        auto &cmd_setpso = allocator_->EncodeComputeCommand<wmtcmd_compute_setpso>();
-@@ -878,7 +1034,7 @@
+@@ -878,7 +1059,7 @@
      }
  
      if (dirty_state_.test(DirtyState::ComputeRootSignature) && !SkipResourceBinding) {
@@ -5131,7 +5160,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
          auto Offset = EncodeStaticSamplers(rootsig_compute_.ptr());
          auto &cmd_argbuf = allocator_->EncodeComputeCommand<wmtcmd_compute_setbuffer>();
          cmd_argbuf.type = WMTComputeCommandSetBuffer;
-@@ -894,6 +1050,8 @@
+@@ -894,6 +1075,8 @@
  
    void STDMETHODCALLTYPE
    Dispatch(UINT X, UINT Y, UINT Z) {
@@ -5140,7 +5169,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
      if (!PreDispatch())
        return;
  
-@@ -914,7 +1072,8 @@
+@@ -914,7 +1097,8 @@
    CopyBufferRegion(
        ID3D12Resource *pDstBuffer, UINT64 DstOffset, ID3D12Resource *pSrcBuffer, UINT64 SrcOffset, UINT64 ByteCount
    ) {
@@ -5150,7 +5179,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
        return;
      if (!PreBlit())
        return;
-@@ -928,205 +1087,204 @@
+@@ -928,205 +1112,204 @@
      cmd_cp.copy_length = ByteCount;
    };
  
@@ -5259,10 +5288,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
 -      DecomposeSubresource(dst_desc, pDst->SubresourceIndex, &dst_level, &dst_slice, &dst_planar);
 +    if (!PreBlit())
 +      return;
- 
--      MTL_DXGI_FORMAT_DESC dst_format;
--      if (FAILED(MTLQueryDXGIFormat(device_->GetMTLDevice(), dst_desc.Format, dst_format))) {
--        WARN("CopyTextureRegion: unsupported format ", dst_desc.Format);
++
 +    // in blocks, which is what both sides agree about
 +    uint32_t columns = src_format.blocks(box.right - box.left);
 +    uint32_t rows = src_format.blocks(box.bottom - box.top);
@@ -5318,7 +5344,10 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
 +             (uint64_t)(y / format.block) * foot.Footprint.RowPitch +
 +             (uint64_t)z * format.blocks(foot.Footprint.Height) * foot.Footprint.RowPitch;
 +    };
-+
+ 
+-      MTL_DXGI_FORMAT_DESC dst_format;
+-      if (FAILED(MTLQueryDXGIFormat(device_->GetMTLDevice(), dst_desc.Format, dst_format))) {
+-        WARN("CopyTextureRegion: unsupported format ", dst_desc.Format);
 +    if (src_linear) {
 +      const auto offset = linear_offset(pSrc->PlacedFootprint, src_format, box.left, box.top, box.front);
 +      const uint32_t depth_pitch = src_format.blocks(src_foot.Height) * src_foot.RowPitch;
@@ -5531,7 +5560,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
    };
  
    void STDMETHODCALLTYPE
-@@ -1147,7 +1305,7 @@
+@@ -1147,7 +1330,7 @@
      if (DstDesc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) {
        auto &cmd_cp = allocator_->EncodeBlitCommand<wmtcmd_blit_copy_from_buffer_to_buffer>();
        cmd_cp.type = WMTBlitCommandCopyFromBufferToBuffer;
@@ -5540,7 +5569,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
        cmd_cp.src = pSrc->buffer->current()->buffer();
        cmd_cp.src_offset = 0;
        cmd_cp.dst = pDst->buffer->current()->buffer();
-@@ -1155,9 +1313,17 @@
+@@ -1155,9 +1338,17 @@
        return;
      }
  
@@ -5560,7 +5589,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
        return;
      }
  
-@@ -1172,57 +1338,16 @@
+@@ -1172,57 +1363,16 @@
        const D3D12_TILE_REGION_SIZE *tile_region_size, ID3D12Resource *buffer, UINT64 buffer_offset,
        D3D12_TILE_COPY_FLAGS flags
    ) {
@@ -5622,7 +5651,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
    };
  
    void STDMETHODCALLTYPE
-@@ -1304,12 +1429,51 @@
+@@ -1304,12 +1454,51 @@
      dirty_state_.set(DirtyState::GraphicsPipelineState, DirtyState::ComputePipelineState, DirtyState::VertexBuffer);
    };
  
@@ -5678,7 +5707,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
  
    void STDMETHODCALLTYPE SetDescriptorHeaps(UINT HeapCount, ID3D12DescriptorHeap *const *Heaps) {
      // no need to do anything here because because we encode the full descriptor table address in root argument
-@@ -1321,7 +1485,7 @@
+@@ -1321,7 +1510,7 @@
        return;
      if (pRootSignature) {
        rootsig_compute_ = static_cast<MTLD3D12RootSignature *>(pRootSignature);
@@ -5687,7 +5716,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
      } else {
        rootsig_compute_ = nullptr;
      }
-@@ -1334,36 +1498,46 @@
+@@ -1334,36 +1523,46 @@
        return;
      if (pRootSignature) {
        rootsig_graphics_ = static_cast<MTLD3D12RootSignature *>(pRootSignature);
@@ -5742,7 +5771,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
        return;
      auto dst = reinterpret_cast<uint32_t *>(rootarg_compute_staging_ + rootsig_compute_->SlotQwordOffsets[Index]);
      dst[DstOffset] = Data;
-@@ -1374,7 +1548,7 @@
+@@ -1374,7 +1573,7 @@
    SetGraphicsRoot32BitConstant(UINT Index, UINT Data, UINT DstOffset) {
      if (!rootsig_graphics_)
        return;
@@ -5751,7 +5780,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
        return;
      auto dst = reinterpret_cast<uint32_t *>(rootarg_graphics_staging_ + rootsig_graphics_->SlotQwordOffsets[Index]);
      dst[DstOffset] = Data;
-@@ -1385,10 +1559,12 @@
+@@ -1385,10 +1584,12 @@
    SetComputeRoot32BitConstants(UINT Index, UINT ConstantCount, const void *pData, UINT DstOffset) {
      if (!rootsig_compute_)
        return;
@@ -5765,7 +5794,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
      for (unsigned i = 0; i < ConstantCount; i++) {
        dst[i + DstOffset] = src[i];
      }
-@@ -1399,10 +1575,12 @@
+@@ -1399,10 +1600,12 @@
    SetGraphicsRoot32BitConstants(UINT Index, UINT ConstantCount, const void *pData, UINT DstOffset) {
      if (!rootsig_graphics_)
        return;
@@ -5779,7 +5808,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
      for (unsigned i = 0; i < ConstantCount; i++) {
        dst[i + DstOffset] = src[i];
      }
-@@ -1410,60 +1588,58 @@
+@@ -1410,60 +1613,58 @@
    };
  
    void STDMETHODCALLTYPE SetComputeRootConstantBufferView(UINT Index, D3D12_GPU_VIRTUAL_ADDRESS VA) {
@@ -5856,7 +5885,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
    };
  
    void STDMETHODCALLTYPE
-@@ -1483,17 +1659,16 @@
+@@ -1483,17 +1684,16 @@
  
    void STDMETHODCALLTYPE
    IASetVertexBuffers(UINT StartSlot, UINT Count, const D3D12_VERTEX_BUFFER_VIEW *Views) {
@@ -5879,7 +5908,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
    };
  
    void STDMETHODCALLTYPE
-@@ -1501,15 +1676,32 @@
+@@ -1501,15 +1701,32 @@
        UINT NumRTV, const D3D12_CPU_DESCRIPTOR_HANDLE *RTVs, WINBOOL SingleDescriptor,
        const D3D12_CPU_DESCRIPTOR_HANDLE *DSV
    ) {
@@ -5918,7 +5947,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
    };
  
    void STDMETHODCALLTYPE
-@@ -1524,7 +1716,7 @@
+@@ -1524,7 +1741,7 @@
      auto CheckedFlags = Flags & DepthStencilPlanarFlags(AttachmentDesc.Texture->pixelFormat(AttachmentDesc.View));
      if (!CheckedFlags)
        return;
@@ -5927,7 +5956,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
        EndCommandListPass();
        allocator_->clear_rtv_.begin(AttachmentDesc.Texture, AttachmentDesc.View, 0, CheckedFlags);
        for (unsigned i = 0; i < RectCount; i++) {
-@@ -1544,6 +1736,7 @@
+@@ -1544,6 +1761,7 @@
      encoder_info->clear_dsv = CheckedFlags;
      encoder_info->depth_stencil = {Depth, Stencil};
      encoder_info->attachment = AttachmentDesc.Texture->view(AttachmentDesc.View);
@@ -5935,7 +5964,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
      encoder_info->array_length = AttachmentDesc.RenderTargetArrayLength;
      encoder_info->width = AttachmentDesc.Width;
      encoder_info->height = AttachmentDesc.Height;
-@@ -1560,7 +1753,7 @@
+@@ -1560,7 +1778,7 @@
      auto AttachmentDesc = Heap->GetRenderTarget(Index);
      if (!AttachmentDesc.Texture)
        return;
@@ -5944,7 +5973,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
        EndCommandListPass();
        allocator_->clear_rtv_.begin(AttachmentDesc.Texture, AttachmentDesc.View, AttachmentDesc.DepthPlane);
        for (unsigned i = 0; i < RectCount; i++) {
-@@ -1584,6 +1777,7 @@
+@@ -1584,6 +1802,7 @@
      encoder_info->color = {Color[0], Color[1], Color[2], Color[3]};
      SanitizeRTVClearColor(AttachmentDesc.Texture->pixelFormat(AttachmentDesc.View), encoder_info->color);
      encoder_info->attachment = AttachmentDesc.Texture->view(AttachmentDesc.View);
@@ -5952,7 +5981,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
      encoder_info->array_length = AttachmentDesc.RenderTargetArrayLength;
      encoder_info->width = AttachmentDesc.Width;
      encoder_info->height = AttachmentDesc.Height;
-@@ -1701,8 +1895,23 @@
+@@ -1701,8 +1920,23 @@
      allocator_->clear_uav_.end();
    };
  
@@ -5978,7 +6007,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
    };
  
    void STDMETHODCALLTYPE
-@@ -1736,6 +1945,19 @@
+@@ -1736,6 +1970,19 @@
        }
        break;
      }
@@ -5998,7 +6027,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
      default: {
        DEBUG("EndQuery ", Type);
        break;
-@@ -1761,6 +1983,7 @@
+@@ -1761,6 +2008,7 @@
          }
        }
  
@@ -6006,7 +6035,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
        if (!PreBlit())
          return;
  
-@@ -1777,7 +2000,17 @@
+@@ -1777,7 +2025,17 @@
  
        return;
      }
@@ -6025,7 +6054,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
    };
  
    void
-@@ -1810,10 +2043,14 @@
+@@ -1810,10 +2068,14 @@
    }
  
    void STDMETHODCALLTYPE SetPredication(ID3D12Resource *pBuffer, UINT64 AlignedBufferOffset, D3D12_PREDICATION_OP Op) {
@@ -6042,7 +6071,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
  
    void STDMETHODCALLTYPE BeginEvent(UINT Metadata, const void *data, UINT size) {
      // TODO: no-op for now
-@@ -1838,7 +2075,16 @@
+@@ -1838,7 +2100,16 @@
          return;
        CountBufferAddress = count_buffer->buffer->current()->gpuAddress() + CountBufferOffset;
      }
@@ -6059,7 +6088,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
        if (!PreDispatch(sig->UpdateRootArguments))
          return;
  
-@@ -1858,8 +2104,14 @@
+@@ -1858,8 +2129,14 @@
      }
      WMTPrimitiveType primitive_type;
      uint32_t cp_count;
@@ -6075,7 +6104,19 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
      bool encode_binding = sig->UpdateRootArguments || sig->UpdateIndexBuffer || sig->UpdateVertexBuffers ||
                            pso_graphics_->is_geometry || pso_graphics_->is_tess;
      DrawCallStatus status = PreDraw(encode_binding);
-@@ -1996,7 +2248,7 @@
+@@ -1867,6 +2144,11 @@
+       return;
+ 
+     BumpVisibilityResultOffset();
++    if (encode_binding) {
++      // what these commands bind for themselves is not what the next draw needs
++      bound_heaps_ = {};
++      dirty_state_.set(DirtyState::VertexBuffer, DirtyState::GraphicsRootArguments, DirtyState::GraphicsRootSignature);
++    }
+     auto cmd = allocator_->EncodeIndirectRenderCommand(sig, pso_graphics_.ptr(), MaxCommandCount, topology_);
+     cmd->max_count_buffer = CountBufferAddress;
+     cmd->argument_buffer = ArgBufferAddress;
+@@ -1996,7 +2278,7 @@
        ID3D12Resource *pDstBuffer, UINT64 DstOffset, ID3D12Resource *pSrcBuffer, UINT64 SrcOffset, UINT Dependencies,
        ID3D12Resource *const *ppDependentResources, const D3D12_SUBRESOURCE_RANGE_UINT64 *pDependentSubresourceRanges
    ) {
@@ -6084,7 +6125,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
    }
  
    void STDMETHODCALLTYPE
-@@ -2004,17 +2256,16 @@
+@@ -2004,17 +2286,16 @@
        ID3D12Resource *pDstBuffer, UINT64 DstOffset, ID3D12Resource *pSrcBuffer, UINT64 SrcOffset, UINT Dependencies,
        ID3D12Resource *const *ppDependentResources, const D3D12_SUBRESOURCE_RANGE_UINT64 *pDependentSubresourceRanges
    ) {
@@ -6104,7 +6145,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
    }
  
    void STDMETHODCALLTYPE
-@@ -2022,41 +2273,312 @@
+@@ -2022,41 +2303,312 @@
        ID3D12Resource *pDstResource, UINT DstSubresource, UINT DstX, UINT DstY, ID3D12Resource *pSrcResource,
        UINT SrcSubresource, D3D12_RECT *pSrcRect, DXGI_FORMAT Format, D3D12_RESOLVE_MODE ResolveMode
    ) {
@@ -6237,9 +6278,9 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
 +    encoder_info->discard = true;
 +    encoder_info->texture = target.Texture;
 +    EndCommandListPass();
-+  }
-+
-+  void STDMETHODCALLTYPE
+   }
+ 
+   void STDMETHODCALLTYPE
 +  BeginRenderPass(
 +      UINT NumRTV, const D3D12_RENDER_PASS_RENDER_TARGET_DESC *pRTVs, const D3D12_RENDER_PASS_DEPTH_STENCIL_DESC *pDSV,
 +      D3D12_RENDER_PASS_FLAGS Flags
@@ -6331,8 +6372,8 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
 +      }
 +      DiscardTarget(entry.target);
 +    }
-   }
- 
++  }
++
 +  /* hardware that isn't there */
 +
 +  void STDMETHODCALLTYPE SetProtectedResourceSession(ID3D12ProtectedResourceSession *pSession) {}
@@ -6365,7 +6406,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
 +
 +  void STDMETHODCALLTYPE DispatchMesh(UINT X, UINT Y, UINT Z) {}
 +
-   void STDMETHODCALLTYPE
++  void STDMETHODCALLTYPE
    SetViewInstanceMask(UINT Mask) {
 -    IMPLEMENT_ME
    }
@@ -6431,7 +6472,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
    }
  };
  
-@@ -2067,12 +2589,39 @@
+@@ -2067,12 +2619,39 @@
  ) {
    if (Type != type_)
      return E_INVALIDARG;
@@ -6476,7 +6517,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
 +}; // namespace dxmt
 diff -ruN a/src/d3d12/d3d12_command_queue.cpp b/src/d3d12/d3d12_command_queue.cpp
 --- a/src/d3d12/d3d12_command_queue.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_command_queue.cpp	2027-01-01 07:57:00.090864171 +0000
++++ b/src/d3d12/d3d12_command_queue.cpp	2027-01-01 20:36:02.244601807 +0000
 @@ -24,12 +24,18 @@
  #include "log/log.hpp"
  #include "util_env.hpp"
@@ -6497,7 +6538,7 @@ diff -ruN a/src/d3d12/d3d12_command_queue.cpp b/src/d3d12/d3d12_command_queue.cp
  
  const GUID kD3D12CommandQueueDownlevelUUID = {
      0x38a8c5ef, 0x7ccb, 0x4e81, {0x91, 0x4f, 0xa6, 0xe9, 0xd0, 0x72, 0xc4, 0x94}
-@@ -37,97 +43,879 @@
+@@ -37,97 +43,881 @@
  
  class MTLD3D12CommandQueueImpl : public MTLD3D12Pageable<MTLD3D12CommandQueue, IMTLSwapChainFactory> {
  
@@ -6586,8 +6627,10 @@ diff -ruN a/src/d3d12/d3d12_command_queue.cpp b/src/d3d12/d3d12_command_queue.cp
 +  std::vector<Pass> passes_;
 +  SyncNeeds pending_;
 +  uint8_t uav_stages_recent_ = 0, uav_stages_older_ = 0;
-+  WMT::ComputeCommandEncoder compute_;
-+  WMT::BlitCommandEncoder blit_;
++  // These stay open from one batch of operations to the next, longer than the autorelease pool they are born in. A
++  // command buffer doesn't keep its encoders alive, and Metal ends the process when an open one is let go.
++  WMT::Reference<WMT::ComputeCommandEncoder> compute_;
++  WMT::Reference<WMT::BlitCommandEncoder> blit_;
 +  uint64_t passes_in_frame_ = 0, passes_last_frame_ = 1;
 +
 +  // a model of the GPU's clock for time stamp queries, see `Stamp`
@@ -7110,12 +7153,12 @@ diff -ruN a/src/d3d12/d3d12_command_queue.cpp b/src/d3d12/d3d12_command_queue.cp
 +    if (compute_) {
 +      compute_.updateFence(fence_compute_);
 +      compute_.endEncoding();
-+      compute_ = {};
++      compute_ = nullptr;
 +    }
 +    if (blit_) {
 +      blit_.updateFence(fence_compute_);
 +      blit_.endEncoding();
-+      blit_ = {};
++      blit_ = nullptr;
 +    }
 +  }
 +
@@ -7432,7 +7475,7 @@ diff -ruN a/src/d3d12/d3d12_command_queue.cpp b/src/d3d12/d3d12_command_queue.cp
    }
  
    HRESULT
-@@ -137,12 +925,14 @@
+@@ -137,12 +927,14 @@
      desc_.NodeMask = 1; // typically 1 GPU only
  
      auto metal_device = device_->GetMTLDevice();
@@ -7449,7 +7492,7 @@ diff -ruN a/src/d3d12/d3d12_command_queue.cpp b/src/d3d12/d3d12_command_queue.cp
  
      WMT::Reference<WMT::Error> err;
      auto occlusion_query_resolve_function = device_->GetLib().getLibrary().newFunction("cs_occlusion_query_resolve");
-@@ -196,7 +986,7 @@
+@@ -196,7 +988,7 @@
        const D3D12_TILE_RANGE_FLAGS *range_flags, const UINT *heap_range_offsets, const UINT *range_tile_counts,
        D3D12_TILE_MAPPING_FLAGS flags
    ) {
@@ -7458,7 +7501,7 @@ diff -ruN a/src/d3d12/d3d12_command_queue.cpp b/src/d3d12/d3d12_command_queue.cp
    };
  
    void STDMETHODCALLTYPE CopyTileMappings(
-@@ -204,211 +994,34 @@
+@@ -204,211 +996,34 @@
        ID3D12Resource *src_resource, const D3D12_TILED_RESOURCE_COORDINATE *src_region_start_coordinate,
        const D3D12_TILE_REGION_SIZE *region_size, D3D12_TILE_MAPPING_FLAGS flags
    ) {
@@ -7689,7 +7732,7 @@ diff -ruN a/src/d3d12/d3d12_command_queue.cpp b/src/d3d12/d3d12_command_queue.cp
    };
  
    void STDMETHODCALLTYPE SetMarker(UINT metadata, const void *data, UINT size) {};
-@@ -419,31 +1032,45 @@
+@@ -419,31 +1034,45 @@
  
    HRESULT STDMETHODCALLTYPE
    Signal(ID3D12Fence *pFence, UINT64 Value) {
@@ -7745,7 +7788,7 @@ diff -ruN a/src/d3d12/d3d12_command_queue.cpp b/src/d3d12/d3d12_command_queue.cp
    };
  
    D3D12_COMMAND_QUEUE_DESC *STDMETHODCALLTYPE
-@@ -462,25 +1089,19 @@
+@@ -462,25 +1091,19 @@
  
    HRESULT
    Present(Presenter *presenter, ID3D12Resource *backbuffer, HANDLE hLantecyWaitable, double after) {
@@ -7786,7 +7829,7 @@ diff -ruN a/src/d3d12/d3d12_command_queue.cpp b/src/d3d12/d3d12_command_queue.cp
  };
 diff -ruN a/src/d3d12/d3d12_descriptor_heap.cpp b/src/d3d12/d3d12_descriptor_heap.cpp
 --- a/src/d3d12/d3d12_descriptor_heap.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_descriptor_heap.cpp	2027-01-01 07:57:00.091191911 +0000
++++ b/src/d3d12/d3d12_descriptor_heap.cpp	2027-01-01 20:36:02.244859766 +0000
 @@ -72,6 +72,11 @@
    return ((uint64_t)array_length << 32) | (uint64_t)std::bit_cast<uint32_t>(min_lod);
  }
@@ -7937,7 +7980,7 @@ diff -ruN a/src/d3d12/d3d12_descriptor_heap.cpp b/src/d3d12/d3d12_descriptor_hea
        static_cast<MTLD3D12SamplerDescriptorHeapImpl *>(pHeapTo)->mapped_argument_buffer_[DescriptorTo + i] =
 diff -ruN a/src/d3d12/d3d12_descriptor_heap.hpp b/src/d3d12/d3d12_descriptor_heap.hpp
 --- a/src/d3d12/d3d12_descriptor_heap.hpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_descriptor_heap.hpp	2027-01-01 07:57:00.091209391 +0000
++++ b/src/d3d12/d3d12_descriptor_heap.hpp	2027-01-01 20:36:02.244876451 +0000
 @@ -135,7 +135,8 @@
  
    virtual HRESULT AddConstantBufferView(UINT Index, UINT64 VA, UINT32 SizeInBytes) = 0;
@@ -7950,7 +7993,7 @@ diff -ruN a/src/d3d12/d3d12_descriptor_heap.hpp b/src/d3d12/d3d12_descriptor_hea
  
 diff -ruN a/src/d3d12/d3d12_device.cpp b/src/d3d12/d3d12_device.cpp
 --- a/src/d3d12/d3d12_device.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_device.cpp	2027-01-01 07:57:00.091226168 +0000
++++ b/src/d3d12/d3d12_device.cpp	2027-01-01 20:36:02.244890565 +0000
 @@ -17,6 +17,7 @@
   */
  
@@ -8673,7 +8716,7 @@ diff -ruN a/src/d3d12/d3d12_device.cpp b/src/d3d12/d3d12_device.cpp
    InternalCommandLibrary &
 diff -ruN a/src/d3d12/d3d12_device.hpp b/src/d3d12/d3d12_device.hpp
 --- a/src/d3d12/d3d12_device.hpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_device.hpp	2027-01-01 07:57:00.090907951 +0000
++++ b/src/d3d12/d3d12_device.hpp	2027-01-01 20:36:02.244647906 +0000
 @@ -28,8 +28,10 @@
  #include "dxmt_fence.hpp"
  #include "dxmt_format.hpp"
@@ -8814,7 +8857,7 @@ diff -ruN a/src/d3d12/d3d12_device.hpp b/src/d3d12/d3d12_device.hpp
      const DXGI_SWAP_CHAIN_DESC1 *pDesc, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *pFullscreenDesc,
 diff -ruN a/src/d3d12/d3d12_heap.cpp b/src/d3d12/d3d12_heap.cpp
 --- a/src/d3d12/d3d12_heap.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_heap.cpp	2027-01-01 07:57:00.090942854 +0000
++++ b/src/d3d12/d3d12_heap.cpp	2027-01-01 20:36:02.244704229 +0000
 @@ -31,8 +31,7 @@
  
    ~MTLD3D12HeapImpl() {
@@ -8837,7 +8880,7 @@ diff -ruN a/src/d3d12/d3d12_heap.cpp b/src/d3d12/d3d12_heap.cpp
      info.type = WMTHeapTypePlacement;
 diff -ruN a/src/d3d12/d3d12_pipeline_compute.cpp b/src/d3d12/d3d12_pipeline_compute.cpp
 --- a/src/d3d12/d3d12_pipeline_compute.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_pipeline_compute.cpp	2027-01-01 07:57:00.091254374 +0000
++++ b/src/d3d12/d3d12_pipeline_compute.cpp	2027-01-01 20:36:02.244916358 +0000
 @@ -20,7 +20,7 @@
  #include "com/com_pointer.hpp"
  #include "d3d12_device.hpp"
@@ -8944,7 +8987,7 @@ diff -ruN a/src/d3d12/d3d12_pipeline_compute.cpp b/src/d3d12/d3d12_pipeline_comp
  
 diff -ruN a/src/d3d12/d3d12_pipeline_graphics.cpp b/src/d3d12/d3d12_pipeline_graphics.cpp
 --- a/src/d3d12/d3d12_pipeline_graphics.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_pipeline_graphics.cpp	2027-01-01 07:57:00.091269275 +0000
++++ b/src/d3d12/d3d12_pipeline_graphics.cpp	2027-01-01 20:36:02.244929480 +0000
 @@ -19,7 +19,7 @@
  #include "config/config.hpp"
  #include "d3d12_device.hpp"
@@ -9043,7 +9086,7 @@ diff -ruN a/src/d3d12/d3d12_pipeline_graphics.cpp b/src/d3d12/d3d12_pipeline_gra
      }
      {
        auto info_readonly = info;
-@@ -431,21 +417,174 @@
+@@ -431,21 +417,185 @@
        info_readonly.front_stencil.stencil_fail_op = WMTStencilOperationKeep;
        info_readonly.front_stencil.depth_stencil_pass_op = WMTStencilOperationKeep;
        info_readonly.front_stencil.depth_fail_op = WMTStencilOperationKeep;
@@ -9207,6 +9250,17 @@ diff -ruN a/src/d3d12/d3d12_pipeline_graphics.cpp b/src/d3d12/d3d12_pipeline_gra
 +    );
 +  }
 +
++  // Without a pixel shader, or with one that needs nothing from outside, as in most shadow maps, the fragment
++  // stage gets nothing bound: that is a call to Metal less for every draw.
++  uint8_t
++  FragmentArgumentStage(bool has_ps) const {
++    if (!has_ps)
++      return 0;
++    if ((ref_ps.Access & MTL_SHADER_ACCESS_BINDINGS_KNOWN) && !(ref_ps.Access & MTL_SHADER_ACCESS_BINDINGS))
++      return 0;
++    return WMTRenderStageFragment;
++  }
++
 +  void
 +  InitializeAccess(std::initializer_list<const MTL_SHADER_REFLECTION *> vertex_stages, bool has_ps) {
 +    uint32_t vertex = 0, fragment = has_ps ? ref_ps.Access : 0;
@@ -9221,7 +9275,7 @@ diff -ruN a/src/d3d12/d3d12_pipeline_graphics.cpp b/src/d3d12/d3d12_pipeline_gra
    }
  
    void
-@@ -469,14 +608,14 @@
+@@ -469,14 +619,14 @@
      depth_bias_clamp = pDesc->RasterizerState.DepthBiasClamp;
      winding = pDesc->RasterizerState.FrontCounterClockwise ? WMTWindingCounterClockwise : WMTWindingClockwise;
      forced_sample_count = pDesc->RasterizerState.ForcedSampleCount;
@@ -9240,7 +9294,7 @@ diff -ruN a/src/d3d12/d3d12_pipeline_graphics.cpp b/src/d3d12/d3d12_pipeline_gra
  
      if (pDesc->GS.pShaderBytecode) {
        ERR("CreatePipelineState: GS not supported");
-@@ -488,128 +627,60 @@
+@@ -488,128 +638,60 @@
        return E_NOTIMPL;
      }
  
@@ -9408,16 +9462,16 @@ diff -ruN a/src/d3d12/d3d12_pipeline_graphics.cpp b/src/d3d12/d3d12_pipeline_gra
  
      // PSO
      {
-@@ -628,6 +699,8 @@
+@@ -628,6 +710,8 @@
      InitializeDSSO(pDesc);
  
      InitializeRasterizerState(pDesc);
 +    InitializeAccess({&ref_vs}, pDesc->PS.pShaderBytecode);
-+    argument_stages = WMTRenderStageVertex | WMTRenderStageFragment;
++    argument_stages = WMTRenderStageVertex | FragmentArgumentStage(pDesc->PS.pShaderBytecode);
  
      return S_OK;
    }
-@@ -655,13 +728,12 @@
+@@ -655,13 +739,12 @@
  
    virtual HRESULT STDMETHODCALLTYPE
    GetCachedBlob(ID3DBlob **blob) {
@@ -9433,7 +9487,7 @@ diff -ruN a/src/d3d12/d3d12_pipeline_graphics.cpp b/src/d3d12/d3d12_pipeline_gra
        return device_->default_depth_stencil_state;
  
      if (DSVPlanar == 1) {
-@@ -671,8 +743,6 @@
+@@ -671,8 +754,6 @@
          return dsso_no_stencil;
      }
  
@@ -9442,7 +9496,7 @@ diff -ruN a/src/d3d12/d3d12_pipeline_graphics.cpp b/src/d3d12/d3d12_pipeline_gra
      switch (DSVReadonlyFlags) {
      case 3:
        return dsso_readonly;
-@@ -707,7 +777,7 @@
+@@ -707,7 +788,7 @@
  
  class MTLD3D12GeometryGraphicsPipelineStateImpl : public MTLD3D12GraphicsPipelineStateImpl {
  protected:
@@ -9451,7 +9505,7 @@ diff -ruN a/src/d3d12/d3d12_pipeline_graphics.cpp b/src/d3d12/d3d12_pipeline_gra
  
    WMT::Reference<WMT::RenderPipelineState> pso_gs_strip;
  
-@@ -716,196 +786,81 @@
+@@ -716,196 +797,81 @@
  
    virtual HRESULT
    Initialize(const D3D12_GRAPHICS_PIPELINE_STATE_DESC *pDesc) {
@@ -9702,16 +9756,16 @@ diff -ruN a/src/d3d12/d3d12_pipeline_graphics.cpp b/src/d3d12/d3d12_pipeline_gra
  
      // PSO
      auto compile_pso = [&](WMT::Function vsgs_func, WMT::Function gs_func) -> WMT::Reference<WMT::RenderPipelineState> {
-@@ -930,6 +885,8 @@
+@@ -930,6 +896,8 @@
      InitializeDSSO(pDesc);
  
      InitializeRasterizerState(pDesc);
 +    InitializeAccess({&ref_vs, &ref_gs}, pDesc->PS.pShaderBytecode);
-+    argument_stages = WMTRenderStageObject | WMTRenderStageMesh | WMTRenderStageFragment;
++    argument_stages = WMTRenderStageObject | WMTRenderStageMesh | FragmentArgumentStage(pDesc->PS.pShaderBytecode);
  
      is_geometry = 1;
  
-@@ -944,201 +901,102 @@
+@@ -944,201 +912,102 @@
  
  class MTLD3D12TessellationGraphicsPipelineStateImpl : public MTLD3D12GraphicsPipelineStateImpl {
  protected:
@@ -9984,16 +10038,16 @@ diff -ruN a/src/d3d12/d3d12_pipeline_graphics.cpp b/src/d3d12/d3d12_pipeline_gra
  
      // PSO
      info.object_function = vshs_func.handle;
-@@ -1155,6 +1013,8 @@
+@@ -1155,6 +1024,8 @@
      InitializeDSSO(pDesc);
  
      InitializeRasterizerState(pDesc);
 +    InitializeAccess({&ref_vs, &ref_hs, &ref_ds}, pDesc->PS.pShaderBytecode);
-+    argument_stages = WMTRenderStageObject | WMTRenderStageMesh | WMTRenderStageFragment;
++    argument_stages = WMTRenderStageObject | WMTRenderStageMesh | FragmentArgumentStage(pDesc->PS.pShaderBytecode);
  
      is_tess = 1;
      tess_threads_per_patch = ref_hs.ThreadsPerPatch;
-@@ -1180,7 +1040,11 @@
+@@ -1180,7 +1051,11 @@
      pso = Com<MTLD3D12GraphicsPipelineStateImpl>(new MTLD3D12TessellationGraphicsPipelineStateImpl(pDevice));
    else
      pso = Com(new MTLD3D12GraphicsPipelineStateImpl(pDevice));
@@ -10008,7 +10062,7 @@ diff -ruN a/src/d3d12/d3d12_pipeline_graphics.cpp b/src/d3d12/d3d12_pipeline_gra
    return pso->QueryInterface(riid, ppPipelineState);
 diff -ruN a/src/d3d12/d3d12_pipeline_library.cpp b/src/d3d12/d3d12_pipeline_library.cpp
 --- a/src/d3d12/d3d12_pipeline_library.cpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/d3d12/d3d12_pipeline_library.cpp	2027-01-01 07:57:00.090485115 +0000
++++ b/src/d3d12/d3d12_pipeline_library.cpp	2027-01-01 20:36:02.243826552 +0000
 @@ -0,0 +1,458 @@
 +/*
 + * Copyright 2026 the Winepress project
@@ -10470,7 +10524,7 @@ diff -ruN a/src/d3d12/d3d12_pipeline_library.cpp b/src/d3d12/d3d12_pipeline_libr
 +} // namespace dxmt
 diff -ruN a/src/d3d12/d3d12_query_heap.cpp b/src/d3d12/d3d12_query_heap.cpp
 --- a/src/d3d12/d3d12_query_heap.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_query_heap.cpp	2027-01-01 07:57:00.090994111 +0000
++++ b/src/d3d12/d3d12_query_heap.cpp	2027-01-01 20:36:02.244767406 +0000
 @@ -34,12 +34,37 @@
      We need to store both numerical and binary value because we implement `ResolveQueryData` as a blit, where
      `D3D12_QUERY_TYPE` actually matters
@@ -10522,7 +10576,7 @@ diff -ruN a/src/d3d12/d3d12_query_heap.cpp b/src/d3d12/d3d12_query_heap.cpp
    }
 diff -ruN a/src/d3d12/d3d12_root_signature.cpp b/src/d3d12/d3d12_root_signature.cpp
 --- a/src/d3d12/d3d12_root_signature.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_root_signature.cpp	2027-01-01 07:57:00.091020294 +0000
++++ b/src/d3d12/d3d12_root_signature.cpp	2027-01-01 20:36:02.244796114 +0000
 @@ -438,10 +438,10 @@
      NumStaticSamplers = desc.NumStaticSamplers;
      if (NumStaticSamplers) {
@@ -10538,7 +10592,7 @@ diff -ruN a/src/d3d12/d3d12_root_signature.cpp b/src/d3d12/d3d12_root_signature.
          static_samplers_encoded_.push_back((uint64_t)std::bit_cast<uint32_t>(sampler->lod_bias));
 diff -ruN a/src/d3d12/d3d12_sampler.cpp b/src/d3d12/d3d12_sampler.cpp
 --- a/src/d3d12/d3d12_sampler.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_sampler.cpp	2027-01-01 07:57:00.091033994 +0000
++++ b/src/d3d12/d3d12_sampler.cpp	2027-01-01 20:36:02.244812373 +0000
 @@ -70,6 +70,7 @@
  PopulateWMTSamplerInfo(WMT::Device Device, WMTSamplerInfo &InfoOut, D3D12_STATIC_SAMPLER_DESC const &Desc) {
  
@@ -10557,7 +10611,7 @@ diff -ruN a/src/d3d12/d3d12_sampler.cpp b/src/d3d12/d3d12_sampler.cpp
    if (D3D12_DECODE_MIN_FILTER(Desc.Filter)) { // LINEAR = 1
 diff -ruN a/src/d3d12/d3d12_shader_cache.cpp b/src/d3d12/d3d12_shader_cache.cpp
 --- a/src/d3d12/d3d12_shader_cache.cpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/d3d12/d3d12_shader_cache.cpp	2027-01-01 07:57:00.090524813 +0000
++++ b/src/d3d12/d3d12_shader_cache.cpp	2027-01-01 20:36:02.244237042 +0000
 @@ -0,0 +1,169 @@
 +/*
 + * Copyright 2026 the Winepress project
@@ -10730,7 +10784,7 @@ diff -ruN a/src/d3d12/d3d12_shader_cache.cpp b/src/d3d12/d3d12_shader_cache.cpp
 +} // namespace dxmt
 diff -ruN a/src/d3d12/d3d12_shader_cache.hpp b/src/d3d12/d3d12_shader_cache.hpp
 --- a/src/d3d12/d3d12_shader_cache.hpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/d3d12/d3d12_shader_cache.hpp	2027-01-01 07:57:00.090536915 +0000
++++ b/src/d3d12/d3d12_shader_cache.hpp	2027-01-01 20:36:02.244251861 +0000
 @@ -0,0 +1,88 @@
 +#pragma once
 +
@@ -10822,7 +10876,7 @@ diff -ruN a/src/d3d12/d3d12_shader_cache.hpp b/src/d3d12/d3d12_shader_cache.hpp
 +} // namespace dxmt
 diff -ruN a/src/d3d12/d3d12_swapchain.cpp b/src/d3d12/d3d12_swapchain.cpp
 --- a/src/d3d12/d3d12_swapchain.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_swapchain.cpp	2027-01-01 07:57:00.091047109 +0000
++++ b/src/d3d12/d3d12_swapchain.cpp	2027-01-01 20:36:02.244827062 +0000
 @@ -229,6 +229,7 @@
    }
  
@@ -10920,7 +10974,7 @@ diff -ruN a/src/d3d12/d3d12_swapchain.cpp b/src/d3d12/d3d12_swapchain.cpp
        return S_OK;
 diff -ruN a/src/d3d12/d3d12_texture.cpp b/src/d3d12/d3d12_texture.cpp
 --- a/src/d3d12/d3d12_texture.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_texture.cpp	2027-01-01 07:57:00.091291504 +0000
++++ b/src/d3d12/d3d12_texture.cpp	2027-01-01 20:36:02.244955120 +0000
 @@ -23,6 +23,33 @@
  
  namespace dxmt {
@@ -11257,7 +11311,7 @@ diff -ruN a/src/d3d12/d3d12_texture.cpp b/src/d3d12/d3d12_texture.cpp
  
 diff -ruN a/src/d3d12/meson.build b/src/d3d12/meson.build
 --- a/src/d3d12/meson.build	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/meson.build	2027-01-01 07:57:00.091175598 +0000
++++ b/src/d3d12/meson.build	2027-01-01 20:36:02.244849045 +0000
 @@ -2,6 +2,8 @@
    'd3d12.cpp',
    'd3d12_buffer.cpp',
@@ -11277,7 +11331,7 @@ diff -ruN a/src/d3d12/meson.build b/src/d3d12/meson.build
    'd3d12_root_signature.cpp',
 diff -ruN a/src/dxmt/dxmt_binding_set.hpp b/src/dxmt/dxmt_binding_set.hpp
 --- a/src/dxmt/dxmt_binding_set.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_binding_set.hpp	2027-01-01 07:57:00.092773852 +0000
++++ b/src/dxmt/dxmt_binding_set.hpp	2027-01-01 20:36:02.246756929 +0000
 @@ -123,6 +123,24 @@
    };
  
@@ -11341,7 +11395,7 @@ diff -ruN a/src/dxmt/dxmt_binding_set.hpp b/src/dxmt/dxmt_binding_set.hpp
      if (bound.get(slot)) {
 diff -ruN a/src/dxmt/dxmt_buffer.cpp b/src/dxmt/dxmt_buffer.cpp
 --- a/src/dxmt/dxmt_buffer.cpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_buffer.cpp	2027-01-01 07:57:00.097427660 +0000
++++ b/src/dxmt/dxmt_buffer.cpp	2027-01-01 20:36:02.250281242 +0000
 @@ -33,14 +33,16 @@
      info_(info),
      flags_(flags) {
@@ -11395,7 +11449,7 @@ diff -ruN a/src/dxmt/dxmt_buffer.cpp b/src/dxmt/dxmt_buffer.cpp
 \ No newline at end of file
 diff -ruN a/src/dxmt/dxmt_buffer.hpp b/src/dxmt/dxmt_buffer.hpp
 --- a/src/dxmt/dxmt_buffer.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_buffer.hpp	2027-01-01 07:57:00.092839442 +0000
++++ b/src/dxmt/dxmt_buffer.hpp	2027-01-01 20:36:02.246773087 +0000
 @@ -22,6 +22,7 @@
  #include "dxmt_deptrack.hpp"
  #include "dxmt_residency.hpp"
@@ -11471,7 +11525,7 @@ diff -ruN a/src/dxmt/dxmt_buffer.hpp b/src/dxmt/dxmt_buffer.hpp
    dxmt::mutex mutex_;
 diff -ruN a/src/dxmt/dxmt_command_list.hpp b/src/dxmt/dxmt_command_list.hpp
 --- a/src/dxmt/dxmt_command_list.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_command_list.hpp	2027-01-01 07:57:00.093643678 +0000
++++ b/src/dxmt/dxmt_command_list.hpp	2027-01-01 20:36:02.247516963 +0000
 @@ -1,6 +1,10 @@
  #pragma once
  #include <concepts>
@@ -11691,7 +11745,7 @@ diff -ruN a/src/dxmt/dxmt_command_list.hpp b/src/dxmt/dxmt_command_list.hpp
  };
 diff -ruN a/src/dxmt/dxmt_command_queue.cpp b/src/dxmt/dxmt_command_queue.cpp
 --- a/src/dxmt/dxmt_command_queue.cpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_command_queue.cpp	2027-01-01 07:57:00.093762696 +0000
++++ b/src/dxmt/dxmt_command_queue.cpp	2027-01-01 20:36:02.247569946 +0000
 @@ -28,11 +28,6 @@
  
  namespace dxmt {
@@ -11756,7 +11810,7 @@ diff -ruN a/src/dxmt/dxmt_command_queue.cpp b/src/dxmt/dxmt_command_queue.cpp
    }
 diff -ruN a/src/dxmt/dxmt_command_queue.hpp b/src/dxmt/dxmt_command_queue.hpp
 --- a/src/dxmt/dxmt_command_queue.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_command_queue.hpp	2027-01-01 07:57:00.093833545 +0000
++++ b/src/dxmt/dxmt_command_queue.hpp	2027-01-01 20:36:02.247680687 +0000
 @@ -20,6 +20,7 @@
  #pragma once
  
@@ -11898,7 +11952,7 @@ diff -ruN a/src/dxmt/dxmt_command_queue.hpp b/src/dxmt/dxmt_command_queue.hpp
 \ No newline at end of file
 diff -ruN a/src/dxmt/dxmt_context.cpp b/src/dxmt/dxmt_context.cpp
 --- a/src/dxmt/dxmt_context.cpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_context.cpp	2027-01-01 07:57:00.097451613 +0000
++++ b/src/dxmt/dxmt_context.cpp	2027-01-01 20:36:02.250312535 +0000
 @@ -17,6 +17,7 @@
   */
  
@@ -12518,7 +12572,7 @@ diff -ruN a/src/dxmt/dxmt_context.cpp b/src/dxmt/dxmt_context.cpp
    return hasDataDependency(latter, former) ? DXMT_ENCODER_LIST_OP_SYNCHRONIZE : DXMT_ENCODER_LIST_OP_SWAP;
 diff -ruN a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
 --- a/src/dxmt/dxmt_context.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_context.hpp	2027-01-01 07:57:00.097608536 +0000
++++ b/src/dxmt/dxmt_context.hpp	2027-01-01 20:36:02.250352201 +0000
 @@ -17,6 +17,8 @@
   */
  
@@ -12939,7 +12993,7 @@ diff -ruN a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
  template <PipelineStage stage>
 diff -ruN a/src/dxmt/dxmt_deptrack.hpp b/src/dxmt/dxmt_deptrack.hpp
 --- a/src/dxmt/dxmt_deptrack.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_deptrack.hpp	2027-01-01 07:57:00.094143705 +0000
++++ b/src/dxmt/dxmt_deptrack.hpp	2027-01-01 20:36:02.247788976 +0000
 @@ -215,17 +215,19 @@
        cursor = cursor % Sz;
      }
@@ -13009,7 +13063,7 @@ diff -ruN a/src/dxmt/dxmt_deptrack.hpp b/src/dxmt/dxmt_deptrack.hpp
  class FenceLocalityCheck {
 diff -ruN a/src/dxmt/dxmt_dynamic.cpp b/src/dxmt/dxmt_dynamic.cpp
 --- a/src/dxmt/dxmt_dynamic.cpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_dynamic.cpp	2027-01-01 07:57:00.094403831 +0000
++++ b/src/dxmt/dxmt_dynamic.cpp	2027-01-01 20:36:02.248050271 +0000
 @@ -14,8 +14,7 @@
  
  void
@@ -13050,7 +13104,7 @@ diff -ruN a/src/dxmt/dxmt_dynamic.cpp b/src/dxmt/dxmt_dynamic.cpp
      }
 diff -ruN a/src/dxmt/dxmt_dynamic.hpp b/src/dxmt/dxmt_dynamic.hpp
 --- a/src/dxmt/dxmt_dynamic.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_dynamic.hpp	2027-01-01 07:57:00.094468517 +0000
++++ b/src/dxmt/dxmt_dynamic.hpp	2027-01-01 20:36:02.248065758 +0000
 @@ -5,7 +5,8 @@
  
  namespace dxmt {
@@ -13107,7 +13161,7 @@ diff -ruN a/src/dxmt/dxmt_dynamic.hpp b/src/dxmt/dxmt_dynamic.hpp
    Rc<TextureAllocation> name_;
 diff -ruN a/src/dxmt/dxmt_fence.cpp b/src/dxmt/dxmt_fence.cpp
 --- a/src/dxmt/dxmt_fence.cpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_fence.cpp	2027-01-01 07:57:00.094539489 +0000
++++ b/src/dxmt/dxmt_fence.cpp	2027-01-01 20:36:02.248224042 +0000
 @@ -39,6 +39,8 @@
  void
  Fence::reset() {
@@ -13133,7 +13187,7 @@ diff -ruN a/src/dxmt/dxmt_fence.cpp b/src/dxmt/dxmt_fence.cpp
 \ No newline at end of file
 diff -ruN a/src/dxmt/dxmt_fence.hpp b/src/dxmt/dxmt_fence.hpp
 --- a/src/dxmt/dxmt_fence.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_fence.hpp	2027-01-01 07:57:00.094609073 +0000
++++ b/src/dxmt/dxmt_fence.hpp	2027-01-01 20:36:02.248314164 +0000
 @@ -21,7 +21,10 @@
  #include "Metal.hpp"
  #include "thread.hpp"
@@ -13290,7 +13344,7 @@ diff -ruN a/src/dxmt/dxmt_fence.hpp b/src/dxmt/dxmt_fence.hpp
    obj_handle_t shared_event_listener_;
 diff -ruN a/src/dxmt/dxmt_graveyard.hpp b/src/dxmt/dxmt_graveyard.hpp
 --- a/src/dxmt/dxmt_graveyard.hpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/dxmt/dxmt_graveyard.hpp	2027-01-01 07:57:00.097181794 +0000
++++ b/src/dxmt/dxmt_graveyard.hpp	2027-01-01 20:36:02.250247467 +0000
 @@ -0,0 +1,111 @@
 +/*
 + * Winepress: objects that the encoding thread uses without holding a reference
@@ -13405,7 +13459,7 @@ diff -ruN a/src/dxmt/dxmt_graveyard.hpp b/src/dxmt/dxmt_graveyard.hpp
 +} // namespace dxmt
 diff -ruN a/src/dxmt/dxmt_latency.hpp b/src/dxmt/dxmt_latency.hpp
 --- a/src/dxmt/dxmt_latency.hpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/dxmt/dxmt_latency.hpp	2027-01-01 07:57:00.097242021 +0000
++++ b/src/dxmt/dxmt_latency.hpp	2027-01-01 20:36:02.250258847 +0000
 @@ -0,0 +1,121 @@
 +#pragma once
 +#include <algorithm>
@@ -13530,7 +13584,7 @@ diff -ruN a/src/dxmt/dxmt_latency.hpp b/src/dxmt/dxmt_latency.hpp
 +} // namespace dxmt
 diff -ruN a/src/dxmt/dxmt_occlusion_query.hpp b/src/dxmt/dxmt_occlusion_query.hpp
 --- a/src/dxmt/dxmt_occlusion_query.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_occlusion_query.hpp	2027-01-01 07:57:00.095541110 +0000
++++ b/src/dxmt/dxmt_occlusion_query.hpp	2027-01-01 20:36:02.249923600 +0000
 @@ -3,6 +3,7 @@
  #include "Metal.hpp"
  #include "rc/util_rc_ptr.hpp"
@@ -13578,7 +13632,7 @@ diff -ruN a/src/dxmt/dxmt_occlusion_query.hpp b/src/dxmt/dxmt_occlusion_query.hp
  };
 diff -ruN a/src/dxmt/dxmt_overwrite.hpp b/src/dxmt/dxmt_overwrite.hpp
 --- a/src/dxmt/dxmt_overwrite.hpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/dxmt/dxmt_overwrite.hpp	2027-01-01 07:57:00.097308063 +0000
++++ b/src/dxmt/dxmt_overwrite.hpp	2027-01-01 20:36:02.250269957 +0000
 @@ -0,0 +1,83 @@
 +#pragma once
 +
@@ -13665,7 +13719,7 @@ diff -ruN a/src/dxmt/dxmt_overwrite.hpp b/src/dxmt/dxmt_overwrite.hpp
 +} // namespace dxmt
 diff -ruN a/src/dxmt/dxmt_presenter.cpp b/src/dxmt/dxmt_presenter.cpp
 --- a/src/dxmt/dxmt_presenter.cpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_presenter.cpp	2027-01-01 07:57:00.095611355 +0000
++++ b/src/dxmt/dxmt_presenter.cpp	2027-01-01 20:36:02.249939647 +0000
 @@ -121,7 +121,7 @@
                                                     : nullptr;
    if (unlikely(!pso_valid.test_and_set())) {
@@ -13703,7 +13757,7 @@ diff -ruN a/src/dxmt/dxmt_presenter.cpp b/src/dxmt/dxmt_presenter.cpp
  
 diff -ruN a/src/dxmt/dxmt_tasks.hpp b/src/dxmt/dxmt_tasks.hpp
 --- a/src/dxmt/dxmt_tasks.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_tasks.hpp	2027-01-01 07:57:00.096827810 +0000
++++ b/src/dxmt/dxmt_tasks.hpp	2027-01-01 20:36:02.250168178 +0000
 @@ -2,6 +2,7 @@
  
  #include "thread.hpp"
@@ -13735,7 +13789,7 @@ diff -ruN a/src/dxmt/dxmt_tasks.hpp b/src/dxmt/dxmt_tasks.hpp
    }
 diff -ruN a/src/dxmt/dxmt_texture.cpp b/src/dxmt/dxmt_texture.cpp
 --- a/src/dxmt/dxmt_texture.cpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_texture.cpp	2027-01-01 07:57:00.096898526 +0000
++++ b/src/dxmt/dxmt_texture.cpp	2027-01-01 20:36:02.250181535 +0000
 @@ -37,16 +37,24 @@
      delete this;
  };
@@ -13795,7 +13849,7 @@ diff -ruN a/src/dxmt/dxmt_texture.cpp b/src/dxmt/dxmt_texture.cpp
  RenamableTexturePool::RenamableTexturePool(
 diff -ruN a/src/dxmt/dxmt_texture.hpp b/src/dxmt/dxmt_texture.hpp
 --- a/src/dxmt/dxmt_texture.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_texture.hpp	2027-01-01 07:57:00.097023686 +0000
++++ b/src/dxmt/dxmt_texture.hpp	2027-01-01 20:36:02.250197516 +0000
 @@ -21,6 +21,7 @@
  #include "dxmt_deptrack.hpp"
  #include "dxmt_residency.hpp"
@@ -13851,7 +13905,7 @@ diff -ruN a/src/dxmt/dxmt_texture.hpp b/src/dxmt/dxmt_texture.hpp
    dxmt::shared_mutex mutex_;
 diff -ruN a/src/util/wsi_platform_darwin.cpp b/src/util/wsi_platform_darwin.cpp
 --- a/src/util/wsi_platform_darwin.cpp	2026-12-31 03:35:06.366111704 +0000
-+++ b/src/util/wsi_platform_darwin.cpp	2027-01-01 07:57:00.103245101 +0000
++++ b/src/util/wsi_platform_darwin.cpp	2027-01-01 20:36:02.255171311 +0000
 @@ -4,7 +4,7 @@
  namespace dxmt::wsi {
  
@@ -13863,7 +13917,7 @@ diff -ruN a/src/util/wsi_platform_darwin.cpp b/src/util/wsi_platform_darwin.cpp
  void aligned_free(void *ptr) { return free(ptr); }
 diff -ruN a/src/winemetal/Metal.hpp b/src/winemetal/Metal.hpp
 --- a/src/winemetal/Metal.hpp	2026-12-31 03:35:06.367457811 +0000
-+++ b/src/winemetal/Metal.hpp	2027-01-01 07:57:00.103445718 +0000
++++ b/src/winemetal/Metal.hpp	2027-01-01 20:36:02.255497444 +0000
 @@ -665,6 +665,11 @@
    }
  
@@ -13878,7 +13932,7 @@ diff -ruN a/src/winemetal/Metal.hpp b/src/winemetal/Metal.hpp
    }
 diff -ruN a/src/winemetal/unix/winemetal_unix.c b/src/winemetal/unix/winemetal_unix.c
 --- a/src/winemetal/unix/winemetal_unix.c	2026-12-31 03:35:06.367841927 +0000
-+++ b/src/winemetal/unix/winemetal_unix.c	2027-01-01 07:57:00.104016583 +0000
++++ b/src/winemetal/unix/winemetal_unix.c	2027-01-01 20:36:02.255830123 +0000
 @@ -26,6 +26,94 @@
    }
  }

@@ -383,6 +383,8 @@ pub enum Show {
 /// Decides what each refresh shows.
 #[derive(Default)]
 pub struct Pacer {
+    /// Make only the picture half way between two, not one for each refresh.
+    pub light: bool,
     period: f64,
     active: bool,
     last: Option<(u64, f64)>,
@@ -428,6 +430,7 @@ impl Pacer {
         let mut t = 1.0;
         if self.active && steady {
             t = self.between(age, ratio);
+            if self.light { t = (t * 2.0).round() * 0.5; }
         }
         // Next to a real picture, that one is as good and sharper.
         if (t - 1.0).abs() < 0.12 { t = 1.0; } else if t < 0.06 { t = 0.0; }
@@ -462,25 +465,25 @@ impl Pacer {
     pub fn fills(&self) -> bool { self.active }
 }
 
-/// Watches over Frame Boost, at whatever speed the game runs. It never holds the game back: the
-/// pictures in between go first on the graphics chip and are small. Frame Boost only steps aside
-/// where there is nothing to fill, or where the screen shows hardly more than the game draws by itself.
+/// Watches over Frame Boost, at whatever speed the game runs. It never switches Frame Boost off
+/// because of what it costs: that looks worse than anything else it could do. It only waits where there
+/// is nothing to fill, and lets it make fewer pictures where the graphics chip has no room for all.
 #[derive(Default)]
 pub struct Guard {
     runs: bool, game: f64, seen: f64, n: u32, skip: u32,
-    /// What the game reaches without Frame Boost.
+    /// What the game reached before the last change.
     alone: f64,
-    bad: u32, pause: u32, pauses: u32,
+    bad: u32, rest: u32, tries: u32,
     /// The game keeps up with the screen, or nearly.
     pub idle: bool,
-    /// Frame Boost took more than it gave, and waits for a better moment.
-    pub costs: bool,
+    /// One picture between two, not more.
+    pub light: bool,
 }
 
-/// All in half seconds: what to skip after a change, and what to measure.
+/// All in half seconds: what to skip after a change, what to measure, and when to try for more again.
 const SETTLE: u32 = 2;
 const SAMPLES: u32 = 4;
-const PAUSE: u32 = 40;
+const AGAIN: u32 = 40;
 
 impl Guard {
     fn fresh(&mut self, skip: u32) { (self.game, self.seen, self.n, self.skip) = (0.0, 0.0, 0, skip); }
@@ -488,11 +491,6 @@ impl Guard {
     /// Called twice a second with the frames that the game draws, and those that get on the
     /// screen. Returns whether Frame Boost may run.
     pub fn update(&mut self, game: f64, seen: f64, showing: bool, hz: f64) -> bool {
-        if self.pause > 0 {
-            self.pause -= 1;
-            if self.pause == 0 { self.fresh(0); }
-            return false;
-        }
         // Loading screens and pauses say nothing.
         if game < 3.0 || (self.runs && !showing && !self.idle) { self.fresh(SETTLE); return self.runs; }
         if self.skip > 0 { self.skip -= 1; return self.runs; }
@@ -502,24 +500,28 @@ impl Guard {
             let game = self.game / self.n as f64;
             self.fresh(0);
             self.idle = game > hz * 0.91;
-            if !self.idle {
-                *self = Guard { runs: true, alone: game, pauses: self.pauses, skip: SETTLE, ..Guard::default() };
-            }
+            if !self.idle { *self = Guard { runs: true, alone: game, skip: SETTLE, ..Guard::default() }; }
             return self.runs;
         }
+        if self.light { self.rest = self.rest.saturating_sub(1); }
         if self.n < SAMPLES { return true; }
         let (game, seen) = (self.game / self.n as f64, self.seen / self.n as f64);
         self.fresh(0);
-        if game > hz * 0.955 { self.idle = true; self.runs = false; return false; }
-        // The screen shows hardly more than the game would draw alone: it is better off alone.
-        // (What it drew alone may be long ago, so that only counts for the first decision.)
-        let alone = game.max(self.alone);
-        self.bad = if seen < alone { self.bad + 2 } else if seen < alone * 1.1 { self.bad + 1 } else { self.alone = 0.0; 0 };
-        if self.bad >= 4 {
-            *self = Guard { costs: true, pauses: self.pauses + 1, pause: PAUSE << self.pauses.min(4), ..Guard::default() };
-            return false;
+        if game > hz * 0.955 { (self.idle, self.runs, self.light) = (true, false, false); return false; }
+        if self.light {
+            if self.rest == 0 { (self.light, self.alone) = (false, game); self.fresh(SETTLE); }
+            return true;
         }
-        if seen >= hz * 0.93 { self.pauses = 0; }
+        // One picture between two would show more than this, or the game lost too much of its speed to them.
+        // (How fast it was before is soon long ago, so that only counts right after a change.)
+        let full = seen < (game * 2.0).min(hz) * 0.9 || game < self.alone * 0.75;
+        self.alone = 0.0;
+        self.bad = if full { self.bad + 1 } else { 0 };
+        if self.bad >= 2 || (full && self.tries > 0) {
+            (self.light, self.rest, self.bad) = (true, AGAIN << self.tries.min(4), 0);
+            self.tries += 1;
+            self.fresh(SETTLE);
+        } else if seen >= hz * 0.93 && !full { self.tries = 0; }
         true
     }
 }
@@ -657,6 +659,18 @@ mod tests {
             assert!(smooth < rough * 0.6, "{fps} {hz}: {rough} {smooth}");
             assert!(after - before < 1.1 / fps + 0.004, "{fps} {hz}: {before} {after}");
         }
+    }
+
+    #[test]
+    fn a_full_chip_gets_one_picture_between_two() {
+        let mut p = Pacer { light: true, ..Pacer::default() };
+        let f = |n: u64| Some(Frame { slot: 0, number: n, time: n as f64 / 15.0 });
+        let (mut real, mut made) = (0, 0);
+        for v in 0..1200 {
+            let at = 1.0 + v as f64 / 60.0; let n = ((at - 0.004) * 15.0) as u64;
+            match p.decide(f(n), f(n - 1), at, 1.0 / 60.0, 0.004, true, true) { Show::Made { t, .. } => { assert_eq!(t, 0.5); made += 1; } Show::Real(_) => real += 1, _ => {} }
+        }
+        assert!((290..310).contains(&real) && (290..310).contains(&made), "{real} {made}");
     }
 
     #[test]
@@ -865,12 +879,12 @@ mod tests {
     }
 
     #[test]
-    fn the_guard_helps_waits_and_steps_aside() {
+    fn the_guard_waits_or_makes_fewer_but_never_stops() {
         // At any speed it begins within two seconds and stays.
         for fps in [8.0, 15.0, 24.0, 29.0, 41.0, 52.0] {
             let mut g = Guard::default(); let mut on = vec![];
             for _ in 0..240 { let was = *on.last().unwrap_or(&false); on.push(g.update(fps, if was { 60.0 } else { fps }, was, 60.0)); }
-            assert!(on[3..].iter().all(|o| *o) && !g.costs, "{fps}");
+            assert!(on[3..].iter().all(|o| *o) && !g.light, "{fps}");
         }
         // A game that keeps up needs nothing, until it no longer does.
         let (mut g, mut on) = (Guard::default(), false);
@@ -878,14 +892,15 @@ mod tests {
         assert!(g.idle);
         for _ in 0..4 { on = g.update(44.0, 44.0, on, 60.0); }
         assert!(on && !g.idle);
-        // The screen shows less than the game draws alone: it leaves within seven seconds, tries
-        // again, ever more seldom, and returns to work if that is over.
+        // The chip has no room: it makes fewer pictures, looks for room again, ever more seldom, and
+        // never stops. Once there is room, it fills the screen again.
         let (mut g, mut on, mut log) = (Guard::default(), false, vec![]);
-        for i in 0..1700 { on = g.update(if on { 30.0 } else { 36.0 }, if on && i < 1000 { 33.0 } else if on { 60.0 } else { 36.0 }, on, 60.0); log.push(on); }
-        assert!(!log[14] && log[..1000].iter().filter(|o| **o).count() < 160 && log[1699], "{}", log[..1000].iter().filter(|o| **o).count());
+        for i in 0..1700 { let seen = if !on { 26.0 } else if i >= 1000 { 60.0 } else if g.light { 44.0 } else { 24.0 }; on = g.update(if on { 18.0 } else { 26.0 }, seen, on, 60.0); log.push((on, g.light)); }
+        assert!(log[3..].iter().all(|l| l.0), "it stopped");
+        assert!(log[10..1000].iter().filter(|l| l.1).count() > 880 && !log[1699].1, "{}", log[10..1000].iter().filter(|l| l.1).count());
         // Nothing is decided on a loading screen.
         let mut g = Guard::default();
         for _ in 0..100 { assert!(!g.update(0.0, 0.0, false, 60.0)); }
-        assert!(!g.costs && !g.idle);
+        assert!(!g.light && !g.idle);
     }
 }

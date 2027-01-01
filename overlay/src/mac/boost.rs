@@ -30,7 +30,7 @@ static HOOKED: AtomicBool = AtomicBool::new(false);
 static ARRIVED: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
 static CAPTURED: AtomicU32 = AtomicU32::new(0);
 static GUARD: Mutex<Option<Guard>> = Mutex::new(None);
-/// Frame Boost waits: the game keeps up by itself, or it took more than it gave.
+/// Frame Boost waits, because the game keeps up by itself.
 static RESTING: AtomicBool = AtomicBool::new(true);
 /// The upscaler found nothing to enlarge: the game draws all that the screen shows.
 static FULL: AtomicBool = AtomicBool::new(false);
@@ -67,7 +67,8 @@ pub fn upscaler() -> Upscaler {
     let from = SMALL.load(Relaxed);
     Upscaler::On { from: (from >> 32, from & 0xffff_ffff), to, clean: lock(&WORTH).as_ref().and_then(|w| w.settled()) }
 }
-static COSTS: AtomicBool = AtomicBool::new(false);
+/// The graphics chip is full: one made picture for each of the game's, not more.
+static LIGHT: AtomicBool = AtomicBool::new(false);
 static BROKEN: Mutex<Option<String>> = Mutex::new(None);
 static ASKED: Mutex<Option<f64>> = Mutex::new(None);
 
@@ -93,12 +94,11 @@ pub fn note_text() -> String {
     if !on && !sharp { return String::new(); }
     let what = if on { "Frame Boost" } else { "The upscaler" };
     if lock(&BROKEN).is_some() { return format!("{what} does not work in this game."); }
-    if on && COSTS.load(Relaxed) { return "Frame Boost is pausing: the graphics chip had no time for it. A smaller picture gives it some.".into(); }
     if on && IDLE.load(Relaxed) && !sharp { return "Frame Boost is waiting: the game keeps up with the screen by itself.".into(); }
     let waited = lock(&ASKED).is_some_and(|t| now() - t > 4.0);
     if CAPTURED.load(Relaxed) == 0 { return if waited { format!("{what} needs a restart, or Graphics set to DXMT.") } else { String::new() }; }
     if !on { return String::new(); }
-    if MAKING.load(Relaxed) { String::new() }
+    if MAKING.load(Relaxed) { if LIGHT.load(Relaxed) { "The graphics chip is full, so Frame Boost makes one picture for each of the game's. A smaller picture gives it room for more.".into() } else { String::new() } }
     else { "Frame Boost is waiting: the game keeps up by itself.".into() }
 }
 
@@ -333,12 +333,12 @@ pub fn start() {
 pub fn balance(game: f64) {
     let mut guard = lock(&GUARD);
     let guard = guard.get_or_insert_default();
-    if !boost_on() { *guard = Guard::default(); RESTING.store(true, Relaxed); COSTS.store(false, Relaxed); IDLE.store(false, Relaxed); return; }
+    if !boost_on() { *guard = Guard::default(); RESTING.store(true, Relaxed); LIGHT.store(false, Relaxed); IDLE.store(false, Relaxed); return; }
     if CAPTURED.load(Relaxed) == 0 && lock(&ASKED).is_none_or(|t| now() - t < 1.0) { return; }
     let run = guard.update(game, shown(), VISIBLE.load(Relaxed) && MAKING.load(Relaxed), 1.0 / super::ui::refresh_period());
     RESTING.store(!run, Relaxed);
     IDLE.store(guard.idle, Relaxed);
-    if COSTS.swap(guard.costs, Relaxed) != guard.costs && guard.costs { note("Frame Boost found no room on the graphics chip and paused"); }
+    if LIGHT.swap(guard.light, Relaxed) != guard.light { note(if guard.light { "Frame Boost makes fewer pictures: the graphics chip is full" } else { "Frame Boost fills every refresh again" }); }
 }
 
 /// Keeps the layer the size of the game's. Called twice a second.
@@ -460,6 +460,7 @@ impl Worker {
             let mut r = lock(&RING);
             let r = r.get_or_insert_default();
             let (newest, previous) = r.latest();
+            self.pacer.light = LIGHT.load(Relaxed);
             let d = self.pacer.decide(newest, previous, at, refresh, lead, boost_on() && !resting(), SHARP.load(Relaxed));
             MAKING.store(self.pacer.fills(), Relaxed);
             let mut using = vec![];
@@ -687,7 +688,7 @@ unsafe fn our_layer(game: &Obj, device: &AnyObject, size: (usize, usize), signal
     Ok(top)
 }
 
-const R8: usize = 10; const RG8: usize = 30; const RGBA16F: usize = 115; const RGBA32F: usize = 125;
+const R8: usize = 10; const RGBA8: usize = 70; const RG8: usize = 30; const RGBA16F: usize = 115; const RGBA32F: usize = 125;
 
 /// How much of what the upscaler's network adds goes into the picture, as bits; 0: not known yet.
 static STRENGTH: AtomicU32 = AtomicU32::new(0);
@@ -756,7 +757,7 @@ impl Tools {
             let list: Option<Retained<AnyObject>> = msg_send![&*d, colorAttachments];
             let list = list.ok_or("no attachments")?;
             let first: Option<Retained<AnyObject>> = msg_send![&*list, objectAtIndexedSubscript: 0usize];
-            let into = match kind(i) { Kind::Rest => R8, Kind::Luma => RG8, Kind::Motion => RGBA16F, Kind::Thought => RGBA16F, Kind::Gauge => RGBA32F, Kind::Color => format };
+            let into = match kind(i) { Kind::Rest => RGBA8, Kind::Luma => RG8, Kind::Motion => RGBA16F, Kind::Thought => RGBA16F, Kind::Gauge => RGBA32F, Kind::Color => format };
             let _: () = msg_send![&*first.ok_or("no attachment")?, setPixelFormat: into];
             if kind(i) == Kind::Thought {
                 let second: Option<Retained<AnyObject>> = msg_send![&*list, objectAtIndexedSubscript: 1usize];
@@ -836,7 +837,7 @@ impl Levels {
         let (mut luma, mut rest) = (vec![], vec![]);
         for _ in 0..SLOTS {
             luma.push(plan.levels.iter().map(|l| one(*l, RG8)).collect::<Option<Vec<_>>>()?);
-            rest.push(one(plan.input, R8)?);
+            rest.push(one(plan.rest_size(), RGBA8)?);
         }
         let mut motion = vec![];
         for level in 0..plan.levels.len() {

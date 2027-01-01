@@ -9,7 +9,7 @@
 set -u
 set -o pipefail
 
-VERSION="1.6.0"
+VERSION="1.6.1"
 
 # An app opened from Finder gets no language settings, and without them file
 # names with accents or non-Latin letters come out garbled.
@@ -597,6 +597,11 @@ two_ways() {
   [ "$(get "$1" mode auto)" = auto ] && [ "$(get "$1" auto)" = d3dmetal ] && [ "$(get "$1" api)" = dx12 ] &&
     { [ -n "$(engine_of "$(get "$1" path)")" ] || straight "$1"; }
 }
+apple_too() { # apple_too GAME: gives a game to Apple's engine, if that can run it
+  can_d3dmetal && [ "$(get "$1" arch)" = x64 ] || return 1
+  case "$(get "$1" api)" in dx12) put "$1" mode auto; put "$1" way dx12 ;; dx11|dx10) ;; *) return 1 ;; esac
+  [ "$(effective_mode "$1")" = d3dmetal ] || put "$1" mode d3dmetal
+}
 can_dx12() { # whether Winepress's engine drew the DirectX 12 scene right on this Mac
   local mark ours
   read -r mark ours _ 2>/dev/null < "$SPEED_DIR/dx12" || return 1
@@ -1073,11 +1078,14 @@ launch() {
   if [ -n "${GAME_ID:-}" ]; then
     # The menu inside the game asks for a restart or an end through this file.
     # Meanwhile this sees what the game is waiting for, for the menu and the app.
-    rm -f "${GAMES:?}/$GAME_ID/pid" "$GAMES/$GAME_ID/load" "$GAMES/$GAME_ID/load.mean" "$GAMES/$GAME_ID/waits" "$GAMES/$GAME_ID/drawn" "$GAMES/$GAME_ID/away" "$GAMES/$GAME_ID/upscaler" "$GAMES/$GAME_ID/stalls"
+    rm -f "${GAMES:?}/$GAME_ID/pid" "$GAMES/$GAME_ID/load" "$GAMES/$GAME_ID/load.mean" "$GAMES/$GAME_ID/waits" "$GAMES/$GAME_ID/drawn" "$GAMES/$GAME_ID/away" "$GAMES/$GAME_ID/upscaler" "$GAMES/$GAME_ID/stalls" "$GAMES/$GAME_ID/broken"
+    : > "$log"
     ( round=0; LOAD_SUM="0 0 0 0"
       while kill -0 $$ 2>/dev/null; do
         sleep 0.5; round=$(((round + 1) % 6))
         if [ $round -eq 0 ] && [ -s "$GAMES/$GAME_ID/pid" ]; then measure "$GAMES/$GAME_ID"; fi
+        # Metal ends a program that uses it wrongly, but Wine then hangs on a black screen for good.
+        if [ $round -eq 3 ] && tail -c 65536 "$log" 2>/dev/null | LC_ALL=C grep -a '^-\[.*failed assertion' | tail -1 | cut -c1-300 > "$GAMES/$GAME_ID/broken" && [ -s "$GAMES/$GAME_ID/broken" ]; then sleep 1; server "$bottle" -k; exit; fi
         if [ -e "$GAMES/$GAME_ID/away" ]; then wake_apps; elif [ -s "$GAMES/$GAME_ID/drawn" ]; then pause_apps; fi
         if [ -s "$GAMES/$GAME_ID/request" ]; then server "$bottle" -k; exit; fi
       done; wake_apps ) >/dev/null 2>&1 </dev/null &
@@ -1166,6 +1174,7 @@ cmd_play() {
     if [ -z "$TRIAL" ] && [ ! -s "$GAMES/$id/versus.result" ]; then rm -f "${GAMES:?}/$id/versus"; fi
     play_once "$id" "$plain" "$standard"; rc=$?
     took=$(($(date +%s) - started))
+    if [ -s "$GAMES/$id/broken" ]; then rc=134; else rm -f "${GAMES:?}/$id/broken"; fi
     if [ -s "$GAMES/$id/versus.next" ] && [ "$(get "$id" request)" != restart ]; then rm -f "${GAMES:?}/$id/versus.next"; fi # the player left instead
     if [ -s "$GAMES/$id/versus.next" ]; then # the first half is done
       remember_session "$id" "$started" $took
@@ -1179,6 +1188,11 @@ cmd_play() {
         put "$id" versus.result "$line 0 This game does not run with $(engine_name "$TRIAL"), so $(engine_name "$line") stays on."; rm -f "${GAMES:?}/$id/versus.used"
         versus_end "$id"; say "Starting it with $(engine_name "$line") again..."; continue
       fi
+    fi
+    # Whoever chose the engine: one that leaves the screen black is no use, so Apple's takes over.
+    if [ -z "$TRIAL" ] && [ -e "$GAMES/$id/broken" ] && { [ $took -lt 300 ] || [ ! -s "$GAMES/$id/drawn" ]; } && [ "$(effective_mode "$id")" = dxmt ] && [ -z "$(get "$id" request)" ] && apple_too "$id"; then
+      event "$id" note "The Winepress engine broke off in this game, so it uses Apple’s."
+      say "The Winepress engine broke off. Starting the game with Apple’s engine instead..."; continue
     fi
     if [ -f "$GAMES/$id/load.mean" ]; then mv -f "${GAMES:?}/$id/load.mean" "$GAMES/$id/load"; put "$id" load.mean "$(cat "$GAMES/$id/load")"; else rm -f "${GAMES:?}/$id/load"; fi
     # An engine that is new to DirectX 12 gets less trust: ten minutes instead of one.
@@ -1265,7 +1279,10 @@ diagnose() { # diagnose GAME CODE SECONDS
   report=$(find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -name '*.ips' -newer "$GAMES/$1/played" 2>/dev/null | grep -i wine | tail -1)
   rm -f "${GAMES:?}/$1/crash"
   if [ -n "$report" ]; then part=$(helper crash "$report" 2>/dev/null); put "$1" crash "$part"; fi
-  if [ -n "$(missing_components "$1")" ]; then why="A part from Microsoft is missing ($lib). Winepress can install it."
+  if [ -s "$GAMES/$1/broken" ]; then
+    text=$(sed -n 's/.*failed assertion `\(.*\)'"'"'.*/\1/p' "$GAMES/$1/broken" | head -1)
+    why="The graphics translator made a mistake after $(minutes "$3") and macOS stopped it${text:+ ($text)}. That is a fault in the engine, not in the game. Another graphics option may avoid it."
+  elif [ -n "$(missing_components "$1")" ]; then why="A part from Microsoft is missing ($lib). Winepress can install it."
   elif [ -n "$lib" ]; then why="The game’s own file $lib is missing. The download is probably incomplete, so download it again."
   elif has 'no space left on device|ENOSPC'; then why="Your Mac ran out of disk space."
   elif has 'EasyAntiCheat|BattlEye|vgk\.sys'; then why="The game’s anti-cheat does not allow anything but real Windows."
