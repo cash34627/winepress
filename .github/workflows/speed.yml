@@ -15,6 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-26, macos-15, macos-14]
+        suite: [speed]
+        include: [{os: macos-26-intel, suite: stress}]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -23,4 +25,4 @@ jobs:
           APP_TARGET=$(rustc -vV | awk '/^host/{print $2}') bash build.sh
       - run: |
           for a in arm64 x86_64; do clang++ -arch $a -std=c++20 -O1 -w -fobjc-arc test/native/probe.mm -o probe -framework Metal -framework Foundation; ./probe || true; done
-      - run: bash test/bench.sh out/Winepress.app speed
+      - run: bash test/bench.sh out/Winepress.app ${{ matrix.suite }}

@@ -21,13 +21,15 @@ echo "::group::Setup"; if ! wp setup; then
   ls "$HOME/Library/Logs/DiagnosticReports"; for f in $(ls -t "$HOME/Library/Logs/DiagnosticReports"/*.ips 2>/dev/null | head -2); do head -c 5000 "$f"; echo; done
   exit 1
 fi; echo "::endgroup::"
-echo "::group::Speed test"; [ "$suite" = features ] || wp speedtest; cp "$ROOT"/speedtest/*.log "$OUT/"; tail -n 5 "$ROOT"/speedtest/*.log; echo "::endgroup::"
+echo "::group::Speed test"; case $suite in features|stress) ;; *) wp speedtest ;; esac; cp "$ROOT"/speedtest/*.log "$OUT/"; tail -n 5 "$ROOT"/speedtest/*.log; echo "::endgroup::"
 if [ "$suite" = speed ]; then # only that, and what the engine's own halves say about each other
   grep -H . "$ROOT"/speedtest/{engine,dx12,result} 2>/dev/null; ls -la "$ROOT"/tools/metal/wine/x86_64-unix/
+fi
+if [ "$suite" = speed ] || [ "$suite" = stress ]; then
   # DirectX 12 from four threads at once, memory used twice, copies and sums beside the picture: every pixel is checked.
   mkdir -p "$HOME/Stress"; cp "$HERE/game/Stress12.exe" "$HOME/Stress/"; wp open "$HOME/Stress"; id=$(ls "$ROOT/games" | grep -i stress | head -1)
   wp set "$id" mode dxmt; wp set "$id" overlay off
-  for seed in 7 8; do wp set "$id" args "30 $seed"; wp play "$id" 2>&1 | tail -3; cat "$ROOT/games/$id/engine" 2>/dev/null; echo; grep -aE "GOOD|BAD|FAILED|err:  |warn:  " "$ROOT/logs/$id.log" | sort | uniq -c | sort -rn | head -12; echo "-- log"; grep -av "err:hid\|fixme" "$ROOT/logs/$id.log" | tail -25; done
+  for seed in 7 8; do wp set "$id" args "30 $seed"; wp play "$id" 2>&1 | tail -3; cat "$ROOT/games/$id/engine" 2>/dev/null; echo; grep -aE "GOOD|BAD|FAILED|err:  |warn:  " "$ROOT/logs/$id.log" | sort | uniq -c | sort -rn | head -12; echo "-- log"; cut -c1-300 "$ROOT/logs/$id.log" | grep -av "err:hid\|fixme" | tail -25; ls -t "$HOME/Library/Logs/DiagnosticReports" | head -3; done
   exit 0
 fi
 mkdir -p "$HOME/Bench"; cp "$HERE/game/Bench.exe" "$HOME/Bench/"
