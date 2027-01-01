@@ -1,0 +1,18 @@
+name: Which Macs answer
+on:
+  push:
+    branches: [probe]
+permissions:
+  contents: read
+jobs:
+  ask:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26, macos-latest, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - run: |
+          sw_vers; uname -m; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; /usr/bin/pgrep oahd || softwareupdate --install-rosetta --agree-to-license || true
+          printf '#import <Metal/Metal.h>\nint main(){id<MTLDevice> d=MTLCreateSystemDefaultDevice();printf("%%s\\n",d.name.UTF8String);for(int f=1001;f<1011;f++)printf("%%d:%%d ",f,[d supportsFamily:(MTLGPUFamily)f]);for(int f=5001;f<5003;f++)printf("%%d:%%d ",f,[d supportsFamily:(MTLGPUFamily)f]);printf("\\n");}' > p.m; clang p.m -o p -framework Metal -framework Foundation && ./p; clang -arch x86_64 p.m -o px -framework Metal -framework Foundation && arch -x86_64 ./px
