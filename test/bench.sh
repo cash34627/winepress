@@ -22,6 +22,9 @@ echo "::group::Setup"; if ! wp setup; then
   exit 1
 fi; echo "::endgroup::"
 echo "::group::Speed test"; [ "$suite" = features ] || wp speedtest; cp "$ROOT"/speedtest/*.log "$OUT/"; tail -n 5 "$ROOT"/speedtest/*.log; echo "::endgroup::"
+if [ "$suite" = speed ]; then # only that, and what the engine's own halves say about each other
+  grep -H . "$ROOT"/speedtest/{engine,dx12,result} 2>/dev/null; ls -la "$ROOT"/tools/metal/wine/x86_64-unix/; exit 0
+fi
 mkdir -p "$HOME/Bench"; cp "$HERE/game/Bench.exe" "$HOME/Bench/"
 wp open "$HOME/Bench" || exit 1
 [ -d "$G" ] || { ls "$ROOT/games"; exit 1; }

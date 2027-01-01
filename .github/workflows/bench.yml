@@ -1,7 +1,5 @@
 name: Mac benchmarks
-on:
-  push:
-    branches: [bench]
+on: # takes most of an hour, so only when asked to
   workflow_dispatch:
 permissions:
   contents: read

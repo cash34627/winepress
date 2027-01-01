@@ -642,7 +642,7 @@ function draw() {
   $('gName').textContent = g.name;
   $('gInfo').textContent = [API[g.api] || 'Graphics not detected', {x64: '64-bit', x86: '32-bit'}[g.arch], MODES[modeOf(g)], upscalerOf(g)[0]].filter(Boolean).join(' · ');
   const warning = g.anticheat ? g.anticheat + ' blocks this kind of software, so online play will most likely not work.'
-    : g.api === 'dx12' && !modes.includes('d3dmetal') ? 'DirectX 12 games need macOS 15 or newer.' : '';
+    : g.api === 'dx12' && !modes.includes('d3dmetal') && !info.twelve ? 'DirectX 12 games need macOS 15 or newer.' : '';
   $('gWarn').hidden = !warning; $('gWarnText').textContent = warning;
   $('gProblem').hidden = !g.problem || running.has(g.id); $('gProblemText').textContent = g.problem || '';
   $('play').disabled = running.has(g.id); $('playText').textContent = running.has(g.id) ? 'Running' : 'Play';

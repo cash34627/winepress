@@ -2385,7 +2385,7 @@ cmd_status() { # machine-readable, for the app
   engine_tested && tested=true
   can_d9vk && modes="d9vk $modes"
   can_d3dmetal && modes="d3dmetal $modes"
-  printf '{"version":"%s","ready":%s,"rosetta":%s,"modes":"%s","tested":%s,"engine":"%s","sizes":"%s"}\n' "$VERSION" "$ready" "$rosetta" "$modes" "$tested" "$(cut -d' ' -f1 "$SPEED_DIR/engine" 2>/dev/null)" "$(helper screen sizes 2>/dev/null)"
+  printf '{"version":"%s","ready":%s,"rosetta":%s,"modes":"%s","tested":%s,"twelve":%s,"engine":"%s","sizes":"%s"}\n' "$VERSION" "$ready" "$rosetta" "$modes" "$tested" "$(if can_dx12; then echo true; else echo false; fi)" "$(cut -d' ' -f1 "$SPEED_DIR/engine" 2>/dev/null)" "$(helper screen sizes 2>/dev/null)"
 }
 
 cmd_icon() { # the game's own icon, as text for the app

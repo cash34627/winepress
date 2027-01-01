@@ -1,0 +1,24 @@
+name: Speed test on a Mac
+on:
+  push:
+    branches: [bench]
+    paths: ['engine/**', 'speedtest/**', 'winepress', 'test/bench.sh', '.github/workflows/speed.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: speed
+  cancel-in-progress: true
+jobs:
+  speed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          APP_TARGET=$(rustc -vV | awk '/^host/{print $2}') bash build.sh
+      - run: bash test/bench.sh out/Winepress.app speed
