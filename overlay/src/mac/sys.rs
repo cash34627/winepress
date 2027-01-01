@@ -52,7 +52,7 @@ pub fn text_of(o: &AnyObject) -> String {
     }
 }
 
-unsafe fn look<T: Copy>(name: &CStr) -> Option<T> {
+pub unsafe fn look<T: Copy>(name: &CStr) -> Option<T> {
     let p = libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr());
     if p.is_null() { None } else { Some(std::mem::transmute_copy::<*mut c_void, T>(&p)) }
 }

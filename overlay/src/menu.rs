@@ -14,7 +14,7 @@ pub enum Row {
 
 /// Settings that take effect while the game runs.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub struct Live { pub boost: bool, pub sharp: bool, pub limit: f64, pub fps: bool, pub quick: u8, pub free: bool }
+pub struct Live { pub boost: bool, pub sharp: bool, pub raise: bool, pub limit: f64, pub fps: bool, pub quick: u8, pub free: bool }
 
 const COMPARE: &str = "Compare engines here";
 
@@ -39,6 +39,7 @@ pub fn live(folder: &Path) -> Live {
         // "early" was a second way, up to 1.4
         boost: matches!(read(folder, "boost").as_str(), "on" | "early"),
         sharp: read(folder, "sharp") == "on",
+        raise: read(folder, "hdr") == "all",
         limit: read(folder, "limit").parse().unwrap_or(0.0),
         fps: read(folder, "fps") == "on",
         quick: match read(folder, "quick").as_str() { "off" => 0, "max" => 2, _ => 1 },
@@ -88,6 +89,7 @@ impl Menu {
         rows.push(Row::Heading("Smoother and sharper"));
         rows.push(Row::Setting { key: "boost", label: "Frame Boost", choices: on_off(), live: true });
         rows.push(Row::Setting { key: "sharp", label: "Winepress upscaler", choices: on_off(), live: true });
+        rows.push(Row::Setting { key: "hdr", label: "HDR", choices: choices(&[("on", "If the game has it"), ("all", "In every game"), ("off", "Off after a restart")]), live: true });
         rows.push(Row::Heading(""));
         rows.push(Row::Button { label: "Take a report", act: Act::Report });
         rows.push(Row::Button { label: "Restart game", act: Act::Restart });

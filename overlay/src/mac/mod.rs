@@ -47,7 +47,7 @@ fn holds() -> bool { QUICK.load(Relaxed) != 0 && SETUP.get().is_some_and(|s| s.m
 
 fn boost_on() -> bool { BOOST.load(Relaxed) && !versus::running() }
 /// Whether the game's pictures are needed.
-fn wanted() -> bool { SHARP.load(Relaxed) || (boost_on() && !boost::resting()) }
+fn wanted() -> bool { SHARP.load(Relaxed) || boost::raising() || (boost_on() && !boost::resting()) }
 
 /// A panic elsewhere must not take the game along.
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
@@ -206,12 +206,12 @@ fn apply_settings() -> crate::menu::Live {
     let quick = QUICK.swap(live.quick, Relaxed) != live.quick;
     if quick { if let Some(h) = lock(&HOLD.0).as_mut() { h.forget(); } }
     let changed = (BOOST.swap(live.boost, Relaxed) != live.boost)
-        | (SHARP.swap(live.sharp, Relaxed) != live.sharp)
+        | (SHARP.swap(live.sharp, Relaxed) != live.sharp) | boost::raise(live.raise)
         | quick
         | (FREE.swap(live.free, Relaxed) != live.free)
         | (LIMIT.swap(live.limit.to_bits(), Relaxed) != live.limit.to_bits());
     if changed { if let Some(m) = lock(&GAME).as_mut() { m.restart(); } }
-    if live.boost || live.sharp { boost::start(); }
+    if live.boost || live.sharp || live.raise { boost::start(); }
     live
 }
 
@@ -293,7 +293,17 @@ fn trace(game: f64) {
     }
 }
 
-/// How fast the screen refreshes. Only the main thread may ask.
+/// How many times brighter than the white of plain pictures the screen can be: right now, and at best.
+static HEADROOM: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+fn headroom() -> (f64, f64) {
+    // For trying it out on a screen that has none.
+    static SET: OnceLock<Option<f64>> = OnceLock::new();
+    if let Some(h) = SET.get_or_init(|| std::env::var("WINEPRESS_HEADROOM").ok()?.parse().ok()) { return (*h, *h); }
+    let v = |i: usize| f64::from_bits(HEADROOM[i].load(Relaxed)).max(1.0);
+    (v(0), v(1))
+}
+
+/// How fast the screen refreshes, and how bright it gets. Only the main thread may ask.
 fn update_screen() {
     unsafe {
         let screen: Option<Retained<AnyObject>> = msg_send![class!(NSScreen), mainScreen];
@@ -302,6 +312,8 @@ fn update_screen() {
             if (24..=500).contains(&hz) { HZ.store(hz as u64, Relaxed); }
             let scale: f64 = msg_send![&*s, backingScaleFactor];
             if (1.0..=4.0).contains(&scale) { SCALE.store(scale.to_bits(), Relaxed); }
+            let (now, best): (f64, f64) = (msg_send![&*s, maximumExtendedDynamicRangeColorComponentValue], msg_send![&*s, maximumPotentialExtendedDynamicRangeColorComponentValue]);
+            HEADROOM[0].store(now.to_bits(), Relaxed); HEADROOM[1].store(best.to_bits(), Relaxed);
         }
     }
 }

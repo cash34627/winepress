@@ -16,7 +16,7 @@ for a in $arches; do
   for how in "${@:-20 12}"; do
     d=$PWD/results/glass/$a-${how// /-}; mkdir -p "$d"; printf '\n### %s, %s\n\n' "$a" "$how" | tee -a results/glass.md
     # shellcheck disable=SC2086 # two numbers
-    WINEPRESS_TRACE=1 WINEPRESS_GAME=$d WINEPRESS_MODE=${GLASS_MODE:-dxmt} WINEPRESS_MODES="dxmt d3dmetal" WINEPRESS_VERSUS="dxmt d3dmetal" WINEPRESS_SIZES="faster=1280x800 normal=1440x900" WINEPRESS_SETUP=dxmt.normal.off.plain \
+    WINEPRESS_TRACE=1 WINEPRESS_GAME=$d WINEPRESS_MODE=${GLASS_MODE:-dxmt} WINEPRESS_MODES="dxmt d3dmetal" WINEPRESS_VERSUS="dxmt d3dmetal" WINEPRESS_SIZES="faster=1280x800 normal=1440x900" WINEPRESS_SETUP=dxmt.normal.off.plain WINEPRESS_HEADROOM=2 \
       results/glass/wineglass-$a "$PWD/overlay/target/$t-apple-darwin/release/libwinepress_overlay.dylib" "$d" $how 2>&1 | tee -a results/glass.md
     [ "${PIPESTATUS[0]}" -eq 0 ] || rc=1
   done

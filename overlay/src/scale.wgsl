@@ -1,55 +1,22 @@
-// Winepress's own way to enlarge a picture. What a pixel between others should look like
-// was learned from photographs and drawn scenes (see test/learn): for every direction,
-// strength and clearness of an edge there is a filter of 4x4 pixels, which also undoes
-// some of the blur that games leave.
+// Winepress's own way to enlarge a picture. A small network, trained on photographs and drawn
+// scenes that were made small and soft the way games' pictures are (see look.wgsl and
+// test/learn), says how bright each quarter of a pixel really is, compared with what the
+// graphics chip makes of it by plain blending. "look1" and so on work at the game's size.
 
-// For each of the game's pixels: its brightness, and which of the filters suits it.
-@fragment fn sense(in: Out) -> @location(0) vec4f {
-    let last = vec2i(p.size) - 1;
-    let o = vec2i(in.uv * p.size);
-    var l: array<f32, 9>;
-    for (var i = 0; i < 9; i++) { l[i] = light(textureLoad(cur, clamp(o + vec2i(i % 3 - 1, i / 3 - 1), vec2i(0), last), 0).rgb); }
-    var s = vec3f(0.0);
-    for (var i = 0; i < 4; i++) {
-        let k = i % 2 + 3 * (i / 2);
-        let g = 0.5 * vec2f(l[k + 1] + l[k + 4] - l[k] - l[k + 3], l[k + 3] + l[k + 4] - l[k] - l[k + 1]);
-        s += vec3f(g.x * g.x, g.x * g.y, g.y * g.y);
-    }
-    let half_ = (s.x + s.z) * 0.5;
-    let d = sqrt((s.x - s.z) * (s.x - s.z) * 0.25 + s.y * s.y);
-    let along = sqrt(half_ + d); let across = sqrt(max(half_ - d, 0.0));
-    var angle = 0.0;
-    if (d > 1e-9) { angle = atan2(2.0 * s.y, s.x - s.z) * 0.5; }
-    if (angle < 0.0) { angle += 3.14159265; }
-    let way = min(i32(angle * (12.0 / 3.14159265)), 11);
-    let clear = (along - across) / (along + across + 1e-5);
-    let strong = select(select(select(3, 2, along < 0.1), 1, along < 0.035), 0, along < 0.012);
-    return vec4f(l[4], f32((way * 4 + strong) * 3 + select(select(2, 1, clear < 0.5), 0, clear < 0.25)), 0.0, 1.0);
+// "cur" is the picture, "prev" what the network found: a value for each quarter of a pixel.
+fn quarter(q: vec2i) -> f32 {
+    let at = clamp(q, vec2i(0), vec2i(p.size) * 2 - 1);
+    return textureLoad(prev, at / 2, 0)[(at.y % 2) * 2 + at.x % 2];
 }
-
-// "cur" is the picture, "prev" what "sense" made of it, and "motion" holds the filters:
-// one row for each, with 17x17 places between two pixels, four values to a texel.
 @fragment fn enlarge(in: Out) -> @location(0) vec4f {
-    let at = in.uv * p.size - 0.5;
-    let o = floor(at);
-    let f = at - o;
-    let row = i32(textureLoad(prev, clamp(vec2i(in.uv * p.size), vec2i(0), vec2i(p.size) - 1), 0).g + 0.5);
-    let spot = vec2i(f * 16.0 + 0.5);
-    let first = (spot.y * 17 + spot.x) * 4;
-    let a = textureGather(0, prev, smp, o / p.size);
-    let b = textureGather(0, prev, smp, (o + vec2f(2.0, 0.0)) / p.size);
-    let c = textureGather(0, prev, smp, (o + vec2f(0.0, 2.0)) / p.size);
-    let d = textureGather(0, prev, smp, (o + 2.0) / p.size);
-    // Gathered counterclockwise from the lower left. In the middle are a.y, b.x, c.z and d.w.
-    let plain = mix(mix(a.y, b.x, f.x), mix(c.z, d.w, f.x), f.y);
-    let w0 = textureLoad(motion, vec2i(first, row), 0);
-    let w1 = textureLoad(motion, vec2i(first + 1, row), 0);
-    let w2 = textureLoad(motion, vec2i(first + 2, row), 0);
-    let w3 = textureLoad(motion, vec2i(first + 3, row), 0);
-    let more = dot(w0, vec4f(a.wz, b.wz) - plain) + dot(w1, vec4f(a.xy, b.xy) - plain) + dot(w2, vec4f(c.wz, d.wz) - plain) + dot(w3, vec4f(c.xy, d.xy) - plain);
-    let low = min(min(min(a, b), min(c, d)) , vec4f(plain)); let high = max(max(max(a, b), max(c, d)), vec4f(plain));
-    let made = clamp(plain + more, min(min(low.x, low.y), min(low.z, low.w)), max(max(high.x, high.y), max(high.z, high.w)));
-    return vec4f(textureSampleLevel(cur, smp, in.uv, 0.0).rgb + made - plain, 1.0);
+    let c = textureSampleLevel(cur, smp, in.uv, 0.0).rgb;
+    // Twice the size is the usual case: each of the screen's pixels is one of those quarters.
+    let at = in.uv * p.size * 2.0 - 0.5;
+    let whole_ = floor(at + 0.5);
+    if (p.t > 1.5) { return vec4f(c + quarter(vec2i(whole_)), 1.0); }
+    let o = floor(at); let f = at - o; let k = vec2i(o);
+    let more = mix(mix(quarter(k), quarter(k + vec2i(1, 0)), f.x), mix(quarter(k + vec2i(0, 1)), quarter(k + 1), f.x), f.y);
+    return vec4f(c + more, 1.0);
 }
 
 // The sharpening in here is a port of a step of AMD FidelityFX Super Resolution 1.0
@@ -110,3 +77,25 @@
     return vec4f((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 1.0);
 }
 fn differ(x: vec3f, y: vec3f) -> f32 { let q = x - y; return dot(q, q); }
+
+// Pictures with more light than a plain screen shows. All other steps expect values the way
+// the eye sees them, so this one comes first where it is needed: a game's linear light
+// ("t" is 0) gets the curve of plain pictures, continued above 1. A plain picture ("t" is 1)
+// gets its brightest parts raised, up to "sharp" times the white of a plain one; whatever
+// is darker than they are stays as it is.
+fn curve(c: vec3f) -> vec3f {
+    let a = abs(c);
+    return sign(c) * select(1.055 * pow(a, vec3f(1.0 / 2.4)) - 0.055, a * 12.92, a <= vec3f(0.0031308));
+}
+fn linear(c: vec3f) -> vec3f { return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045)); }
+const KNEE = 0.45;
+@fragment fn lift(in: Out) -> @location(0) vec4f {
+    let c = textureLoad(cur, vec2i(in.pos.xy), 0).rgb;
+    if (p.t < 0.5) { return vec4f(curve(clamp(c, vec3f(-0.5), vec3f(125.0))), 1.0); }
+    let l = linear(c);
+    // The brightest color decides, so that no color changes its tone. White text on plain
+    // ground counts as well, so the rise is gentle until shortly before the end.
+    let most = max(l.r, max(l.g, l.b));
+    let x = max(most - KNEE, 0.0) / (1.0 - KNEE);
+    return vec4f(curve(l * (1.0 + (p.sharp - 1.0) * x * x)), 1.0);
+}

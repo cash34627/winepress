@@ -2,7 +2,7 @@
 use naga::{back::msl, front::wgsl, valid};
 
 fn main() {
-    let source: String = ["src/flow.wgsl", "src/scale.wgsl"].iter().map(|f| { println!("cargo:rerun-if-changed={f}"); std::fs::read_to_string(f).unwrap() }).collect();
+    let source: String = ["src/flow.wgsl", "src/scale.wgsl", "src/look.wgsl"].iter().map(|f| { println!("cargo:rerun-if-changed={f}"); std::fs::read_to_string(f).unwrap() }).collect();
     let module = wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
     let info = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::empty()).validate(&module).unwrap();
     let mut resources = msl::EntryPointResources::default();

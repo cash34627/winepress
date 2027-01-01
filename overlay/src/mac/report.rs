@@ -403,7 +403,9 @@ unsafe fn write_down(mut r: Record) -> String {
         let (size, f, count, sync, scale): (Size, usize, usize, bool, f64) = (msg_send![&*layer, drawableSize], msg_send![&*layer, pixelFormat], msg_send![&*layer, maximumDrawableCount], msg_send![&*layer, displaySyncEnabled], msg_send![&*layer, contentsScale]);
         say(format!("The game's layer: {:.0}×{:.0} {}, {count} pictures, waits for the screen: {sync}, scale {scale}", size.w, size.h, format(f)));
     }
-    say(format!("Screen: {} Hz, {} pixels per point", HZ.load(Relaxed), f64::from_bits(SCALE.load(Relaxed))));
+    let (light, best) = super::headroom();
+    say(format!("Screen: {} Hz, {} pixels per point, HDR up to {light:.1} times plain white now and {best:.1} at best", HZ.load(Relaxed), f64::from_bits(SCALE.load(Relaxed))));
+    say(format!("HDR: {}", ["no", "the game's own", "made by Winepress"][boost::hdr().min(2) as usize]));
 
     say("\n-- Engine".into());
     say(format!("{}; this start: {}; sizes: {}", s.mode, s.setup, s.sizes));
@@ -431,7 +433,7 @@ unsafe fn write_down(mut r: Record) -> String {
     }
 
     say("\n-- Settings".into());
-    const KEYS: [&str; 27] = ["api", "arch", "mode", "auto", "way", "engine", "plan.level", "pilot", "speed", "pixels", "boost", "sharp", "quick", "smooth", "lean", "sync", "limit", "fps", "button", "hud", "dxr", "metalfx", "cause", "load.mean", "waits", "drawn", "args"];
+    const KEYS: [&str; 28] = ["api", "arch", "mode", "auto", "way", "engine", "plan.level", "pilot", "speed", "pixels", "boost", "sharp", "hdr", "quick", "smooth", "lean", "sync", "limit", "fps", "button", "hud", "dxr", "metalfx", "cause", "load.mean", "waits", "drawn", "args"];
     say(KEYS.iter().filter_map(|k| { let v = read(k); (!v.is_empty()).then(|| format!("{k}={v}")) }).collect::<Vec<_>>().join("  "));
     if let Some((typical, low, seconds)) = lock(&GAME).as_ref().and_then(crate::pace::Meter::summary) { say(format!("This session so far: typically {typical:.0} FPS, slower moments {low:.0}, over {seconds} seconds")); }
     if let Ok(dir) = std::fs::read_dir(s.folder.join("results")) {

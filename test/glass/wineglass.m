@@ -74,6 +74,38 @@ static void delay(const char *name, double cpu, double settling, double lasting)
   printf("| %s | %.0f | %.1f | %.1f |\n", name, cpu, n / (CACurrentMediaTime() - start), counted ? behind / counted * 1e3 : 0); fflush(stdout);
 }
 
+// What Winepress's own layer is like now, and a word on whether that is right.
+static BOOL top(const char *what, NSUInteger format, NSString *space, BOOL bright) {
+  for (CALayer *l in layer.sublayers.copy) { if (![l isKindOfClass:CAMetalLayer.class]) continue;
+    CAMetalLayer *m = (CAMetalLayer *)l; NSString *has = m.colorspace ? (__bridge_transfer NSString *)CGColorSpaceCopyName(m.colorspace) : @"none";
+    BOOL good = !m.hidden && m.pixelFormat == format && m.wantsExtendedDynamicRangeContent == bright && [has isEqualToString:space];
+    printf("%s %s: %s, format %lu, %s, bright %d, %.0f x %.0f\n", good ? "ok  " : "BAD ", what, m.hidden ? "hidden" : "shown", (unsigned long)m.pixelFormat, has.UTF8String, m.wantsExtendedDynamicRangeContent, m.drawableSize.width, m.drawableSize.height); fflush(stdout); return good; }
+  printf("BAD  %s: no layer of Winepress's\n", what); fflush(stdout); return NO;
+}
+// Every kind of picture with more light than a plain one, and a plain one that gets more.
+static void hdr(MTLRenderPipelineDescriptor *d, id<MTLLibrary> lib) {
+  puts("\n| Phase | Drawn | Game | On screen | Waiting ms | Our picture ms | of that drawing | Size | Half seconds |\n|---|---|---|---|---|---|---|---|---|");
+  id<MTLRenderPipelineState> was = drawing; d.vertexFunction = [lib newFunctionWithName:@"v"]; d.fragmentFunction = [lib newFunctionWithName:@"f"];
+  struct { const char *name; NSUInteger format; CFStringRef space; NSUInteger to; CFStringRef into; BOOL bright; } kinds[] = {
+    {"linear light", 115, kCGColorSpaceExtendedLinearSRGB, 115, kCGColorSpaceExtendedSRGB, YES},
+    {"PQ", 90, kCGColorSpaceITUR_2100_PQ, 90, kCGColorSpaceITUR_2100_PQ, YES},
+    {"plain made brighter", 80, kCGColorSpaceSRGB, 115, kCGColorSpaceExtendedSRGB, NO},
+    {"plain left alone", 80, kCGColorSpaceSRGB, 80, kCGColorSpaceSRGB, NO} };
+  for (int k = 0; k < 4; k++) {
+    d.colorAttachments[0].pixelFormat = kinds[k].format; drawing = [device newRenderPipelineStateWithDescriptor:d error:nil];
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kinds[k].space);
+    layer.pixelFormat = kinds[k].format; layer.colorspace = space; layer.wantsExtendedDynamicRangeContent = kinds[k].bright; layer.drawableSize = CGSizeMake(800, 500); CGColorSpaceRelease(space);
+    put(@"hdr", k == 2 ? @"all" : @"on");
+    for (int way = k == 2 ? 0 : 1; way < 4; way++) { // alone, upscaler, Frame Boost, both
+      put(@"sharp", way & 1 ? @"on" : @"off"); put(@"boost", way & 2 ? @"on" : @"off");
+      if (way & 2) thinking = 0.03; else thinking = 0;
+      char name[80]; snprintf(name, sizeof name, "%s, %s", kinds[k].name, (const char *[]){"alone", "upscaler", "Frame Boost", "both"}[way]);
+      phase(name, 5); top(name, kinds[k].to, (__bridge NSString *)kinds[k].into, kinds[k].bright || k == 2);
+    }
+  }
+  thinking = 0; put(@"sharp", @"off"); put(@"boost", @"off"); put(@"hdr", @"on"); drawing = was; layer.pixelFormat = MTLPixelFormatBGRA8Unorm; layer.wantsExtendedDynamicRangeContent = NO; sleep(1);
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool {
     if (argc < 5) return 2;
@@ -135,6 +167,7 @@ int main(int argc, char **argv) {
       // One half of a comparison: nothing may hold the game back while it measures.
       put(@"boost", @"on"); put(@"limit", @"30"); sleep(1); put(@"compare", @"1"); t0 = CACurrentMediaTime(); while (CACurrentMediaTime() - t0 < 3.5) frame(CACurrentMediaTime(), YES);
       phase("comparing", 8); put(@"limit", @"0"); put(@"boost", @"off"); t0 = CACurrentMediaTime(); while (CACurrentMediaTime() - t0 < 6) frame(CACurrentMediaTime(), YES);
+      if (passes > 1) hdr(d, lib);
       for (NSString *f in @[@"versus", @"versus.next", @"request", @"stalls", @"report.txt"]) printf("\n--- %s\n%s\n", f.UTF8String, [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:f] encoding:NSUTF8StringEncoding error:nil].UTF8String ?: "MISSING");
       puts(""); NSString *log = [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:@"overlay.log"] encoding:NSUTF8StringEncoding error:nil];
       printf("%s", log.UTF8String ?: "no notes\n"); fflush(stdout); _exit(0);
