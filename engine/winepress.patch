@@ -1,6 +1,6 @@
 diff -ruN a/src/airconv/airconv_public.h b/src/airconv/airconv_public.h
 --- a/src/airconv/airconv_public.h	2026-12-31 03:35:06.347416660 +0000
-+++ b/src/airconv/airconv_public.h	2027-01-01 05:57:33.557699692 +0000
++++ b/src/airconv/airconv_public.h	2027-01-01 07:57:00.077968968 +0000
 @@ -5,7 +5,7 @@
  #ifndef __AIRCONV_H
  #define __AIRCONV_H
@@ -36,7 +36,7 @@ diff -ruN a/src/airconv/airconv_public.h b/src/airconv/airconv_public.h
  struct SM50_SHADER_COMMON_DATA {
 diff -ruN a/src/airconv/dxbc_converter.cpp b/src/airconv/dxbc_converter.cpp
 --- a/src/airconv/dxbc_converter.cpp	2026-12-31 03:35:06.347416660 +0000
-+++ b/src/airconv/dxbc_converter.cpp	2027-01-01 05:57:33.558550846 +0000
++++ b/src/airconv/dxbc_converter.cpp	2027-01-01 07:57:00.082474258 +0000
 @@ -387,6 +387,7 @@
        {
            .sampleNaNToZero = bool(shader_flags & SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO),
@@ -71,7 +71,7 @@ diff -ruN a/src/airconv/dxbc_converter.cpp b/src/airconv/dxbc_converter.cpp
      pRefl->ArgumentBufferBindIndex =
 diff -ruN a/src/airconv/dxbc_converter.hpp b/src/airconv/dxbc_converter.hpp
 --- a/src/airconv/dxbc_converter.hpp	2026-12-31 03:35:06.347416660 +0000
-+++ b/src/airconv/dxbc_converter.hpp	2027-01-01 05:57:33.557906339 +0000
++++ b/src/airconv/dxbc_converter.hpp	2027-01-01 07:57:00.079113120 +0000
 @@ -480,4 +480,20 @@
    return false;
  }
@@ -95,7 +95,7 @@ diff -ruN a/src/airconv/dxbc_converter.hpp b/src/airconv/dxbc_converter.hpp
  } // namespace dxmt::dxbc
 diff -ruN a/src/airconv/dxbc_converter_gs.cpp b/src/airconv/dxbc_converter_gs.cpp
 --- a/src/airconv/dxbc_converter_gs.cpp	2026-12-31 03:35:06.347416660 +0000
-+++ b/src/airconv/dxbc_converter_gs.cpp	2027-01-01 05:57:33.558578375 +0000
++++ b/src/airconv/dxbc_converter_gs.cpp	2027-01-01 07:57:00.082618743 +0000
 @@ -180,6 +180,7 @@
        {
            .sampleNaNToZero = bool(shader_flags & SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO),
@@ -114,7 +114,7 @@ diff -ruN a/src/airconv/dxbc_converter_gs.cpp b/src/airconv/dxbc_converter_gs.cp
    );
 diff -ruN a/src/airconv/dxbc_converter_ts.cpp b/src/airconv/dxbc_converter_ts.cpp
 --- a/src/airconv/dxbc_converter_ts.cpp	2026-12-31 03:35:06.347416660 +0000
-+++ b/src/airconv/dxbc_converter_ts.cpp	2027-01-01 05:57:33.558598662 +0000
++++ b/src/airconv/dxbc_converter_ts.cpp	2027-01-01 07:57:00.082748083 +0000
 @@ -330,6 +330,7 @@
        {
            .sampleNaNToZero = bool(shader_flags & SM50_SHADER_FLAG_SAMPLE_NAN_TO_ZERO),
@@ -133,7 +133,7 @@ diff -ruN a/src/airconv/dxbc_converter_ts.cpp b/src/airconv/dxbc_converter_ts.cp
    );
 diff -ruN a/src/airconv/dxbc_instructions.cpp b/src/airconv/dxbc_instructions.cpp
 --- a/src/airconv/dxbc_instructions.cpp	2026-12-31 03:35:06.347416660 +0000
-+++ b/src/airconv/dxbc_instructions.cpp	2027-01-01 05:57:33.558622442 +0000
++++ b/src/airconv/dxbc_instructions.cpp	2027-01-01 07:57:00.082894107 +0000
 @@ -188,10 +188,9 @@
        .w = (uint8_t)O.m_ComponentName,
      };
@@ -149,7 +149,7 @@ diff -ruN a/src/airconv/dxbc_instructions.cpp b/src/airconv/dxbc_instructions.cp
  }
 diff -ruN a/src/airconv/dxil_converter.cpp b/src/airconv/dxil_converter.cpp
 --- a/src/airconv/dxil_converter.cpp	2026-12-31 03:35:06.347416660 +0000
-+++ b/src/airconv/dxil_converter.cpp	2027-01-01 05:57:33.558008578 +0000
++++ b/src/airconv/dxil_converter.cpp	2027-01-01 07:57:00.079817505 +0000
 @@ -1205,6 +1205,7 @@
  
    if (pRefl) {
@@ -160,7 +160,7 @@ diff -ruN a/src/airconv/dxil_converter.cpp b/src/airconv/dxil_converter.cpp
      pRefl->NumOutputElement = shader->max_output_register;
 diff -ruN a/src/airconv/nt/air_builder.cpp b/src/airconv/nt/air_builder.cpp
 --- a/src/airconv/nt/air_builder.cpp	2026-12-31 03:35:06.347416660 +0000
-+++ b/src/airconv/nt/air_builder.cpp	2027-01-01 05:57:33.558144252 +0000
++++ b/src/airconv/nt/air_builder.cpp	2027-01-01 07:57:00.080460766 +0000
 @@ -20,7 +20,9 @@
    bool is_mipmaped;
  };
@@ -480,7 +480,7 @@ diff -ruN a/src/airconv/nt/air_builder.cpp b/src/airconv/nt/air_builder.cpp
    return builder.CreateSelect(ValidPos, Pos, PosClipped);
 diff -ruN a/src/airconv/nt/air_builder.hpp b/src/airconv/nt/air_builder.hpp
 --- a/src/airconv/nt/air_builder.hpp	2026-12-31 03:35:06.350970592 +0000
-+++ b/src/airconv/nt/air_builder.hpp	2027-01-01 05:57:33.558303795 +0000
++++ b/src/airconv/nt/air_builder.hpp	2027-01-01 07:57:00.081313091 +0000
 @@ -109,8 +109,11 @@
  public:
    bool sampleNaNToZero = false;
@@ -546,7 +546,7 @@ diff -ruN a/src/airconv/nt/air_builder.hpp b/src/airconv/nt/air_builder.hpp
        return getInt(ImmOffset[0]);
 diff -ruN a/src/airconv/nt/air_vertex_puller.cpp b/src/airconv/nt/air_vertex_puller.cpp
 --- a/src/airconv/nt/air_vertex_puller.cpp	2026-12-31 03:35:06.350970592 +0000
-+++ b/src/airconv/nt/air_vertex_puller.cpp	2027-01-01 05:57:33.558194170 +0000
++++ b/src/airconv/nt/air_vertex_puller.cpp	2027-01-01 07:57:00.080619977 +0000
 @@ -30,24 +30,19 @@
  VertexPuller::PullVec4(MTLVertexFormat format, llvm::Value *BaseAddress, llvm::Value *ByteOffset) {
    using namespace llvm;
@@ -587,7 +587,7 @@ diff -ruN a/src/airconv/nt/air_vertex_puller.cpp b/src/airconv/nt/air_vertex_pul
  llvm::Value *
 diff -ruN a/src/airconv/nt/dxbc_converter_base.cpp b/src/airconv/nt/dxbc_converter_base.cpp
 --- a/src/airconv/nt/dxbc_converter_base.cpp	2026-12-31 03:35:06.350970592 +0000
-+++ b/src/airconv/nt/dxbc_converter_base.cpp	2027-01-01 05:57:33.558318732 +0000
++++ b/src/airconv/nt/dxbc_converter_base.cpp	2027-01-01 07:57:00.081431548 +0000
 @@ -1259,22 +1259,27 @@
        StoreOperand(bin.dst_low, ir.CreateMul(Src0Lo, Src1Lo));
      break;
@@ -776,7 +776,7 @@ diff -ruN a/src/airconv/nt/dxbc_converter_base.cpp b/src/airconv/nt/dxbc_convert
    auto Addr = ir.CreateGEP(ir.getInt32Ty(), Buffer.Pointer, {Index});
 diff -ruN a/src/airconv/nt/dxbc_converter_base.hpp b/src/airconv/nt/dxbc_converter_base.hpp
 --- a/src/airconv/nt/dxbc_converter_base.hpp	2026-12-31 03:35:06.350970592 +0000
-+++ b/src/airconv/nt/dxbc_converter_base.hpp	2027-01-01 05:57:33.558229401 +0000
++++ b/src/airconv/nt/dxbc_converter_base.hpp	2027-01-01 07:57:00.080828677 +0000
 @@ -499,6 +499,8 @@
  
    llvm::Value * CreateGEPInt32WithBoundCheck(BufferResourceHandle &Buffer, llvm::Value* Index);
@@ -788,7 +788,7 @@ diff -ruN a/src/airconv/nt/dxbc_converter_base.hpp b/src/airconv/nt/dxbc_convert
    [[nodiscard]]
 diff -ruN a/src/airconv/nt/dxil_converter_base.cpp b/src/airconv/nt/dxil_converter_base.cpp
 --- a/src/airconv/nt/dxil_converter_base.cpp	2026-12-31 03:35:06.350970592 +0000
-+++ b/src/airconv/nt/dxil_converter_base.cpp	2027-01-01 05:57:33.558357359 +0000
++++ b/src/airconv/nt/dxil_converter_base.cpp	2027-01-01 07:57:00.081564929 +0000
 @@ -425,6 +425,17 @@
    return llvm::Error::success();
  }
@@ -1034,7 +1034,7 @@ diff -ruN a/src/airconv/nt/dxil_converter_base.cpp b/src/airconv/nt/dxil_convert
    case kOpUMul: {
 diff -ruN a/src/airconv/nt/dxil_converter_base.hpp b/src/airconv/nt/dxil_converter_base.hpp
 --- a/src/airconv/nt/dxil_converter_base.hpp	2026-12-31 03:35:06.350970592 +0000
-+++ b/src/airconv/nt/dxil_converter_base.hpp	2027-01-01 05:57:33.558292382 +0000
++++ b/src/airconv/nt/dxil_converter_base.hpp	2027-01-01 07:57:00.081192347 +0000
 @@ -75,6 +75,7 @@
    llvm::Value *CreateGEPInt32WithBoundCheck(dxbc::BufferDescriptor &Buffer, llvm::Value *Index);
  
@@ -1045,7 +1045,7 @@ diff -ruN a/src/airconv/nt/dxil_converter_base.hpp b/src/airconv/nt/dxil_convert
  
 diff -ruN a/src/d3d11/d3d11_buffer.cpp b/src/d3d11/d3d11_buffer.cpp
 --- a/src/d3d11/d3d11_buffer.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_buffer.cpp	2027-01-01 05:57:33.559060513 +0000
++++ b/src/d3d11/d3d11_buffer.cpp	2027-01-01 07:57:00.085102608 +0000
 @@ -109,12 +109,15 @@
      } else if (flags.test(BufferAllocationFlag::GpuPrivate)) {
        initializer.initWithZero(allocation.ptr(), 0, buffer_->length());
@@ -1097,7 +1097,7 @@ diff -ruN a/src/d3d11/d3d11_buffer.cpp b/src/d3d11/d3d11_buffer.cpp
        return E_INVALIDARG;
 diff -ruN a/src/d3d11/d3d11_constant_stream.hpp b/src/d3d11/d3d11_constant_stream.hpp
 --- a/src/d3d11/d3d11_constant_stream.hpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/d3d11/d3d11_constant_stream.hpp	2027-01-01 05:57:33.559007691 +0000
++++ b/src/d3d11/d3d11_constant_stream.hpp	2027-01-01 07:57:00.084607061 +0000
 @@ -0,0 +1,170 @@
 +/*
 + * Winepress: where constant buffers live that are written again and again.
@@ -1271,7 +1271,7 @@ diff -ruN a/src/d3d11/d3d11_constant_stream.hpp b/src/d3d11/d3d11_constant_strea
 +} // namespace dxmt
 diff -ruN a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
 --- a/src/d3d11/d3d11_context_def.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_context_def.cpp	2027-01-01 05:57:33.559101948 +0000
++++ b/src/d3d11/d3d11_context_def.cpp	2027-01-01 07:57:00.085450923 +0000
 @@ -15,6 +15,7 @@
  
  struct DeferredContextInternalState {
@@ -1438,7 +1438,7 @@ diff -ruN a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
    }
 diff -ruN a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
 --- a/src/d3d11/d3d11_context_imm.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_context_imm.cpp	2027-01-01 05:57:33.559662394 +0000
++++ b/src/d3d11/d3d11_context_imm.cpp	2027-01-01 07:57:00.089147432 +0000
 @@ -1,4 +1,5 @@
  #include "config/config.hpp"
 +#include "d3d11_constant_stream.hpp"
@@ -1704,7 +1704,7 @@ diff -ruN a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
  std::unique_ptr<MTLD3D11DeviceContextBase>
 diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
 --- a/src/d3d11/d3d11_context_impl.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_context_impl.cpp	2027-01-01 05:57:33.559712168 +0000
++++ b/src/d3d11/d3d11_context_impl.cpp	2027-01-01 07:57:00.089397247 +0000
 @@ -46,6 +46,13 @@
  
  template<typename Object> Rc<Object> forward_rc(Rc<Object>& obj);
@@ -2714,7 +2714,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
    uint32_t visibility_query_count = 0;
 diff -ruN a/src/d3d11/d3d11_context_state.hpp b/src/d3d11/d3d11_context_state.hpp
 --- a/src/d3d11/d3d11_context_state.hpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_context_state.hpp	2027-01-01 05:57:33.559116265 +0000
++++ b/src/d3d11/d3d11_context_state.hpp	2027-01-01 07:57:00.085523083 +0000
 @@ -13,6 +13,58 @@
  
  namespace dxmt {
@@ -2923,7 +2923,7 @@ diff -ruN a/src/d3d11/d3d11_context_state.hpp b/src/d3d11/d3d11_context_state.hp
 \ No newline at end of file
 diff -ruN a/src/d3d11/d3d11_multithread.cpp b/src/d3d11/d3d11_multithread.cpp
 --- a/src/d3d11/d3d11_multithread.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_multithread.cpp	2027-01-01 05:57:33.559276950 +0000
++++ b/src/d3d11/d3d11_multithread.cpp	2027-01-01 07:57:00.086628804 +0000
 @@ -6,9 +6,7 @@
  
  namespace dxmt {
@@ -2948,7 +2948,7 @@ diff -ruN a/src/d3d11/d3d11_multithread.cpp b/src/d3d11/d3d11_multithread.cpp
      owner_.store(0, std::memory_order_release);
 diff -ruN a/src/d3d11/d3d11_multithread.hpp b/src/d3d11/d3d11_multithread.hpp
 --- a/src/d3d11/d3d11_multithread.hpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_multithread.hpp	2027-01-01 05:57:33.559286250 +0000
++++ b/src/d3d11/d3d11_multithread.hpp	2027-01-01 07:57:00.086685468 +0000
 @@ -6,13 +6,23 @@
  
  class d3d11_device_mutex {
@@ -2977,7 +2977,7 @@ diff -ruN a/src/d3d11/d3d11_multithread.hpp b/src/d3d11/d3d11_multithread.hpp
    uint32_t counter_ = 0;
 diff -ruN a/src/d3d11/d3d11_pipeline.cpp b/src/d3d11/d3d11_pipeline.cpp
 --- a/src/d3d11/d3d11_pipeline.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_pipeline.cpp	2027-01-01 05:57:33.559295763 +0000
++++ b/src/d3d11/d3d11_pipeline.cpp	2027-01-01 07:57:00.086747403 +0000
 @@ -46,6 +46,8 @@
      }
    }
@@ -2989,7 +2989,7 @@ diff -ruN a/src/d3d11/d3d11_pipeline.cpp b/src/d3d11/d3d11_pipeline.cpp
      *pPipeline = {state_};
 diff -ruN a/src/d3d11/d3d11_pipeline.hpp b/src/d3d11/d3d11_pipeline.hpp
 --- a/src/d3d11/d3d11_pipeline.hpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_pipeline.hpp	2027-01-01 05:57:33.559307174 +0000
++++ b/src/d3d11/d3d11_pipeline.hpp	2027-01-01 07:57:00.086837787 +0000
 @@ -145,6 +145,7 @@
    /**
    NOTE: the current thread is blocked if it's not ready
@@ -3000,7 +3000,7 @@ diff -ruN a/src/d3d11/d3d11_pipeline.hpp b/src/d3d11/d3d11_pipeline.hpp
  
 diff -ruN a/src/d3d11/d3d11_resource.hpp b/src/d3d11/d3d11_resource.hpp
 --- a/src/d3d11/d3d11_resource.hpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_resource.hpp	2027-01-01 05:57:33.559788096 +0000
++++ b/src/d3d11/d3d11_resource.hpp	2027-01-01 07:57:00.089729629 +0000
 @@ -107,6 +107,47 @@
    static constexpr std::string_view debug_name = "tex3d";
  };
@@ -3106,7 +3106,7 @@ diff -ruN a/src/d3d11/d3d11_resource.hpp b/src/d3d11/d3d11_resource.hpp
      VIEW_DESC &ViewDesc, MTL_RENDER_PASS_ATTACHMENT_DESC &AttachmentDesc, TextureViewDescriptor &Descriptor
 diff -ruN a/src/d3d11/d3d11_resource_helper.cpp b/src/d3d11/d3d11_resource_helper.cpp
 --- a/src/d3d11/d3d11_resource_helper.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_resource_helper.cpp	2027-01-01 05:57:33.559400680 +0000
++++ b/src/d3d11/d3d11_resource_helper.cpp	2027-01-01 07:57:00.087568535 +0000
 @@ -297,6 +297,29 @@
    return S_OK;
  }
@@ -3148,7 +3148,7 @@ diff -ruN a/src/d3d11/d3d11_resource_helper.cpp b/src/d3d11/d3d11_resource_helpe
    }
 diff -ruN a/src/d3d11/d3d11_resource_staging.cpp b/src/d3d11/d3d11_resource_staging.cpp
 --- a/src/d3d11/d3d11_resource_staging.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_resource_staging.cpp	2027-01-01 05:57:33.559454491 +0000
++++ b/src/d3d11/d3d11_resource_staging.cpp	2027-01-01 07:57:00.087715018 +0000
 @@ -25,17 +25,17 @@
      assert(Subresource == 0);
      return internal;
@@ -3199,7 +3199,7 @@ diff -ruN a/src/d3d11/d3d11_resource_staging.cpp b/src/d3d11/d3d11_resource_stag
    HRESULT CreateSubresourceSurface(UINT Index, IDXGISurface2 **ppSurface) override {
 diff -ruN a/src/d3d11/d3d11_resource_view_helper.cpp b/src/d3d11/d3d11_resource_view_helper.cpp
 --- a/src/d3d11/d3d11_resource_view_helper.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_resource_view_helper.cpp	2027-01-01 05:57:33.559806521 +0000
++++ b/src/d3d11/d3d11_resource_view_helper.cpp	2027-01-01 07:57:00.089853538 +0000
 @@ -216,11 +216,16 @@
    return E_FAIL;
  }
@@ -3250,7 +3250,7 @@ diff -ruN a/src/d3d11/d3d11_resource_view_helper.cpp b/src/d3d11/d3d11_resource_
    }
 diff -ruN a/src/d3d11/d3d11_state_object.cpp b/src/d3d11/d3d11_state_object.cpp
 --- a/src/d3d11/d3d11_state_object.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_state_object.cpp	2027-01-01 05:57:33.559503395 +0000
++++ b/src/d3d11/d3d11_state_object.cpp	2027-01-01 07:57:00.088010092 +0000
 @@ -239,7 +239,7 @@
      *pDesc = desc_;
    }
@@ -3291,7 +3291,7 @@ diff -ruN a/src/d3d11/d3d11_state_object.cpp b/src/d3d11/d3d11_state_object.cpp
  
 diff -ruN a/src/d3d11/d3d11_state_object.hpp b/src/d3d11/d3d11_state_object.hpp
 --- a/src/d3d11/d3d11_state_object.hpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_state_object.hpp	2027-01-01 05:57:33.559524540 +0000
++++ b/src/d3d11/d3d11_state_object.hpp	2027-01-01 07:57:00.088172687 +0000
 @@ -26,6 +26,8 @@
  DEFINE_COM_INTERFACE("279a1d66-2fc1-460c-a0a7-a7a5f2b7a48f",
                       IMTLD3D11BlendState)
@@ -3312,7 +3312,7 @@ diff -ruN a/src/d3d11/d3d11_state_object.hpp b/src/d3d11/d3d11_state_object.hpp
  template <typename DESC, typename Object> class StateObjectCache {
 diff -ruN a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
 --- a/src/d3d11/d3d11_swapchain.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_swapchain.cpp	2027-01-01 05:57:33.559567827 +0000
++++ b/src/d3d11/d3d11_swapchain.cpp	2027-01-01 07:57:00.088382558 +0000
 @@ -1049,13 +1049,12 @@
    HRESULT STDMETHODCALLTYPE SetHDRMetaData(DXGI_HDR_METADATA_TYPE Type,
                                             UINT Size,
@@ -3330,7 +3330,7 @@ diff -ruN a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
        return S_OK;
 diff -ruN a/src/d3d11/d3d11_texture_device.cpp b/src/d3d11/d3d11_texture_device.cpp
 --- a/src/d3d11/d3d11_texture_device.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_texture_device.cpp	2027-01-01 05:57:33.559825202 +0000
++++ b/src/d3d11/d3d11_texture_device.cpp	2027-01-01 07:57:00.089970641 +0000
 @@ -62,10 +62,11 @@
        TResourceViewBase<tag_unordered_access_view<DeviceTexture<tag_texture>>>;
    class TextureUAV : public UAVBase {
@@ -3390,7 +3390,7 @@ diff -ruN a/src/d3d11/d3d11_texture_device.cpp b/src/d3d11/d3d11_texture_device.
  
 diff -ruN a/src/d3d11/d3d11_texture_dynamic.cpp b/src/d3d11/d3d11_texture_dynamic.cpp
 --- a/src/d3d11/d3d11_texture_dynamic.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_texture_dynamic.cpp	2027-01-01 05:57:33.559650842 +0000
++++ b/src/d3d11/d3d11_texture_dynamic.cpp	2027-01-01 07:57:00.088986916 +0000
 @@ -51,15 +51,15 @@
      this->texture_ = std::move(u_texture);
    }
@@ -3413,7 +3413,7 @@ diff -ruN a/src/d3d11/d3d11_texture_dynamic.cpp b/src/d3d11/d3d11_texture_dynami
    };
 diff -ruN a/src/d3d11/d3d11_texture_linear.cpp b/src/d3d11/d3d11_texture_linear.cpp
 --- a/src/d3d11/d3d11_texture_linear.cpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_texture_linear.cpp	2027-01-01 05:57:33.559620289 +0000
++++ b/src/d3d11/d3d11_texture_linear.cpp	2027-01-01 07:57:00.088707653 +0000
 @@ -74,13 +74,13 @@
      dynamic_ = new DynamicLinearTexture(this->texture_.ptr(), flags);
    }
@@ -3434,7 +3434,7 @@ diff -ruN a/src/d3d11/d3d11_texture_linear.cpp b/src/d3d11/d3d11_texture_linear.
    STDMETHODCALLTYPE
 diff -ruN a/src/d3d11/d3d11_view.hpp b/src/d3d11/d3d11_view.hpp
 --- a/src/d3d11/d3d11_view.hpp	2026-12-31 03:35:06.353896542 +0000
-+++ b/src/d3d11/d3d11_view.hpp	2027-01-01 05:57:33.559842883 +0000
++++ b/src/d3d11/d3d11_view.hpp	2027-01-01 07:57:00.090041073 +0000
 @@ -42,10 +42,12 @@
    BufferSlice slice_{};
    Texture *texture_{};
@@ -3508,7 +3508,7 @@ diff -ruN a/src/d3d11/d3d11_view.hpp b/src/d3d11/d3d11_view.hpp
    texture() const {
 diff -ruN a/src/d3d12/d3d12_buffer.cpp b/src/d3d12/d3d12_buffer.cpp
 --- a/src/d3d12/d3d12_buffer.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_buffer.cpp	2027-01-01 05:57:33.559983954 +0000
++++ b/src/d3d12/d3d12_buffer.cpp	2027-01-01 07:57:00.090753147 +0000
 @@ -55,7 +55,9 @@
        return E_INVALIDARG;
  
@@ -3572,7 +3572,7 @@ diff -ruN a/src/d3d12/d3d12_buffer.cpp b/src/d3d12/d3d12_buffer.cpp
  
 diff -ruN a/src/d3d12/d3d12_command_allocator.cpp b/src/d3d12/d3d12_command_allocator.cpp
 --- a/src/d3d12/d3d12_command_allocator.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_command_allocator.cpp	2027-01-01 05:57:33.559998558 +0000
++++ b/src/d3d12/d3d12_command_allocator.cpp	2027-01-01 07:57:00.090768585 +0000
 @@ -18,6 +18,7 @@
  
  #include "d3d12_command_allocator.hpp"
@@ -3840,7 +3840,7 @@ diff -ruN a/src/d3d12/d3d12_command_allocator.cpp b/src/d3d12/d3d12_command_allo
    }
 diff -ruN a/src/d3d12/d3d12_command_allocator.hpp b/src/d3d12/d3d12_command_allocator.hpp
 --- a/src/d3d12/d3d12_command_allocator.hpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_command_allocator.hpp	2027-01-01 05:57:33.560014924 +0000
++++ b/src/d3d12/d3d12_command_allocator.hpp	2027-01-01 07:57:00.090787808 +0000
 @@ -24,15 +24,9 @@
  
  namespace dxmt {
@@ -4073,7 +4073,7 @@ diff -ruN a/src/d3d12/d3d12_command_allocator.hpp b/src/d3d12/d3d12_command_allo
    IndirectRenderCommandData * EncodeIndirectRenderCommand(
 diff -ruN a/src/d3d12/d3d12_command_bundle.cpp b/src/d3d12/d3d12_command_bundle.cpp
 --- a/src/d3d12/d3d12_command_bundle.cpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/d3d12/d3d12_command_bundle.cpp	2027-01-01 05:57:33.559918318 +0000
++++ b/src/d3d12/d3d12_command_bundle.cpp	2027-01-01 07:57:00.090508635 +0000
 @@ -0,0 +1,437 @@
 +/*
 + * Copyright 2026 the Winepress project
@@ -4514,7 +4514,7 @@ diff -ruN a/src/d3d12/d3d12_command_bundle.cpp b/src/d3d12/d3d12_command_bundle.
 +} // namespace dxmt
 diff -ruN a/src/d3d12/d3d12_command_encoder.hpp b/src/d3d12/d3d12_command_encoder.hpp
 --- a/src/d3d12/d3d12_command_encoder.hpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_command_encoder.hpp	2027-01-01 05:57:33.560035020 +0000
++++ b/src/d3d12/d3d12_command_encoder.hpp	2027-01-01 07:57:00.090801348 +0000
 @@ -34,9 +34,52 @@
    OcclusionQueryResolve,
  };
@@ -4620,7 +4620,7 @@ diff -ruN a/src/d3d12/d3d12_command_encoder.hpp b/src/d3d12/d3d12_command_encode
      type = EncoderType::Compute;
 diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
 --- a/src/d3d12/d3d12_command_list.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_command_list.cpp	2027-01-01 05:57:33.560047307 +0000
++++ b/src/d3d12/d3d12_command_list.cpp	2027-01-01 07:57:00.090822761 +0000
 @@ -192,10 +192,95 @@
    return {}; // unreachable
  }
@@ -6476,7 +6476,7 @@ diff -ruN a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
 +}; // namespace dxmt
 diff -ruN a/src/d3d12/d3d12_command_queue.cpp b/src/d3d12/d3d12_command_queue.cpp
 --- a/src/d3d12/d3d12_command_queue.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_command_queue.cpp	2027-01-01 05:57:33.560086886 +0000
++++ b/src/d3d12/d3d12_command_queue.cpp	2027-01-01 07:57:00.090864171 +0000
 @@ -24,12 +24,18 @@
  #include "log/log.hpp"
  #include "util_env.hpp"
@@ -7786,7 +7786,7 @@ diff -ruN a/src/d3d12/d3d12_command_queue.cpp b/src/d3d12/d3d12_command_queue.cp
  };
 diff -ruN a/src/d3d12/d3d12_descriptor_heap.cpp b/src/d3d12/d3d12_descriptor_heap.cpp
 --- a/src/d3d12/d3d12_descriptor_heap.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_descriptor_heap.cpp	2027-01-01 05:57:33.560287393 +0000
++++ b/src/d3d12/d3d12_descriptor_heap.cpp	2027-01-01 07:57:00.091191911 +0000
 @@ -72,6 +72,11 @@
    return ((uint64_t)array_length << 32) | (uint64_t)std::bit_cast<uint32_t>(min_lod);
  }
@@ -7937,7 +7937,7 @@ diff -ruN a/src/d3d12/d3d12_descriptor_heap.cpp b/src/d3d12/d3d12_descriptor_hea
        static_cast<MTLD3D12SamplerDescriptorHeapImpl *>(pHeapTo)->mapped_argument_buffer_[DescriptorTo + i] =
 diff -ruN a/src/d3d12/d3d12_descriptor_heap.hpp b/src/d3d12/d3d12_descriptor_heap.hpp
 --- a/src/d3d12/d3d12_descriptor_heap.hpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_descriptor_heap.hpp	2027-01-01 05:57:33.560303395 +0000
++++ b/src/d3d12/d3d12_descriptor_heap.hpp	2027-01-01 07:57:00.091209391 +0000
 @@ -135,7 +135,8 @@
  
    virtual HRESULT AddConstantBufferView(UINT Index, UINT64 VA, UINT32 SizeInBytes) = 0;
@@ -7950,7 +7950,7 @@ diff -ruN a/src/d3d12/d3d12_descriptor_heap.hpp b/src/d3d12/d3d12_descriptor_hea
  
 diff -ruN a/src/d3d12/d3d12_device.cpp b/src/d3d12/d3d12_device.cpp
 --- a/src/d3d12/d3d12_device.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_device.cpp	2027-01-01 05:57:33.560315412 +0000
++++ b/src/d3d12/d3d12_device.cpp	2027-01-01 07:57:00.091226168 +0000
 @@ -17,6 +17,7 @@
   */
  
@@ -8673,7 +8673,7 @@ diff -ruN a/src/d3d12/d3d12_device.cpp b/src/d3d12/d3d12_device.cpp
    InternalCommandLibrary &
 diff -ruN a/src/d3d12/d3d12_device.hpp b/src/d3d12/d3d12_device.hpp
 --- a/src/d3d12/d3d12_device.hpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_device.hpp	2027-01-01 05:57:33.560121979 +0000
++++ b/src/d3d12/d3d12_device.hpp	2027-01-01 07:57:00.090907951 +0000
 @@ -28,8 +28,10 @@
  #include "dxmt_fence.hpp"
  #include "dxmt_format.hpp"
@@ -8814,7 +8814,7 @@ diff -ruN a/src/d3d12/d3d12_device.hpp b/src/d3d12/d3d12_device.hpp
      const DXGI_SWAP_CHAIN_DESC1 *pDesc, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *pFullscreenDesc,
 diff -ruN a/src/d3d12/d3d12_heap.cpp b/src/d3d12/d3d12_heap.cpp
 --- a/src/d3d12/d3d12_heap.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_heap.cpp	2027-01-01 05:57:33.560155223 +0000
++++ b/src/d3d12/d3d12_heap.cpp	2027-01-01 07:57:00.090942854 +0000
 @@ -31,8 +31,7 @@
  
    ~MTLD3D12HeapImpl() {
@@ -8837,7 +8837,7 @@ diff -ruN a/src/d3d12/d3d12_heap.cpp b/src/d3d12/d3d12_heap.cpp
      info.type = WMTHeapTypePlacement;
 diff -ruN a/src/d3d12/d3d12_pipeline_compute.cpp b/src/d3d12/d3d12_pipeline_compute.cpp
 --- a/src/d3d12/d3d12_pipeline_compute.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_pipeline_compute.cpp	2027-01-01 05:57:33.560349449 +0000
++++ b/src/d3d12/d3d12_pipeline_compute.cpp	2027-01-01 07:57:00.091254374 +0000
 @@ -20,7 +20,7 @@
  #include "com/com_pointer.hpp"
  #include "d3d12_device.hpp"
@@ -8944,7 +8944,7 @@ diff -ruN a/src/d3d12/d3d12_pipeline_compute.cpp b/src/d3d12/d3d12_pipeline_comp
  
 diff -ruN a/src/d3d12/d3d12_pipeline_graphics.cpp b/src/d3d12/d3d12_pipeline_graphics.cpp
 --- a/src/d3d12/d3d12_pipeline_graphics.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_pipeline_graphics.cpp	2027-01-01 05:57:33.560361628 +0000
++++ b/src/d3d12/d3d12_pipeline_graphics.cpp	2027-01-01 07:57:00.091269275 +0000
 @@ -19,7 +19,7 @@
  #include "config/config.hpp"
  #include "d3d12_device.hpp"
@@ -10008,7 +10008,7 @@ diff -ruN a/src/d3d12/d3d12_pipeline_graphics.cpp b/src/d3d12/d3d12_pipeline_gra
    return pso->QueryInterface(riid, ppPipelineState);
 diff -ruN a/src/d3d12/d3d12_pipeline_library.cpp b/src/d3d12/d3d12_pipeline_library.cpp
 --- a/src/d3d12/d3d12_pipeline_library.cpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/d3d12/d3d12_pipeline_library.cpp	2027-01-01 05:57:33.559899979 +0000
++++ b/src/d3d12/d3d12_pipeline_library.cpp	2027-01-01 07:57:00.090485115 +0000
 @@ -0,0 +1,458 @@
 +/*
 + * Copyright 2026 the Winepress project
@@ -10470,7 +10470,7 @@ diff -ruN a/src/d3d12/d3d12_pipeline_library.cpp b/src/d3d12/d3d12_pipeline_libr
 +} // namespace dxmt
 diff -ruN a/src/d3d12/d3d12_query_heap.cpp b/src/d3d12/d3d12_query_heap.cpp
 --- a/src/d3d12/d3d12_query_heap.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_query_heap.cpp	2027-01-01 05:57:33.560206954 +0000
++++ b/src/d3d12/d3d12_query_heap.cpp	2027-01-01 07:57:00.090994111 +0000
 @@ -34,12 +34,37 @@
      We need to store both numerical and binary value because we implement `ResolveQueryData` as a blit, where
      `D3D12_QUERY_TYPE` actually matters
@@ -10522,7 +10522,7 @@ diff -ruN a/src/d3d12/d3d12_query_heap.cpp b/src/d3d12/d3d12_query_heap.cpp
    }
 diff -ruN a/src/d3d12/d3d12_root_signature.cpp b/src/d3d12/d3d12_root_signature.cpp
 --- a/src/d3d12/d3d12_root_signature.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_root_signature.cpp	2027-01-01 05:57:33.560233094 +0000
++++ b/src/d3d12/d3d12_root_signature.cpp	2027-01-01 07:57:00.091020294 +0000
 @@ -438,10 +438,10 @@
      NumStaticSamplers = desc.NumStaticSamplers;
      if (NumStaticSamplers) {
@@ -10538,7 +10538,7 @@ diff -ruN a/src/d3d12/d3d12_root_signature.cpp b/src/d3d12/d3d12_root_signature.
          static_samplers_encoded_.push_back((uint64_t)std::bit_cast<uint32_t>(sampler->lod_bias));
 diff -ruN a/src/d3d12/d3d12_sampler.cpp b/src/d3d12/d3d12_sampler.cpp
 --- a/src/d3d12/d3d12_sampler.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_sampler.cpp	2027-01-01 05:57:33.560247259 +0000
++++ b/src/d3d12/d3d12_sampler.cpp	2027-01-01 07:57:00.091033994 +0000
 @@ -70,6 +70,7 @@
  PopulateWMTSamplerInfo(WMT::Device Device, WMTSamplerInfo &InfoOut, D3D12_STATIC_SAMPLER_DESC const &Desc) {
  
@@ -10557,7 +10557,7 @@ diff -ruN a/src/d3d12/d3d12_sampler.cpp b/src/d3d12/d3d12_sampler.cpp
    if (D3D12_DECODE_MIN_FILTER(Desc.Filter)) { // LINEAR = 1
 diff -ruN a/src/d3d12/d3d12_shader_cache.cpp b/src/d3d12/d3d12_shader_cache.cpp
 --- a/src/d3d12/d3d12_shader_cache.cpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/d3d12/d3d12_shader_cache.cpp	2027-01-01 05:57:33.559933234 +0000
++++ b/src/d3d12/d3d12_shader_cache.cpp	2027-01-01 07:57:00.090524813 +0000
 @@ -0,0 +1,169 @@
 +/*
 + * Copyright 2026 the Winepress project
@@ -10730,7 +10730,7 @@ diff -ruN a/src/d3d12/d3d12_shader_cache.cpp b/src/d3d12/d3d12_shader_cache.cpp
 +} // namespace dxmt
 diff -ruN a/src/d3d12/d3d12_shader_cache.hpp b/src/d3d12/d3d12_shader_cache.hpp
 --- a/src/d3d12/d3d12_shader_cache.hpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/d3d12/d3d12_shader_cache.hpp	2027-01-01 05:57:33.559946786 +0000
++++ b/src/d3d12/d3d12_shader_cache.hpp	2027-01-01 07:57:00.090536915 +0000
 @@ -0,0 +1,88 @@
 +#pragma once
 +
@@ -10822,7 +10822,7 @@ diff -ruN a/src/d3d12/d3d12_shader_cache.hpp b/src/d3d12/d3d12_shader_cache.hpp
 +} // namespace dxmt
 diff -ruN a/src/d3d12/d3d12_swapchain.cpp b/src/d3d12/d3d12_swapchain.cpp
 --- a/src/d3d12/d3d12_swapchain.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_swapchain.cpp	2027-01-01 05:57:33.560260147 +0000
++++ b/src/d3d12/d3d12_swapchain.cpp	2027-01-01 07:57:00.091047109 +0000
 @@ -229,6 +229,7 @@
    }
  
@@ -10920,7 +10920,7 @@ diff -ruN a/src/d3d12/d3d12_swapchain.cpp b/src/d3d12/d3d12_swapchain.cpp
        return S_OK;
 diff -ruN a/src/d3d12/d3d12_texture.cpp b/src/d3d12/d3d12_texture.cpp
 --- a/src/d3d12/d3d12_texture.cpp	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/d3d12_texture.cpp	2027-01-01 05:57:33.560383102 +0000
++++ b/src/d3d12/d3d12_texture.cpp	2027-01-01 07:57:00.091291504 +0000
 @@ -23,6 +23,33 @@
  
  namespace dxmt {
@@ -11257,7 +11257,7 @@ diff -ruN a/src/d3d12/d3d12_texture.cpp b/src/d3d12/d3d12_texture.cpp
  
 diff -ruN a/src/d3d12/meson.build b/src/d3d12/meson.build
 --- a/src/d3d12/meson.build	2026-12-31 03:35:06.358137248 +0000
-+++ b/src/d3d12/meson.build	2027-01-01 05:57:33.560277356 +0000
++++ b/src/d3d12/meson.build	2027-01-01 07:57:00.091175598 +0000
 @@ -2,6 +2,8 @@
    'd3d12.cpp',
    'd3d12_buffer.cpp',
@@ -11277,7 +11277,7 @@ diff -ruN a/src/d3d12/meson.build b/src/d3d12/meson.build
    'd3d12_root_signature.cpp',
 diff -ruN a/src/dxmt/dxmt_binding_set.hpp b/src/dxmt/dxmt_binding_set.hpp
 --- a/src/dxmt/dxmt_binding_set.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_binding_set.hpp	2027-01-01 05:57:33.560663900 +0000
++++ b/src/dxmt/dxmt_binding_set.hpp	2027-01-01 07:57:00.092773852 +0000
 @@ -123,6 +123,24 @@
    };
  
@@ -11341,7 +11341,7 @@ diff -ruN a/src/dxmt/dxmt_binding_set.hpp b/src/dxmt/dxmt_binding_set.hpp
      if (bound.get(slot)) {
 diff -ruN a/src/dxmt/dxmt_buffer.cpp b/src/dxmt/dxmt_buffer.cpp
 --- a/src/dxmt/dxmt_buffer.cpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_buffer.cpp	2027-01-01 05:57:33.561368036 +0000
++++ b/src/dxmt/dxmt_buffer.cpp	2027-01-01 07:57:00.097427660 +0000
 @@ -33,14 +33,16 @@
      info_(info),
      flags_(flags) {
@@ -11395,7 +11395,7 @@ diff -ruN a/src/dxmt/dxmt_buffer.cpp b/src/dxmt/dxmt_buffer.cpp
 \ No newline at end of file
 diff -ruN a/src/dxmt/dxmt_buffer.hpp b/src/dxmt/dxmt_buffer.hpp
 --- a/src/dxmt/dxmt_buffer.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_buffer.hpp	2027-01-01 05:57:33.560708140 +0000
++++ b/src/dxmt/dxmt_buffer.hpp	2027-01-01 07:57:00.092839442 +0000
 @@ -22,6 +22,7 @@
  #include "dxmt_deptrack.hpp"
  #include "dxmt_residency.hpp"
@@ -11471,7 +11471,7 @@ diff -ruN a/src/dxmt/dxmt_buffer.hpp b/src/dxmt/dxmt_buffer.hpp
    dxmt::mutex mutex_;
 diff -ruN a/src/dxmt/dxmt_command_list.hpp b/src/dxmt/dxmt_command_list.hpp
 --- a/src/dxmt/dxmt_command_list.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_command_list.hpp	2027-01-01 05:57:33.560820405 +0000
++++ b/src/dxmt/dxmt_command_list.hpp	2027-01-01 07:57:00.093643678 +0000
 @@ -1,6 +1,10 @@
  #pragma once
  #include <concepts>
@@ -11691,7 +11691,7 @@ diff -ruN a/src/dxmt/dxmt_command_list.hpp b/src/dxmt/dxmt_command_list.hpp
  };
 diff -ruN a/src/dxmt/dxmt_command_queue.cpp b/src/dxmt/dxmt_command_queue.cpp
 --- a/src/dxmt/dxmt_command_queue.cpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_command_queue.cpp	2027-01-01 05:57:33.560831186 +0000
++++ b/src/dxmt/dxmt_command_queue.cpp	2027-01-01 07:57:00.093762696 +0000
 @@ -28,11 +28,6 @@
  
  namespace dxmt {
@@ -11756,7 +11756,7 @@ diff -ruN a/src/dxmt/dxmt_command_queue.cpp b/src/dxmt/dxmt_command_queue.cpp
    }
 diff -ruN a/src/dxmt/dxmt_command_queue.hpp b/src/dxmt/dxmt_command_queue.hpp
 --- a/src/dxmt/dxmt_command_queue.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_command_queue.hpp	2027-01-01 05:57:33.560844944 +0000
++++ b/src/dxmt/dxmt_command_queue.hpp	2027-01-01 07:57:00.093833545 +0000
 @@ -20,6 +20,7 @@
  #pragma once
  
@@ -11898,7 +11898,7 @@ diff -ruN a/src/dxmt/dxmt_command_queue.hpp b/src/dxmt/dxmt_command_queue.hpp
 \ No newline at end of file
 diff -ruN a/src/dxmt/dxmt_context.cpp b/src/dxmt/dxmt_context.cpp
 --- a/src/dxmt/dxmt_context.cpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_context.cpp	2027-01-01 05:57:33.561380816 +0000
++++ b/src/dxmt/dxmt_context.cpp	2027-01-01 07:57:00.097451613 +0000
 @@ -17,6 +17,7 @@
   */
  
@@ -12518,7 +12518,7 @@ diff -ruN a/src/dxmt/dxmt_context.cpp b/src/dxmt/dxmt_context.cpp
    return hasDataDependency(latter, former) ? DXMT_ENCODER_LIST_OP_SYNCHRONIZE : DXMT_ENCODER_LIST_OP_SWAP;
 diff -ruN a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
 --- a/src/dxmt/dxmt_context.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_context.hpp	2027-01-01 05:57:33.561414214 +0000
++++ b/src/dxmt/dxmt_context.hpp	2027-01-01 07:57:00.097608536 +0000
 @@ -17,6 +17,8 @@
   */
  
@@ -12939,7 +12939,7 @@ diff -ruN a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
  template <PipelineStage stage>
 diff -ruN a/src/dxmt/dxmt_deptrack.hpp b/src/dxmt/dxmt_deptrack.hpp
 --- a/src/dxmt/dxmt_deptrack.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_deptrack.hpp	2027-01-01 05:57:33.560895784 +0000
++++ b/src/dxmt/dxmt_deptrack.hpp	2027-01-01 07:57:00.094143705 +0000
 @@ -215,17 +215,19 @@
        cursor = cursor % Sz;
      }
@@ -13009,7 +13009,7 @@ diff -ruN a/src/dxmt/dxmt_deptrack.hpp b/src/dxmt/dxmt_deptrack.hpp
  class FenceLocalityCheck {
 diff -ruN a/src/dxmt/dxmt_dynamic.cpp b/src/dxmt/dxmt_dynamic.cpp
 --- a/src/dxmt/dxmt_dynamic.cpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_dynamic.cpp	2027-01-01 05:57:33.560924854 +0000
++++ b/src/dxmt/dxmt_dynamic.cpp	2027-01-01 07:57:00.094403831 +0000
 @@ -14,8 +14,7 @@
  
  void
@@ -13050,7 +13050,7 @@ diff -ruN a/src/dxmt/dxmt_dynamic.cpp b/src/dxmt/dxmt_dynamic.cpp
      }
 diff -ruN a/src/dxmt/dxmt_dynamic.hpp b/src/dxmt/dxmt_dynamic.hpp
 --- a/src/dxmt/dxmt_dynamic.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_dynamic.hpp	2027-01-01 05:57:33.560933925 +0000
++++ b/src/dxmt/dxmt_dynamic.hpp	2027-01-01 07:57:00.094468517 +0000
 @@ -5,7 +5,8 @@
  
  namespace dxmt {
@@ -13107,7 +13107,7 @@ diff -ruN a/src/dxmt/dxmt_dynamic.hpp b/src/dxmt/dxmt_dynamic.hpp
    Rc<TextureAllocation> name_;
 diff -ruN a/src/dxmt/dxmt_fence.cpp b/src/dxmt/dxmt_fence.cpp
 --- a/src/dxmt/dxmt_fence.cpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_fence.cpp	2027-01-01 05:57:33.560942709 +0000
++++ b/src/dxmt/dxmt_fence.cpp	2027-01-01 07:57:00.094539489 +0000
 @@ -39,6 +39,8 @@
  void
  Fence::reset() {
@@ -13133,7 +13133,7 @@ diff -ruN a/src/dxmt/dxmt_fence.cpp b/src/dxmt/dxmt_fence.cpp
 \ No newline at end of file
 diff -ruN a/src/dxmt/dxmt_fence.hpp b/src/dxmt/dxmt_fence.hpp
 --- a/src/dxmt/dxmt_fence.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_fence.hpp	2027-01-01 05:57:33.560952389 +0000
++++ b/src/dxmt/dxmt_fence.hpp	2027-01-01 07:57:00.094609073 +0000
 @@ -21,7 +21,10 @@
  #include "Metal.hpp"
  #include "thread.hpp"
@@ -13290,7 +13290,7 @@ diff -ruN a/src/dxmt/dxmt_fence.hpp b/src/dxmt/dxmt_fence.hpp
    obj_handle_t shared_event_listener_;
 diff -ruN a/src/dxmt/dxmt_graveyard.hpp b/src/dxmt/dxmt_graveyard.hpp
 --- a/src/dxmt/dxmt_graveyard.hpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/dxmt/dxmt_graveyard.hpp	2027-01-01 05:57:33.561338212 +0000
++++ b/src/dxmt/dxmt_graveyard.hpp	2027-01-01 07:57:00.097181794 +0000
 @@ -0,0 +1,111 @@
 +/*
 + * Winepress: objects that the encoding thread uses without holding a reference
@@ -13405,7 +13405,7 @@ diff -ruN a/src/dxmt/dxmt_graveyard.hpp b/src/dxmt/dxmt_graveyard.hpp
 +} // namespace dxmt
 diff -ruN a/src/dxmt/dxmt_latency.hpp b/src/dxmt/dxmt_latency.hpp
 --- a/src/dxmt/dxmt_latency.hpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/dxmt/dxmt_latency.hpp	2027-01-01 05:57:33.561347723 +0000
++++ b/src/dxmt/dxmt_latency.hpp	2027-01-01 07:57:00.097242021 +0000
 @@ -0,0 +1,121 @@
 +#pragma once
 +#include <algorithm>
@@ -13530,7 +13530,7 @@ diff -ruN a/src/dxmt/dxmt_latency.hpp b/src/dxmt/dxmt_latency.hpp
 +} // namespace dxmt
 diff -ruN a/src/dxmt/dxmt_occlusion_query.hpp b/src/dxmt/dxmt_occlusion_query.hpp
 --- a/src/dxmt/dxmt_occlusion_query.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_occlusion_query.hpp	2027-01-01 05:57:33.561087887 +0000
++++ b/src/dxmt/dxmt_occlusion_query.hpp	2027-01-01 07:57:00.095541110 +0000
 @@ -3,6 +3,7 @@
  #include "Metal.hpp"
  #include "rc/util_rc_ptr.hpp"
@@ -13578,7 +13578,7 @@ diff -ruN a/src/dxmt/dxmt_occlusion_query.hpp b/src/dxmt/dxmt_occlusion_query.hp
  };
 diff -ruN a/src/dxmt/dxmt_overwrite.hpp b/src/dxmt/dxmt_overwrite.hpp
 --- a/src/dxmt/dxmt_overwrite.hpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/dxmt/dxmt_overwrite.hpp	2027-01-01 05:57:33.561357985 +0000
++++ b/src/dxmt/dxmt_overwrite.hpp	2027-01-01 07:57:00.097308063 +0000
 @@ -0,0 +1,83 @@
 +#pragma once
 +
@@ -13665,7 +13665,7 @@ diff -ruN a/src/dxmt/dxmt_overwrite.hpp b/src/dxmt/dxmt_overwrite.hpp
 +} // namespace dxmt
 diff -ruN a/src/dxmt/dxmt_presenter.cpp b/src/dxmt/dxmt_presenter.cpp
 --- a/src/dxmt/dxmt_presenter.cpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_presenter.cpp	2027-01-01 05:57:33.561101514 +0000
++++ b/src/dxmt/dxmt_presenter.cpp	2027-01-01 07:57:00.095611355 +0000
 @@ -121,7 +121,7 @@
                                                     : nullptr;
    if (unlikely(!pso_valid.test_and_set())) {
@@ -13703,7 +13703,7 @@ diff -ruN a/src/dxmt/dxmt_presenter.cpp b/src/dxmt/dxmt_presenter.cpp
  
 diff -ruN a/src/dxmt/dxmt_tasks.hpp b/src/dxmt/dxmt_tasks.hpp
 --- a/src/dxmt/dxmt_tasks.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_tasks.hpp	2027-01-01 05:57:33.561288832 +0000
++++ b/src/dxmt/dxmt_tasks.hpp	2027-01-01 07:57:00.096827810 +0000
 @@ -2,6 +2,7 @@
  
  #include "thread.hpp"
@@ -13735,7 +13735,7 @@ diff -ruN a/src/dxmt/dxmt_tasks.hpp b/src/dxmt/dxmt_tasks.hpp
    }
 diff -ruN a/src/dxmt/dxmt_texture.cpp b/src/dxmt/dxmt_texture.cpp
 --- a/src/dxmt/dxmt_texture.cpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_texture.cpp	2027-01-01 05:57:33.561299493 +0000
++++ b/src/dxmt/dxmt_texture.cpp	2027-01-01 07:57:00.096898526 +0000
 @@ -37,16 +37,24 @@
      delete this;
  };
@@ -13795,7 +13795,7 @@ diff -ruN a/src/dxmt/dxmt_texture.cpp b/src/dxmt/dxmt_texture.cpp
  RenamableTexturePool::RenamableTexturePool(
 diff -ruN a/src/dxmt/dxmt_texture.hpp b/src/dxmt/dxmt_texture.hpp
 --- a/src/dxmt/dxmt_texture.hpp	2026-12-31 03:35:06.361633078 +0000
-+++ b/src/dxmt/dxmt_texture.hpp	2027-01-01 05:57:33.561313730 +0000
++++ b/src/dxmt/dxmt_texture.hpp	2027-01-01 07:57:00.097023686 +0000
 @@ -21,6 +21,7 @@
  #include "dxmt_deptrack.hpp"
  #include "dxmt_residency.hpp"
@@ -13851,7 +13851,7 @@ diff -ruN a/src/dxmt/dxmt_texture.hpp b/src/dxmt/dxmt_texture.hpp
    dxmt::shared_mutex mutex_;
 diff -ruN a/src/util/wsi_platform_darwin.cpp b/src/util/wsi_platform_darwin.cpp
 --- a/src/util/wsi_platform_darwin.cpp	2026-12-31 03:35:06.366111704 +0000
-+++ b/src/util/wsi_platform_darwin.cpp	2027-01-01 05:57:33.562439512 +0000
++++ b/src/util/wsi_platform_darwin.cpp	2027-01-01 07:57:00.103245101 +0000
 @@ -4,7 +4,7 @@
  namespace dxmt::wsi {
  
@@ -13863,7 +13863,7 @@ diff -ruN a/src/util/wsi_platform_darwin.cpp b/src/util/wsi_platform_darwin.cpp
  void aligned_free(void *ptr) { return free(ptr); }
 diff -ruN a/src/winemetal/Metal.hpp b/src/winemetal/Metal.hpp
 --- a/src/winemetal/Metal.hpp	2026-12-31 03:35:06.367457811 +0000
-+++ b/src/winemetal/Metal.hpp	2027-01-01 05:57:33.562488030 +0000
++++ b/src/winemetal/Metal.hpp	2027-01-01 07:57:00.103445718 +0000
 @@ -665,6 +665,11 @@
    }
  
@@ -13876,3 +13876,151 @@ diff -ruN a/src/winemetal/Metal.hpp b/src/winemetal/Metal.hpp
    gpuEndTime() {
      return MTLCommandBuffer_property(handle, WMTCommandBufferPropertyGPUEndTime);
    }
+diff -ruN a/src/winemetal/unix/winemetal_unix.c b/src/winemetal/unix/winemetal_unix.c
+--- a/src/winemetal/unix/winemetal_unix.c	2026-12-31 03:35:06.367841927 +0000
++++ b/src/winemetal/unix/winemetal_unix.c	2027-01-01 07:57:00.104016583 +0000
+@@ -26,6 +26,94 @@
+   }
+ }
+ 
++// Winepress: Macs without residency sets (macOS 14, and the virtual graphics of a virtual
++// Mac) get this instead. It tells every pass about all memory there is, which is slower.
++@interface WinepressResidency : NSObject {
++  NSMutableSet *all_;
++  NSArray *read_, *write_, *heaps_;
++}
++- (void)addAllocations:(const id *)list count:(NSUInteger)count;
++- (void)removeAllocations:(const id *)list count:(NSUInteger)count;
++- (void)removeAllAllocations;
++- (void)commit;
++- (void)useIn:(id)encoder render:(BOOL)render;
++@end
++static WinepressResidency *residency_of_all;
++static void
++forget(NSArray **list) {
++  [*list release];
++  *list = nil;
++}
++@implementation WinepressResidency
++- (void)addAllocations:(const id *)list count:(NSUInteger)count {
++  @synchronized(self) {
++    if (!all_)
++      all_ = [[NSMutableSet alloc] init];
++    for (NSUInteger i = 0; i < count; i++)
++      if (list[i])
++        [all_ addObject:list[i]];
++    forget(&read_);
++  }
++}
++- (void)removeAllocations:(const id *)list count:(NSUInteger)count {
++  @synchronized(self) {
++    for (NSUInteger i = 0; i < count; i++)
++      if (list[i])
++        [all_ removeObject:list[i]];
++    forget(&read_);
++  }
++}
++- (void)removeAllAllocations {
++  @synchronized(self) {
++    [all_ removeAllObjects];
++    forget(&read_);
++  }
++}
++- (void)commit {
++}
++- (void)useIn:(id)encoder render:(BOOL)render {
++  @synchronized(self) {
++    if (!read_) {
++      NSMutableArray *read = [NSMutableArray array], *write = [NSMutableArray array], *heaps = [NSMutableArray array];
++      for (id a in all_) {
++        if ([a conformsToProtocol:@protocol(MTLHeap)])
++          [heaps addObject:a];
++        else if ([a conformsToProtocol:@protocol(MTLTexture)] && !([(id<MTLTexture>)a usage] & MTLTextureUsageShaderWrite))
++          [read addObject:a];
++        else
++          [write addObject:a];
++      }
++      forget(&write_);
++      forget(&heaps_);
++      read_ = [read copy];
++      write_ = [write copy];
++      heaps_ = [heaps copy];
++    }
++    NSArray *lists[3] = {read_, write_, heaps_};
++    for (int k = 0; k < 3; k++) {
++      NSUInteger n = lists[k].count;
++      if (!n)
++        continue;
++      id *raw = malloc(n * sizeof(id));
++      [lists[k] getObjects:raw range:NSMakeRange(0, n)];
++      MTLResourceUsage usage = k ? MTLResourceUsageRead | MTLResourceUsageWrite : MTLResourceUsageRead;
++      MTLRenderStages stages = MTLRenderStageVertex | MTLRenderStageFragment;
++      if (render && [[encoder device] supportsFamily:MTLGPUFamilyMetal3])
++        stages |= MTLRenderStageObject | MTLRenderStageMesh;
++      if (render && k == 2)
++        [(id<MTLRenderCommandEncoder>)encoder useHeaps:raw count:n stages:stages];
++      else if (render)
++        [(id<MTLRenderCommandEncoder>)encoder useResources:raw count:n usage:usage stages:stages];
++      else if (k == 2)
++        [(id<MTLComputeCommandEncoder>)encoder useHeaps:raw count:n];
++      else
++        [(id<MTLComputeCommandEncoder>)encoder useResources:raw count:n usage:usage];
++      free(raw);
++    }
++  }
++}
++@end
++
+ static NTSTATUS
+ _NSObject_retain(NSObject **obj) {
+   [*obj retain];
+@@ -410,6 +498,8 @@
+   struct unixcall_generic_obj_uint64_obj_ret *params = obj;
+   params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle
+       computeCommandEncoderWithDispatchType:params->arg ? MTLDispatchTypeConcurrent : MTLDispatchTypeSerial];
++  if (residency_of_all)
++    [residency_of_all useIn:(id)params->ret render:NO];
+   return STATUS_SUCCESS;
+ }
+ 
+@@ -467,6 +557,8 @@
+   }
+ 
+   params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle renderCommandEncoderWithDescriptor:descriptor];
++  if (residency_of_all)
++    [residency_of_all useIn:(id)params->ret render:YES];
+ 
+   [descriptor release];
+   return STATUS_SUCCESS;
+@@ -2966,9 +3058,19 @@
+ _MTLDevice_newResidencySet(void *obj) {
+   struct unixcall_mtldevice_newresidencyset *params = obj;
+   NSError *err = NULL;
+-  MTLResidencySetDescriptor *descriptor = [[MTLResidencySetDescriptor alloc] init];
++  MTLResidencySetDescriptor *descriptor = [[NSClassFromString(@"MTLResidencySetDescriptor") alloc] init];
+   descriptor.initialCapacity = params->init_capacity;
+-  params->ret_set = (obj_handle_t)[(id<MTLDevice>)params->device newResidencySetWithDescriptor:descriptor error:&err];
++  params->ret_set = 0;
++  if (descriptor && [(id)params->device respondsToSelector:@selector(newResidencySetWithDescriptor:error:)])
++    params->ret_set = (obj_handle_t)[(id<MTLDevice>)params->device newResidencySetWithDescriptor:descriptor error:&err];
++  if (!params->ret_set) {
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
++      residency_of_all = [[WinepressResidency alloc] init];
++    });
++    params->ret_set = (obj_handle_t)[residency_of_all retain];
++    err = nil;
++  }
+   params->ret_error = (obj_handle_t)[err retain];
+   [descriptor release];
+   return STATUS_SUCCESS;
+@@ -3011,7 +3113,8 @@
+   struct unixcall_generic_obj_obj_noret *params = obj;
+   id<MTLCommandQueue> queue = (id<MTLCommandQueue>)params->handle;
+   id<MTLResidencySet> set = (id<MTLResidencySet>)params->arg;
+-  [queue addResidencySet:set];
++  if ((id)set != (id)residency_of_all)
++    [queue addResidencySet:set];
+   return STATUS_SUCCESS;
+ }
+ 
