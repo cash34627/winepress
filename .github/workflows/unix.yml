@@ -5,7 +5,7 @@ on:
     paths: ['test/unix/**', '.github/workflows/unix.yml']
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   unix:
     runs-on: macos-26-intel
@@ -17,8 +17,10 @@ jobs:
           path: /tmp/wpnative/llvm
           key: llvm-15.0.7-x86_64
       - run: bash test/unix/build.sh test/unix/source.tar.xz "$PWD/unix" 2>&1 | tee unix.log; exit ${PIPESTATUS[0]}
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: unix
-          path: unix
+      - name: Keep the result on a branch of its own, without history
+        run: |
+          cd unix; rm -rf .git; git init -q; git checkout -q -b built
+          git add -A; git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "Mac half of the engine, built from ${GITHUB_SHA}"
+          git push -qf "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" built
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
