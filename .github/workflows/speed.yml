@@ -11,7 +11,11 @@ concurrency:
   cancel-in-progress: true
 jobs:
   speed:
-    runs-on: macos-26 # has an Apple chip, though the graphics are a virtual one
+    strategy: # Apple chips, though the graphics are virtual ones. Often none is free, so several
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15, macos-14, xcode-27]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
