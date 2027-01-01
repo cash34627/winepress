@@ -1,0 +1,22 @@
+name: Shaders as M1 machine code
+on:
+  push:
+    branches: [bench]
+    paths: ['test/isa/**', '.github/workflows/isa.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  isa:
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash test/isa/run.sh "$PWD/isa"
+      - name: Keep the result on a branch of its own, without history
+        run: |
+          cd isa; rm -rf .git; git init -q; git checkout -q -b isa
+          git add -A; git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "Shaders as M1 machine code, from ${GITHUB_SHA}"
+          git push -qf "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" isa
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
