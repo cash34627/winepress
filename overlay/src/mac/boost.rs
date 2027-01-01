@@ -6,7 +6,7 @@ use super::sys::{at_once, now, ns_string, sleep_until, text_of, urgent, Obj, Rec
 use super::{boost_on, lock, note, wanted, LAYER, SHARP};
 use crate::metal;
 use crate::pace::{Beat, Frame, Guard, Meter, Pacer, Ring, Show, Worth, SLOTS};
-use crate::plan::{ENLARGE, LIFT, kind, params, placed_by, Image, Kind, Plan, Step, REFINE, SHADERS};
+use crate::plan::{CELLS, ENLARGE, GAUGE, LIFT, strength, kind, params, placed_by, Image, Kind, Plan, Step, REFINE, SHADERS};
 use block2::RcBlock;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
@@ -362,7 +362,7 @@ struct Levels {
     plan: Plan,
     luma: Vec<Vec<Obj>>, rest: Vec<Obj>, learned: [u64; SLOTS],
     motion: Vec<[Obj; 4]>, motion_of: (u64, u64),
-    chosen: [Obj; 2], fine: [Obj; 4], camera: Obj, clean: Obj, detail: Obj, thoughts: Vec<Obj>, blank: Obj,
+    chosen: [Obj; 2], fine: [Obj; 4], camera: Obj, clean: Obj, detail: Obj, gauge: Obj, thoughts: Vec<Obj>, blank: Obj,
     /// The game's last pictures, enlarged, with their numbers. Empty while nothing gets enlarged.
     polished: Vec<(u64, Obj)>,
     /// The game's pictures after `lift`, if they need that, and how it is done.
@@ -687,7 +687,39 @@ unsafe fn our_layer(game: &Obj, device: &AnyObject, size: (usize, usize), signal
     Ok(top)
 }
 
-const R8: usize = 10; const RG8: usize = 30; const RGBA16F: usize = 115;
+const R8: usize = 10; const RG8: usize = 30; const RGBA16F: usize = 115; const RGBA32F: usize = 125;
+
+/// How much of what the upscaler's network adds goes into the picture, as bits; 0: not known yet.
+static STRENGTH: AtomicU32 = AtomicU32::new(0);
+fn strong() -> f32 { match STRENGTH.load(Relaxed) { 0 => 0.8, b => f32::from_bits(b) } }
+/// Now and then is enough, but soon after the start.
+fn gauges() -> bool { static N: AtomicU32 = AtomicU32::new(0); let n = N.fetch_add(1, Relaxed); n < 2 || n % 12 == 0 }
+/// Reads what `gauge` drew, once the graphics chip is done with it.
+unsafe fn read_gauge(buffer: &AnyObject, cells: &Obj) -> Option<()> {
+    const ROW: usize = CELLS * 16;
+    #[repr(C)] struct Three(usize, usize, usize);
+    unsafe impl objc2::Encode for Three { const ENCODING: objc2::Encoding = objc2::Encoding::Struct("?", &[usize::ENCODING, usize::ENCODING, usize::ENCODING]); }
+    let device: Option<Retained<AnyObject>> = msg_send![&**cells, device];
+    let memory: Option<Retained<AnyObject>> = msg_send![&*device?, newBufferWithLength: ROW * CELLS, options: 0usize];
+    let memory = Obj(memory?);
+    let blit: Option<Retained<AnyObject>> = msg_send![buffer, blitCommandEncoder];
+    let blit = blit?;
+    let _: () = msg_send![&*blit, copyFromTexture: &**cells, sourceSlice: 0usize, sourceLevel: 0usize, sourceOrigin: Three(0, 0, 0), sourceSize: Three(CELLS, CELLS, 1), toBuffer: &*memory, destinationOffset: 0usize, destinationBytesPerRow: ROW, destinationBytesPerImage: ROW * CELLS];
+    let _: () = msg_send![&*blit, endEncoding];
+    let done = RcBlock::new(move |b: *mut AnyObject| {
+        const COMPLETED: usize = 4;
+        let status: usize = if b.is_null() { 0 } else { msg_send![b, status] };
+        let at: *const std::ffi::c_void = msg_send![&*memory, contents];
+        if status != COMPLETED || at.is_null() { return; }
+        super::guarded(|| {
+            let cells = std::slice::from_raw_parts(at.cast::<f32>(), CELLS * CELLS * 4);
+            let was = match STRENGTH.load(Relaxed) { 0 => None, b => Some(f32::from_bits(b)) };
+            if let Some(s) = strength(cells, was) { STRENGTH.store(s.to_bits(), Relaxed); }
+        });
+    });
+    let _: () = msg_send![buffer, addCompletedHandler: &*done];
+    Some(())
+}
 
 /// Our pictures are small work with a deadline, the game's are big work without one. So ours
 /// go first, or they would wait behind a whole frame of the game and come late.
@@ -724,7 +756,7 @@ impl Tools {
             let list: Option<Retained<AnyObject>> = msg_send![&*d, colorAttachments];
             let list = list.ok_or("no attachments")?;
             let first: Option<Retained<AnyObject>> = msg_send![&*list, objectAtIndexedSubscript: 0usize];
-            let into = match kind(i) { Kind::Rest => R8, Kind::Luma => RG8, Kind::Motion => RGBA16F, Kind::Thought => RGBA16F, Kind::Color => format };
+            let into = match kind(i) { Kind::Rest => R8, Kind::Luma => RG8, Kind::Motion => RGBA16F, Kind::Thought => RGBA16F, Kind::Gauge => RGBA32F, Kind::Color => format };
             let _: () = msg_send![&*first.ok_or("no attachment")?, setPixelFormat: into];
             if kind(i) == Kind::Thought {
                 let second: Option<Retained<AnyObject>> = msg_send![&*list, objectAtIndexedSubscript: 1usize];
@@ -817,10 +849,11 @@ impl Levels {
         let past = [coarse()?, coarse()?];
         let (camera, blank) = (one((2, 1), RGBA16F)?, one((1, 1), R8)?);
         let (clean, detail, thoughts) = if input == output { (blank.clone(), blank.clone(), vec![]) } else { (one(plan.input, format)?, one(plan.input, RGBA16F)?, vec![one(plan.input, RGBA16F)?, one(plan.input, RGBA16F)?, one(plan.input, RGBA16F)?, one(plan.input, RGBA16F)?]) };
+        let gauge = one((CELLS as u32, CELLS as u32), RGBA32F)?;
         let mut polished = vec![];
         if sharp { for _ in 0..3 { polished.push((0, one(plan.output, format)?)); } }
         let lit = if lift { (0..SLOTS).map(|_| one(plan.input, format)).collect::<Option<Vec<_>>>()? } else { vec![] };
-        Some(Levels { lit, light: (0.0, 1.0), plan, luma, rest, learned: [0; SLOTS], motion, motion_of: (0, 0), chosen, fine, camera, clean, detail, thoughts, blank, past, polished })
+        Some(Levels { lit, light: (0.0, 1.0), plan, luma, rest, learned: [0; SLOTS], motion, motion_of: (0, 0), chosen, fine, camera, clean, detail, gauge, thoughts, blank, past, polished })
     }
 
     /// Only what enlarging one picture takes.
@@ -830,9 +863,10 @@ impl Levels {
         let clean = new_texture(device, (input.0, input.1, format), 1 | 4)?;
         let more = || new_texture(device, (input.0, input.1, RGBA16F), 1 | 4);
         let (detail, thoughts) = if input == output { (blank.clone(), vec![]) } else { (more()?, vec![more()?, more()?, more()?, more()?]) };
+        let gauge = new_texture(device, (CELLS, CELLS, RGBA32F), 1 | 4)?;
         let past = [blank.clone(), blank.clone()];
         let lit = if lift { vec![new_texture(device, (input.0, input.1, format), 1 | 4)?] } else { vec![] };
-        Some(Levels { lit, light: (0.0, 1.0), past, plan, luma: vec![], rest: vec![], learned: [0; SLOTS], motion: vec![], motion_of: (0, 0), chosen: [blank.clone(), blank.clone()], fine: std::array::from_fn(|_| blank.clone()), camera: blank.clone(), clean, detail, thoughts, blank, polished: vec![] })
+        Some(Levels { lit, light: (0.0, 1.0), past, plan, luma: vec![], rest: vec![], learned: [0; SLOTS], motion: vec![], motion_of: (0, 0), chosen: [blank.clone(), blank.clone()], fine: std::array::from_fn(|_| blank.clone()), camera: blank.clone(), clean, detail, gauge, thoughts, blank, polished: vec![] })
     }
 
     /// One of the game's pictures the way it gets shown. Each one is enlarged once, however
@@ -863,17 +897,20 @@ impl Levels {
                 (_, Image::Camera) => self.camera.clone(),
                 (_, Image::Clean) => self.clean.clone(),
                 (_, Image::Detail) => self.detail.clone(),
+                (_, Image::Gauge) => self.gauge.clone(),
                 (_, Image::Thought { step, part }) => self.thoughts.get(step * 2 + part).unwrap_or(&self.blank).clone(),
                 _ => self.blank.clone(),
             })
         };
         for s in steps {
+            if s.shader == GAUGE && !gauges() { continue; }
             let from = [get(s.cur), get(s.prev), get(s.motion), get(s.back), get(s.mask)];
             let (into, also) = (get(s.into).ok_or("no target")?, get(s.also));
             let t = if s.shader == REFINE { CLEAN.load(Relaxed) as u8 as f32 } else if s.shader == LIFT { self.light.0 } else if s.shader == ENLARGE { self.plan.doubles() } else { t };
             // Enlarging brings its own sharpness: before it, only noise goes.
-            let sharpness = if s.shader == LIFT { self.light.1 } else if s.into == Image::Clean { 0.0 } else { 0.5 };
+            let sharpness = if s.shader == LIFT { self.light.1 } else if s.shader == ENLARGE { strong() } else if s.into == Image::Clean { 0.0 } else { 0.5 };
             tools.pass(buffer, s.shader, from.each_ref().map(|f| f.as_ref()), [Some(&into), also.as_ref()], params(s, t, sharpness))?;
+            if s.shader == GAUGE { read_gauge(buffer, &into); }
         }
         Ok(())
     }

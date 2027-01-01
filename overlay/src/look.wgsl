@@ -1,6 +1,6 @@
 // Written by test/learn/emit.py: the small network that looks at the game's picture and
 // says what "enlarge" has to add between its pixels. Each step sees 3x3 pixels of the one
-// before, so the last knows about 7x7 of the game's. Trained by test/learn/learn.sh.
+// before, so the last knows about 7x7 of the game's. Trained by test/learn/train.py.
 struct Two { @location(0) a: vec4f, @location(1) b: vec4f }
 fn near_(o: vec2i) -> vec2i { return clamp(o, vec2i(0), vec2i(p.size) - 1); }
 @fragment fn look1(in: Out) -> Two {

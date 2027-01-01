@@ -70,7 +70,7 @@ P
   for size in "1440 900 2" "1440 900 2 10" "1920 1200 2"; do
     set -- $size; n=$1x$2-${4:-0}; "$work/picture" $1 $2 $3 ${4:-0} "$out/small.ppm"; mkdir -p "$out/$n"
     echo "## The upscaler, $1x$2 to 2880x1800, noise ${4:-0}"; echo '```'; "$work/upscale" "$work/flow.metal" "$work/names.txt" "$out/small.ppm" "$out/large.ppm" "$out/$n" 2>&1; echo '```'
-    for w in "$out/$n"/up*.ppm; do sips -s format jpeg -s formatOptions 80 "$w" --out "${w%.ppm}.jpg" >/dev/null 2>&1 && echo "CROP $n-$(basename "$w" .ppm) $(base64 -i "${w%.ppm}.jpg" | tr -d '\n')"; rm -f "$w"; done
+    rm -f "$out/$n"/up*.ppm
   done )
 }
 if [ -n "${PROBE:-}" ]; then # only: what can this Mac draw, and which upscaler is better?

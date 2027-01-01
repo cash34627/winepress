@@ -8,9 +8,30 @@ fn quarter(q: vec2i) -> f32 {
     let at = clamp(q, vec2i(0), vec2i(p.size) * 2 - 1);
     return textureLoad(prev, at / 2, 0)[(at.y % 2) * 2 + at.x % 2];
 }
+// How soft the game's picture is. Games that smooth their edges over time hand over a softer
+// one than those that do not, and take more of what the network adds. At every clear edge, how
+// much of the change over two pixels happens within one of them: all of it if the edge is hard,
+// half of it if it is soft. This draws 16x16 pixels; each looks at 256 places of its part.
+@fragment fn gauge(in: Out) -> @location(0) vec4f {
+    let cell = floor(in.pos.xy) * 16.0;
+    let last = vec2i(p.size) - 1;
+    var sum = vec2f(0.0);
+    for (var i = 0; i < 256; i++) {
+        let at = vec2i((cell + vec2f(f32(i % 16), f32(i / 16)) + 0.5) / 256.0 * p.size);
+        let c = light(textureLoad(cur, at, 0).rgb);
+        sum += edge(light(textureLoad(cur, max(at - vec2i(1, 0), vec2i(0)), 0).rgb), c, light(textureLoad(cur, min(at + vec2i(1, 0), last), 0).rgb));
+        sum += edge(light(textureLoad(cur, max(at - vec2i(0, 1), vec2i(0)), 0).rgb), c, light(textureLoad(cur, min(at + vec2i(0, 1), last), 0).rgb));
+    }
+    return vec4f(sum, 0.0, 1.0);
+}
+fn edge(a: f32, b: f32, c: f32) -> vec2f {
+    let all_ = abs(c - a);
+    return select(vec2f(0.0), vec2f(max(abs(b - a), abs(c - b)), all_), all_ > 0.06);
+}
 // Crisp, but without bright and dark seams: what is added may take a spot a little beyond
 // the four pixels around it, in proportion to how different those are, and no further.
-fn kept(c: vec3f, more: f32, uv: vec2f) -> vec4f {
+fn kept(c: vec3f, added: f32, uv: vec2f) -> vec4f {
+    let more = added * p.sharp;
     let four = textureGather(1, cur, smp, uv);
     let least = min(min(four.x, four.y), min(four.z, four.w));
     let most = max(max(four.x, four.y), max(four.z, four.w));

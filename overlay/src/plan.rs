@@ -3,7 +3,7 @@
 
 pub const SOURCE: &str = concat!(include_str!("flow.wgsl"), include_str!("scale.wgsl"), include_str!("look.wgsl"));
 /// The steps' shaders, in the order of `Step::shader`.
-pub const SHADERS: [&str; 17] = ["shrink", "halve", "search", "agree", "choose", "draw", "enlarge", "look1", "rest", "settle", "outline", "refine", "smooth_", "camera", "lift", "look2", "look3"];
+pub const SHADERS: [&str; 18] = ["shrink", "halve", "search", "agree", "choose", "draw", "enlarge", "look1", "rest", "settle", "outline", "refine", "smooth_", "camera", "lift", "look2", "look3", "gauge"];
 const SHRINK: usize = 0;
 const HALVE: usize = 1;
 const SEARCH: usize = 2;
@@ -20,6 +20,7 @@ const CAMERA: usize = 13;
 pub const LIFT: usize = 14;
 const LOOK2: usize = 15;
 const LOOK3: usize = 16;
+pub const GAUGE: usize = 17;
 pub const REFINE: usize = 11;
 /// The picture in which motion is looked for is so many times smaller, and no wider than this.
 /// Larger ones cost far more and find no more: small things mislead more often.
@@ -53,6 +54,8 @@ pub enum Image {
     /// What the upscaler's network thinks of the game's picture, step by step, and its result.
     Thought { step: usize, part: usize },
     Detail,
+    /// How soft the game's picture is.
+    Gauge,
     /// The screen.
     Output,
     None,
@@ -63,9 +66,9 @@ pub fn placed_by(shader: usize) -> &'static str { if shader == CHOOSE { "scene" 
 
 /// What kind of texture a shader draws to.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind { Rest, Luma, Motion, Thought, Color }
+pub enum Kind { Rest, Luma, Motion, Thought, Gauge, Color }
 pub fn kind(shader: usize) -> Kind {
-    match shader { REST => Kind::Rest, LOOK1 | LOOK2 => Kind::Thought, LOOK3 => Kind::Motion, SHRINK | HALVE => Kind::Luma, SEARCH | AGREE | CHOOSE | SETTLE | OUTLINE | SMOOTH | CAMERA => Kind::Motion, _ => Kind::Color }
+    match shader { REST => Kind::Rest, GAUGE => Kind::Gauge, LOOK1 | LOOK2 => Kind::Thought, LOOK3 => Kind::Motion, SHRINK | HALVE => Kind::Luma, SEARCH | AGREE | CHOOSE | SETTLE | OUTLINE | SMOOTH | CAMERA => Kind::Motion, _ => Kind::Color }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -165,6 +168,7 @@ impl Plan {
         if large {
             let thought = |step, part| Image::Thought { step, part };
             let base = Step { size: self.input, ..BLANK };
+            steps.push(Step { shader: GAUGE, cur: self.picture(true), into: Image::Gauge, ..base });
             steps.push(Step { shader: LOOK1, cur: from, into: thought(0, 0), also: thought(0, 1), ..base });
             steps.push(Step { shader: LOOK2, cur: thought(0, 0), prev: thought(0, 1), into: thought(1, 0), also: thought(1, 1), ..base });
             steps.push(Step { shader: LOOK3, cur: thought(1, 0), prev: thought(1, 1), into: Image::Detail, ..base });
@@ -191,6 +195,18 @@ impl Plan {
     }
 }
 
+/// Width and height of what `gauge` draws.
+pub const CELLS: usize = 16;
+/// How much of what the network adds suits a picture, from what `gauge` found, four numbers a
+/// cell. Chosen so that hard edges stay what they are and soft pictures get crisp. It follows
+/// slowly, or the picture would pulse. None if there is too little to see, as on a black screen.
+pub fn strength(cells: &[f32], was: Option<f32>) -> Option<f32> {
+    let (most, all) = cells.chunks_exact(4).fold((0.0, 0.0), |s, c| (s.0 + c[0], s.1 + c[1]));
+    if !(all > 20.0 && f32::is_finite(most) && f32::is_finite(all)) { return None; }
+    let fits = (1.0 - (most / all - 0.815) * 4.6).clamp(0.45, 1.4);
+    Some(was.map_or(fits, |w| w + (fits - w) * 0.15))
+}
+
 /// The shaders' `Params`.
 pub fn params(step: &Step, t: f32, sharp: f32) -> [f32; 8] {
     [step.texel[0], step.texel[1], step.parent[0], step.parent[1], t, if step.swapped { 1.0 } else { sharp }, step.size.0 as f32, step.size.1 as f32]
@@ -199,6 +215,16 @@ pub fn params(step: &Step, t: f32, sharp: f32) -> [f32; 8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn soft_pictures_get_more_and_it_never_jumps() {
+        let cells = |most: f32| [most, 1.0, 0.0, 1.0].repeat(CELLS * CELLS);
+        assert_eq!(strength(&cells(1.0), None), Some(0.45));
+        assert!((strength(&cells(0.815), None).unwrap() - 1.0).abs() < 1e-3);
+        assert_eq!(strength(&cells(0.5), None), Some(1.4));
+        assert!((strength(&cells(0.5), Some(0.45)).unwrap() - 0.5925).abs() < 1e-3);
+        assert_eq!(strength(&[0.0; 4 * CELLS * CELLS], Some(0.7)), None);
+        assert_eq!(strength(&[f32::NAN; 4 * CELLS * CELLS], None), None);
+    }
 
     #[test]
     fn every_step_reads_what_an_earlier_one_made() {
