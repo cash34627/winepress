@@ -19,9 +19,9 @@ M
 for side in old new; do
   xcrun -sdk macosx metal -std=metal3.0 -c "flow/$side.metal" -o "$t/$side.air" && xcrun -sdk macosx metallib "$t/$side.air" -o "$t/$side.metallib" || continue
   for n in $(grep -o '^fragment [A-Za-z]* [a-z_0-9]*' "flow/$side.metal" | awk '{print $3}'); do
-    case $n in rest) c=R8Unorm ;; shrink|halve) c=RG8Unorm ;; sense) c=RG16Float ;; draw|enlarge|refine) c=BGRA8Unorm ;; *) c=RGBA16Float ;; esac
-    v=whole; [ "$n" = choose ] && v=scene
-    echo "{\"libraries\":{\"paths\":[{\"label\":\"l\",\"path\":\"$t/$side.metallib\"}]},\"pipelines\":{\"render_pipelines\":[{\"vertex_function\":\"alias:l#$v\",\"fragment_function\":\"alias:l#$n\",\"color_attachments\":[{\"pixel_format\":\"$c\"}]}]}}" > "$t/f.mtlp-json"
+    case $n in rest) c=R8Unorm ;; shrink|halve) c=RG8Unorm ;; sense) c=RG16Float ;; draw|enlarge|refine|lift) c=BGRA8Unorm ;; *) c=RGBA16Float ;; esac
+    v=whole; [ "$n" = choose ] && v=scene; more=; case $n in look[12]) more=",{\"pixel_format\":\"$c\"}" ;; esac
+    echo "{\"libraries\":{\"paths\":[{\"label\":\"l\",\"path\":\"$t/$side.metallib\"}]},\"pipelines\":{\"render_pipelines\":[{\"vertex_function\":\"alias:l#$v\",\"fragment_function\":\"alias:l#$n\",\"color_attachments\":[{\"pixel_format\":\"$c\"}$more]}]}}" > "$t/f.mtlp-json"
     xcrun -sdk macosx metal-tt -arch applegpu_g13g "$t/$side.metallib" "$t/f.mtlp-json" -o "$out/$side.flow_$n.gpu" > "$out/$side.flow_$n.log" 2>&1 || echo "$side $n failed"
   done
 done
