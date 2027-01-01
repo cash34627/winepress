@@ -37,6 +37,16 @@ What is different (winepress.patch):
   short is never trusted again. Pictures that are cleared next aren't written out.
   The first is a trial and off unless DXMT_KEEP_LOADS=0 (Lean drawing in Winepress):
   its pictures have not been checked on an Apple chip.
+- Small constant buffers that a game rewrites for each draw are not buffers of their own
+  any more. Their bytes go straight into one stream that the chip reads, so a rewrite is
+  one copy, without a new allocation, tracker or reference.
+- What a game says it no longer needs (DiscardView, DiscardResource) is used: such a
+  picture is neither read before the next pass nor written out after the last one.
+- When the chip has nothing left to do, the finished part of a frame is handed over at
+  once, where it used to wait for the end of the frame.
+- Asking for the time no longer splits a pass in two.
+- Fixed: after a buffer was bound a second time with another offset, a draw could read its
+  constants from the old place. Version 0.81 itself has this fault.
 - It is built for x86-64-v2 with link-time and profile-guided optimization.
 
 `source.tar.xz` is the complete modified source of these three DLLs. `build.py` builds

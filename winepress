@@ -9,7 +9,7 @@
 set -u
 set -o pipefail
 
-VERSION="1.4.0"
+VERSION="1.5.0"
 
 # An app opened from Finder gets no language settings, and without them file
 # names with accents or non-Latin letters come out garbled.
@@ -555,13 +555,12 @@ cmd_list() {
     for g in "$GAMES"/*/; do
       [ -f "$g/path" ] || continue
       id=$(basename "$g"); printf '%s{"id":%s' "$sep" "$(json_str "$id")"; sep=,
-      for k in name path bottle arch api auto mode anticheat hud dxr metalfx speed tune native smooth lean boost sharp upscaler pilot limit quick sync fps overlay button favorite args played load waits cause way engine problem plan plan.level sessions time; do
+      for k in name path bottle arch api auto mode anticheat hud dxr metalfx speed smooth lean boost sharp upscaler pilot limit quick sync fps overlay button favorite args played load waits cause way engine problem plan plan.level sessions time versus versus.result; do
         if [ $k = auto ]; then printf ',"auto":%s' "$(json_str "$(auto_mode "$id")")"
         else printf ',"%s":%s' "$k" "$(json_str "$(get "$id" "$k")")"; fi
       done
       if [ -d "$g/results" ]; then printf ',"results":%s' "$(json_str "$(cd "$g/results" && for k in *; do [ -f "$k" ] && printf '%s %s\n' "$k" "$(head -1 "$k")"; done)")"; fi
       if [ -s "$g/cover" ]; then printf ',"cover":%s' "$(json_str "$(cksum < "$g/cover")")"; fi
-      if [ -n "$(unreal_project "$(get "$id" path)")" ]; then printf ',"tunable":true'; fi
       if [ -s "$g/report.txt" ]; then printf ',"reported":%s' "$(json_str "$(file_time "$g/report.txt")")"; fi
       if owns_bottle "$id"; then printf ',"owned":true'; fi
       printf '}'
@@ -595,6 +594,32 @@ two_ways() {
   [ "$(get "$1" mode auto)" = auto ] && [ "$(get "$1" auto)" = d3dmetal ] && [ "$(get "$1" api)" = dx12 ] && [ -n "$(engine_of "$(get "$1" path)")" ]
 }
 
+# "Compare engines" in the game's menu measures the same place with two engines, one
+# restart in between. The file "versus" has a line for each, "versus.next" the engine for
+# the next start only, and "versus.result" the better one, by how much, and a sentence.
+versus_engines() { # versus_engines GAME MODE: what can be compared, MODE among them
+  local two=""
+  case "$(get "$1" arch):$(get "$1" api)" in
+    x64:dx12) if can_d3dmetal && [ -n "$(engine_of "$(get "$1" path)")" ]; then two="dxmt d3dmetal"; fi ;;
+    x64:dx11|x64:dx10) if can_d3dmetal; then two="dxmt d3dmetal"; else two="dxmt dxvk"; fi ;;
+    x86:dx11|x86:dx10) two="dxmt dxvk" ;;
+  esac
+  [ -n "$two" ] || return 0
+  case " $two " in *" $2 "*) printf '%s' "$two" ;; *) printf '%s %s' "$2" "${two%% *}" ;; esac
+}
+engine_name() { case "$1" in d3dmetal) printf "Apple’s engine" ;; dxmt) printf "the Winepress engine" ;; *) mode_name "$1" ;; esac; }
+versus_end() { # versus_end GAME: uses what a comparison found
+  local winner by text
+  [ -s "$GAMES/$1/versus.result" ] && [ ! -e "$GAMES/$1/versus.used" ] || return 0
+  read -r winner by text < "$GAMES/$1/versus.result"
+  valid_mode "$winner" || return 0
+  : "$by"; put "$1" versus.used 1
+  if two_ways "$1" && { [ "$winner" = dxmt ] || [ "$winner" = d3dmetal ]; }; then
+    rm -f "${GAMES:?}/$1/way.fps"; if [ "$winner" = dxmt ]; then put "$1" way dx11; else put "$1" way dx12; fi
+  elif [ "$(effective_mode "$1")" != "$winner" ]; then put "$1" mode "$winner"; fi
+  say "COMPARED $text"; event "$1" speed "$text"
+}
+
 auto_mode() { # the usual choice, unless a measurement found a clearly faster one
   local m best fps usual
   case "$(get "$1" way)" in first|try|dx11) if two_ways "$1"; then printf dxmt; return; fi ;; esac
@@ -618,68 +643,34 @@ unreal_project() { # the project name of an Unreal game, which names its setting
   if [ -n "$dir" ]; then basename "${dir%/Binaries/Win*}"; fi
 }
 
-# An Unreal game can draw fewer pixels and rebuild the rest from its earlier pictures.
-# That looks far better than a smaller screen, which throws the detail away for good, so
-# such a game keeps the whole screen. On very large ones the rebuilding costs too much.
-rebuild_share() { # rebuild_share GAME: sets SHARE, the percent of each side that it draws
-  local w h
-  SHARE=""
-  [ -n "$(unreal_project "$(get "$1" path)")" ] || return 0
-  read -r w h _ <<EOT
-$(helper screen now 2>/dev/null)
-EOT
-  case "$w:$h" in *[!0-9:]*|:*|*:) return 0 ;; esac
-  [ $((w * h)) -le 2400000 ] || return 0
-  case "$SPEED:$(get "$1" tune off)" in
-    faster:light) SHARE=84 ;; faster:strong) SHARE=64 ;; faster:max) SHARE=56 ;;
-    fastest:light) SHARE=70 ;; fastest:strong) SHARE=52 ;; fastest:max) SHARE=50 ;;
-  esac
-}
-
-tune_game() { # write or remove the settings that make an Unreal game lighter
-  local project level local_dir small=""
-  project=$(unreal_project "$(get "$1" path)"); level=$(get "$1" tune off)
-  [ -n "$project" ] || return 0
-  if [ "$(get "$1" plan.small)" = on ]; then small=+small; fi
-  if [ "$(get "$1" sync on)" != on ]; then small=$small+free; fi
-  if [ -n "${SHARE:-}" ]; then small=$small+share$SHARE; fi
-  for local_dir in "$BOTTLES/$2/drive_c/users"/*/AppData/Local; do
-    case "$local_dir" in */Public/*|*'*'*) continue ;; esac
-    helper unreal "$local_dir" "$project" "$level$small" || say "Warning: the game's settings could not be changed."
-  done
-}
-
 cmd_preset() { # a set of choices with one name
   [ $# -eq 2 ] || die "usage: winepress preset GAME auto|quality|balanced|fast"
   need_game "$1"
   case "$2" in
     auto) rm -f "${GAMES:?}/$1/slow" "${GAMES:?}/$1/way" "${GAMES:?}/$1/cause" "${GAMES:?}/$1/sync"; make_plan "$1"; take_way "$1"
-      put "$1" plan.level "$P_LEVEL"; put "$1" pilot "$P_LEVEL"; choices "$1" "$(level "$1" "$P_LEVEL")"; return ;;
-    quality) choices "$1" "normal off off off" ;;
-    balanced) choices "$1" "faster light off off" ;;
-    fast) choices "$1" "fastest strong off off" ;;
+      put "$1" plan.level "$P_LEVEL"; put "$1" pilot "$P_LEVEL"; choices "$1" "$(level "$P_LEVEL")"; return ;;
+    quality) choices "$1" "normal off off" ;;
+    balanced) choices "$1" "faster off off" ;;
+    fast) choices "$1" "fastest off off" ;;
     *) die "unknown preset '$2'" ;;
   esac
   put "$1" pilot off
 }
-choices() { # choices GAME "SPEED TUNE [BOOST SHARP]": without the last two, those stay as they are
-  local speed tune boost sharp
-  read -r speed tune boost sharp <<EOT
+choices() { # choices GAME "SIZE [BOOST SHARP]": without the last two, those stay as they are
+  local speed boost sharp
+  read -r speed boost sharp <<EOT
 $2
 EOT
-  put "$1" speed "$speed"; put "$1" tune "$tune"
+  put "$1" speed "$speed"
   if [ -n "$boost" ]; then put "$1" boost "$boost"; put "$1" sharp "$sharp"; fi
 }
-picture() { printf '%s %s' "$(get "$1" speed normal)" "$(get "$1" tune off)"; }
-level() { # the SPEED and TUNE that the automatic preset uses for GAME at LEVEL, from pretty to fast
-  local light=light strong=strong max=max
-  local three=faster # Unreal then draws fewer pixels by itself, so the screen need not shrink as well
-  if [ -z "$(unreal_project "$(get "$1" path)")" ]; then light=off; strong=off; max=off; three=fastest
-  elif [ "$(get "$1" cause)" = processor ]; then # fewer pixels would not help
-    case "$2" in 1) printf 'normal off' ;; 2) printf 'normal light' ;; 3) printf 'normal strong' ;; *) printf 'normal max' ;; esac
-    return
-  fi
-  case "$2" in 1) printf 'normal off' ;; 2) printf 'faster %s' $light ;; 3) printf '%s %s' $three $strong ;; *) printf 'fastest %s' $max ;; esac
+# How much the game draws: normal (the screen as it is, which on a Retina screen has
+# two pixels each way for every one of these), faster and fastest (less), native (every
+# pixel), or a size such as 1680x1050 out of those the screen can take.
+picture() { get "$1" speed normal; }
+own_size() { case "$(picture "$1")" in native|*[0-9]x[0-9]*) ;; *) false ;; esac; } # the player's choice
+level() { # the picture that the automatic preset uses at LEVEL, from pretty to fast
+  case "$1" in 1) printf normal ;; 2) printf faster ;; *) printf fastest ;; esac
 }
 # Before a game starts: what this Mac and the game's own files call for.
 make_plan() { # make_plan GAME; sets P_WAY and P_LEVEL, and leaves the reasons for the app
@@ -690,10 +681,8 @@ make_plan() { # make_plan GAME; sets P_WAY and P_LEVEL, and leaves the reasons f
   fps=$(sed -n "s/^$mode \([1-9][0-9]*\)$/\1/p" "$SPEED_DIR/result" 2>/dev/null)
   if grep -qx 'dxmt 0' "$SPEED_DIR/result" 2>/dev/null; then own=0; fi
   out=$(helper plan "$file" "$(game_root "$1")" "$(engine_of "$file")" "$(get "$1" api)" "$mode" $ways $own "$fps" "$GAMES/$1/facts" 2>/dev/null)
-  case "$out" in WAY*LEVEL\ [1-4]*) ;; *) return 1 ;; esac
+  case "$out" in WAY*LEVEL\ [1-3]*) ;; *) return 1 ;; esac
   P_WAY=$(printf '%s\n' "$out" | sed -n 's/^WAY //p'); P_LEVEL=$(printf '%s\n' "$out" | sed -n 's/^LEVEL //p')
-  if [ "$P_LEVEL" = 4 ] && [ -z "$(unreal_project "$file")" ]; then P_LEVEL=3; fi
-  put "$1" plan.small "$(printf '%s\n' "$out" | sed -n 's/^SMALL //p')"
   if [ -f "$GAMES/$1/way.fps" ]; then # both were measured, which beats any guess
     case "$(get "$1" way)" in
       dx11) mode="The Winepress engine. Both were measured with this game, and it was the faster one." ;;
@@ -712,37 +701,34 @@ take_way() { # which engine gets the first try; "first" and "try" are not decide
 # up or down from what the last sessions taught, and back again later.
 adapt() { # adapt GAME
   local was at now line
-  [ "$(get "$1" native off)" != on ] || return 0 # the size is up to the player
+  ! own_size "$1" || return 0
   make_plan "$1" || return 0
   at=$(get "$1" pilot off); was=$(get "$1" plan.level)
   if [ ! -e "$GAMES/$1/hand" ]; then
     # Until 1.1, turning on the upscaler or Frame Boost switched Automatic off as well,
     # so nothing was learned any more. Catch up with what the last session showed.
     put "$1" hand 1
-    # The third level used to shrink the screen even further, which looked worse than need be.
-    if [ "$at" = 3 ] && [ "$(picture "$1")" = "fastest strong" ]; then choices "$1" "$(level "$1" 3)"; fi
-    case "$at:$was" in off:[1-4])
-      if [ "$(get "$1" sharp off)$(get "$1" boost off)" != offoff ] && [ "$(picture "$1")" = "$(level "$1" "$was")" ]; then
+    case "$at:$was" in off:[1-3])
+      if [ "$(get "$1" sharp off)$(get "$1" boost off)" != offoff ] && [ "$(picture "$1")" = "$(level "$was")" ]; then
         put "$1" pilot "$was"; put "$1" plan.level "$P_LEVEL"
         line=$(pilot "$1" "$GAMES/$1/path"); line=${line#PILOT }; line=${line/ next time/ now}
-        if [ "$(get "$1" pilot off)" = "$was" ] && [ "$P_LEVEL" -gt "$was" ]; then put "$1" pilot "$P_LEVEL"; choices "$1" "$(level "$1" "$P_LEVEL")"; fi
+        if [ "$(get "$1" pilot off)" = "$was" ] && [ "$P_LEVEL" -gt "$was" ]; then put "$1" pilot "$P_LEVEL"; choices "$1" "$(level "$P_LEVEL")"; fi
         say "PLAN ${line:+$line }Automatic is on again for $(get "$1" name), together with the upscaler or Frame Boost."
         return 0
       fi ;;
     esac
   fi
-  case "$at" in [1-4]) ;; *) return 0 ;; esac
-  [ "$(picture "$1")" = "$(level "$1" "$at")" ] || return 0
+  case "$at" in [1-3]) ;; *) return 0 ;; esac
+  [ "$(picture "$1")" = "$(level "$at")" ] || return 0
   put "$1" plan.level "$P_LEVEL"
   if [ -z "$was" ]; then # from an earlier version of Winepress, which kept too large a picture
     take_way "$1"
     now=$P_LEVEL
     if ls "$GAMES/$1/results"/* >/dev/null 2>&1 && [ "$at" -gt $now ]; then now=$at; fi # learned, not guessed
   else now=$((at + P_LEVEL - was)); fi
-  if [ $now -lt 1 ]; then now=1; elif [ $now -gt 4 ]; then now=4; fi
-  if [ $now -eq 4 ] && [ -z "$(unreal_project "$(get "$1" path)")" ]; then now=3; fi
+  if [ $now -lt 1 ]; then now=1; elif [ $now -gt 3 ]; then now=3; fi
   [ $now -ne "$at" ] || return 0
-  rm -f "${GAMES:?}/$1/slow"; put "$1" pilot $now; choices "$1" "$(level "$1" $now)"
+  rm -f "${GAMES:?}/$1/slow"; put "$1" pilot $now; choices "$1" "$(level $now)"
   case "$(get "$1" way)" in try) rm -f "${GAMES:?}/$1/way" ;; try12) put "$1" way first ;; esac # compares like with like
   if [ $now -gt "$at" ]; then say "PLAN This Mac has less power to spare than last time, so $(get "$1" name) gets a lighter picture."
   else say "PLAN This Mac has more power to spare than last time, so $(get "$1" name) gets a nicer picture."; fi
@@ -766,10 +752,7 @@ EOT
     if [ $((${wait:-0} * 5)) -ge "$frame" ]; then printf screen; else printf cap; fi
   elif [ "${cpu:-0}" -ge 80 ] && [ "${gpu:-0}" -lt 80 ]; then printf processor; fi
 }
-pixel_share() { # how much work GAME's picture is at LEVEL, in percent of the full one; the third
-  # draws 36 percent of the pixels in an Unreal game, and with fewer effects in them
-  case "$2:$(unreal_project "$(get "$1" path)" | head -c 1)" in 1:*) echo 100 ;; 2:*) echo 64 ;; 3:) echo 42 ;; 3:*) echo 30 ;; *) echo 18 ;; esac
-}
+pixel_share() { case "$1" in 1) echo 100 ;; 2) echo 75 ;; *) echo 46 ;; esac; } # of the pixels at LEVEL, in percent
 lighter() { # lighter GAME: the next step for a slow game; shares the variables of pilot
   case "$cause" in screen|cap)
     if [ "$(get "$1" sync on)" = on ]; then
@@ -781,34 +764,33 @@ lighter() { # lighter GAME: the next step for a slow game; shares the variables 
     fi
     return 0 ;; # a lighter picture would change nothing
   esac
-  if [ "$cause" = processor ] && [ $most -eq 4 ]; then
-    if [ "$fps" -ge 38 ]; then want=3; else want=4; fi
-    if [ "$(get "$1" cause)" != processor ] || [ "$at" -lt $want ]; then
-      rm -f "${GAMES:?}/$1/slow"; put "$1" cause processor; put "$1" pilot $want; choices "$1" "$(level "$1" $want)"
-      say "PILOT $name ran at $fps FPS, held back by the processor. Next time it gets fewer things to draw, because a smaller screen would not help."; return 0
+  if [ "$cause" = processor ]; then
+    # Fewer pixels are no help to the processor, so the picture stays as nice as it is.
+    if [ "$(get "$1" cause)" != processor ]; then
+      put "$1" cause processor
+      say "PILOT $name ran at $fps FPS, held back by the processor. A smaller picture would not help, so it stays as it is. Frame Boost can make it smoother."
     fi
-  elif [ "$cause" = chip ] && [ "$(get "$1" cause)" = processor ]; then
-    rm -f "${GAMES:?}/$1/cause" "${GAMES:?}/$1/slow"; at=1
+    return 0
   fi
+  rm -f "${GAMES:?}/$1/cause"
   printf '%s\n' "$at" >> "$GAMES/$1/slow"
   if [ "$at" -lt $most ]; then
     want=$((at + 1))
     if [ "$cause" = chip ]; then # straight to the size that this chip can fill at 58 FPS
-      now=$(($(pixel_share "$1" "$at") * fps / 58))
-      while [ $want -lt $most ] && [ "$(pixel_share "$1" $want)" -gt $now ]; do want=$((want + 1)); done
+      now=$(($(pixel_share "$at") * fps / 58))
+      while [ $want -lt $most ] && [ "$(pixel_share $want)" -gt $now ]; do want=$((want + 1)); done
     fi
-    at=$want; put "$1" pilot $at; choices "$1" "$(level "$1" $at)"
+    at=$want; put "$1" pilot $at; choices "$1" "$(level $at)"
     say "PILOT $name ran at $fps FPS. It gets a lighter picture next time."
   else say "PILOT $name ran at $fps FPS, with the lightest settings there are."; fi
 }
 # The automatic preset: looks at how fast the game ran, and picks a lighter or a
 # nicer picture for the next start. A level that was too slow is not tried again.
 pilot() { # pilot GAME SINCE
-  local at now most=4 f name fps low secs gpu cpu swap was cause want with
-  [ "$(get "$1" native off)" != on ] || return 0
+  local at now most=3 f name fps low secs gpu cpu swap was cause want with
   at=$(get "$1" pilot off)
   case "$at" in
-    [1-4]) if [ "$(picture "$1")" != "$(level "$1" "$at")" ]; then put "$1" pilot off; at=off; fi ;; # changed in the game's menu
+    [1-3]) if [ "$(picture "$1")" != "$(level "$at")" ]; then put "$1" pilot off; at=off; fi ;; # changed in the game's menu
     *) at=off ;;
   esac
   f=$(ls -t "$GAMES/$1/results" 2>/dev/null | head -1)
@@ -820,7 +802,6 @@ EOT
   : "$low" "$cpu" "$swap"
   [ "${secs:-0}" -ge 60 ] || return 0
   name=$(get "$1" name)
-  [ -n "$(unreal_project "$(get "$1" path)")" ] || most=3
   cause=$(limited_by "$1")
   # One thing at a time. A lighter picture is a sure gain, so where much is missing it
   # goes first; which engine suits the game is found out after that, whoever chose the
@@ -860,27 +841,26 @@ EOT
   [ $at != off ] || return 0
   if [ "$fps" -lt 50 ]; then lighter "$1"
   elif [ "$fps" -ge 58 ] && [ "${gpu:-0}" -gt 0 ] && [ "$gpu" -lt 60 ] && [ "$at" -gt 1 ] && ! grep -qx "$((at - 1))" "$GAMES/$1/slow" 2>/dev/null; then
-    at=$((at - 1)); put "$1" pilot $at; choices "$1" "$(level "$1" $at)"
+    at=$((at - 1)); put "$1" pilot $at; choices "$1" "$(level $at)"
     say "PILOT $name ran at $fps FPS with room to spare. It gets a nicer picture next time."
   fi
 }
 
 cmd_use() { # go back to a combination of settings that was measured earlier
-  local mode speed tune upscale extra
+  local mode speed _ upscale extra
   [ $# -eq 2 ] || die "usage: winepress use GAME RESULT"
   need_game "$1"; [ -f "$GAMES/$1/results/$(basename "$2")" ] || die "no such result"
-  IFS=. read -r mode speed tune upscale extra <<EOT
+  IFS=. read -r mode speed _ upscale extra <<EOT
 $(basename "$2")
 EOT
-  put "$1" mode "$mode"; put "$1" tune "$tune"
-  if [ "$speed" = native ]; then put "$1" native on; else put "$1" native off; put "$1" speed "$speed"; fi
-  case "$extra" in *boost*) put "$1" boost on ;; *early*) put "$1" boost early ;; *) put "$1" boost off ;; esac
+  put "$1" mode "$mode"; put "$1" speed "$speed"
+  case "$extra" in *boost*|*early*) put "$1" boost on ;; *) put "$1" boost off ;; esac
   case "$upscale.$extra" in *sharp*|metalfx*) put "$1" sharp on ;; *) put "$1" sharp off ;; esac
   put "$1" pilot off
 }
 
 cmd_set() {
-  [ $# -eq 3 ] || die "usage: winepress set GAME name|mode|program|bottle|hud|dxr|metalfx|native|speed|tune|boost|sharp|limit|quick|smooth|lean|sync|fps|overlay|button|favorite|args VALUE"
+  [ $# -eq 3 ] || die "usage: winepress set GAME name|mode|program|bottle|hud|dxr|metalfx|speed|boost|sharp|limit|quick|smooth|lean|sync|fps|overlay|button|favorite|args VALUE"
   need_game "$1"
   case "$2" in
     name) [ -n "$3" ] || die "the name cannot be empty" ;;
@@ -888,13 +868,16 @@ cmd_set() {
     mode) [ "$3" = auto ] || valid_mode "$3" || die "unknown graphics mode '$3'" ;;
     program) set_program "$1" "$3"; return ;;
     bottle) [ -z "$3" ] || valid_name "$3" || die "invalid bottle name" ;;
-    speed) case "$3" in normal|faster|fastest) ;; *) die "speed must be normal, faster or fastest" ;; esac ;;
-    tune) case "$3" in off|light|strong|max) ;; *) die "tune must be off, light, strong or max" ;; esac ;;
+    speed) case "$3" in
+        normal|faster|fastest|native) ;;
+        *[!0-9x]*|x*|*x|*x*x*|*[0-9][0-9][0-9][0-9][0-9]*) die "speed must be normal, faster, fastest, native or a size such as 1680x1050" ;;
+        *[0-9][0-9][0-9]x[0-9][0-9][0-9]*) ;;
+        *) die "speed must be normal, faster, fastest, native or a size such as 1680x1050" ;;
+      esac ;;
     limit) case "$3" in 0|30|40|60|90|120) ;; *) die "limit must be 0, 30, 40, 60, 90 or 120" ;; esac ;;
-    boost) case "$3" in off|on|early) ;; *) die "boost must be off, on or early" ;; esac ;;
-    button) case "$3" in on|auto|off) ;; *) die "button must be on, auto or off" ;; esac ;;
+        button) case "$3" in on|auto|off) ;; *) die "button must be on, auto or off" ;; esac ;;
     quick) case "$3" in on|max|off) ;; *) die "quick must be on, max or off" ;; esac ;;
-    hud|dxr|metalfx|native|sharp|smooth|lean|sync|fps|overlay|favorite) case "$3" in on|off) ;; *) die "$2 must be on or off" ;; esac ;;
+    hud|dxr|metalfx|boost|sharp|smooth|lean|sync|fps|overlay|favorite) case "$3" in on|off) ;; *) die "$2 must be on or off" ;; esac ;;
     *) die "unknown setting '$2'" ;;
   esac
   put "$1" "$2" "$3"
@@ -902,7 +885,7 @@ cmd_set() {
     rm -f "${GAMES:?}/$1/way" "${GAMES:?}/$1/engine"
     if [ "$3" = auto ] && make_plan "$1"; then take_way "$1"; fi
   fi
-  case "$2" in speed|tune) put "$1" pilot off ;; esac # chosen by hand from now on
+  if [ "$2" = speed ]; then put "$1" pilot off; fi # chosen by hand from now on
 }
 
 cmd_remove() {
@@ -951,7 +934,8 @@ overlay_env() { # overlay_env FOLDER MODE: loads the menu, frame counter and Fra
   if can_d9vk; then modes="d9vk $modes"; fi
   if can_d3dmetal; then modes="d3dmetal $modes"; fi
   export DYLD_INSERT_LIBRARIES="$OVERLAY" WINEPRESS_GAME="$1" WINEPRESS_MODE="$2" WINEPRESS_MODES="$modes"
-  export WINEPRESS_CAN="${GAME_CAN:-}" WINEPRESS_SETUP="${GAME_SETUP:-}" WINEPRESS_SHARE="${SHARE:-}"
+  export WINEPRESS_SETUP="${GAME_SETUP:-}" WINEPRESS_SIZES="${SIZES:-}"
+  export WINEPRESS_VERSUS="${VERSUS:-}" WINEPRESS_TRIAL="$(if [ -n "${TRIAL:-}" ]; then echo 1; fi)"
 }
 
 quick_env() { # quick_env on|max : keeps finished frames from waiting in line for the graphics chip, which is felt as delay
@@ -1007,7 +991,7 @@ every_pixel() { # every_pixel BOTTLE on|off LOG
   [ "$(cat "$mark" 2>/dev/null || echo off)" != "$2" ] || return 0
   if run_limited 30 in_bottle "$1" "$WINE" reg add 'HKCU\Software\Wine\Mac Driver' /v RetinaMode /d "$(if [ "$2" = on ]; then echo y; else echo n; fi)" /f >>"$3" 2>&1; then
     printf '%s' "$2" > "$mark"
-    if [ "$2" = on ]; then say "The game may use every pixel of the screen now. Choose the resolution in its own menu."; fi
+    if [ "$2" = on ]; then say "The game may use every pixel of the screen now."; fi
   else say "Warning: the screen's full resolution could not be offered to the game."; fi
 }
 
@@ -1041,20 +1025,19 @@ launch() {
   [ "$bottle" = "$TEMPLATE" ] || make_bottle "$bottle"
   add_runtime "$bottle" # bottles from before Winepress 0.5.1 lack it
   if [ "$mode" != d3dmetal ]; then metalfx=off; fi
-  SHARE=""
-  if [ "${SPEED:-normal}" != normal ]; then
-    if [ -n "${GAME_ID:-}" ]; then rebuild_share "$GAME_ID"; fi
-    set_screen
-    # Unreal remembers its own resolution, which would undo the smaller one.
-    if [ "${GAME_ENGINE:-}" = unreal ] && [ -n "$SCREEN_W" ]; then
-      case " $* " in *[-/][Rr][Ee][Ss][Xx]=*) ;; *) set -- ${1+"$@"} "-ResX=$SCREEN_W" "-ResY=$SCREEN_H" ;; esac
-    fi
+  set_screen
+  # Games remember the resolution of the last time, which would undo this one.
+  if [ -n "$SCREEN_W" ]; then
+    case "${GAME_ENGINE:-}: $* " in
+      *:*[-/][Rr][Ee][Ss][Xx]=*|*:*-screen-width*) ;;
+      unreal:*) set -- ${1+"$@"} "-ResX=$SCREEN_W" "-ResY=$SCREEN_H" ;;
+      unity:*) case "$SPEED" in *[0-9]x[0-9]*|native|normal) set -- ${1+"$@"} -screen-width "$SCREEN_W" -screen-height "$SCREEN_H" ;; esac ;;
+    esac
   fi
   dlss_files "$bottle" "$metalfx"
   every_pixel "$bottle" "${NATIVE:-off}" "$log"
   watcher=""
   if [ -n "${GAME_ID:-}" ]; then
-    tune_game "$GAME_ID" "$bottle"
     # The menu inside the game asks for a restart or an end through this file.
     # Meanwhile this sees what the game is waiting for, for the menu and the app.
     rm -f "${GAMES:?}/$GAME_ID/pid" "$GAMES/$GAME_ID/load" "$GAMES/$GAME_ID/load.mean" "$GAMES/$GAME_ID/waits" "$GAMES/$GAME_ID/drawn" "$GAMES/$GAME_ID/away" "$GAMES/$GAME_ID/upscaler" "$GAMES/$GAME_ID/stalls"
@@ -1093,14 +1076,15 @@ launch() {
   return $rc
 }
 
-set_screen() { # lower the screen's resolution for this game; sets SCREEN_*
-  local file n=0
+set_screen() { # give the screen the size that this game should draw; sets SCREEN_*
+  local file n=0 every
   SCREEN_W=""; SCREEN_H=""; SCREEN_SCALE=""; SCREEN_PID=""
-  if [ "${SPEED:-normal}" = normal ] || [ -n "${SHARE:-}" ]; then
+  if [ "${SPEED:-normal}" = normal ]; then # nothing to do, except after another size
+    [ -n "${GAME_ID:-}" ] && [ -e "$GAMES/$GAME_ID/sized" ] || return 0
     read -r SCREEN_W SCREEN_H SCREEN_SCALE <<EOT
 $(helper screen now 2>/dev/null)
 EOT
-    if [ -n "${SHARE:-}" ]; then say "The game draws $((SCREEN_W * SHARE / 100)) x $((SCREEN_H * SHARE / 100)) and rebuilds $SCREEN_W x $SCREEN_H from that."; fi
+    rm -f "${GAMES:?}/$GAME_ID/sized"
     return 0
   fi
   file=$(mktemp "$LOGS/screen.XXXXXX") || return 0
@@ -1108,9 +1092,13 @@ EOT
   "$HELPER" inspect screen hold "$SPEED" >"$file" 2>/dev/null &
   SCREEN_PID=$!
   while [ ! -s "$file" ] && [ $n -lt 25 ] && kill -0 "$SCREEN_PID" 2>/dev/null; do sleep 0.2; n=$((n + 1)); done
-  read -r SCREEN_W SCREEN_H SCREEN_SCALE < "$file"
+  read -r SCREEN_W SCREEN_H SCREEN_SCALE every < "$file"
   rm -f "${file:?}"
-  if [ -n "$SCREEN_W" ]; then say "The screen runs at $SCREEN_W x $SCREEN_H until the game closes."; sleep 0.2
+  # "on": the game counts the screen's pixels, of which there are more than macOS counts.
+  NATIVE=${every:-off}
+  if [ -n "$SCREEN_W" ]; then
+    if [ -n "${GAME_ID:-}" ]; then put "$GAME_ID" sized 1; fi
+    say "The game gets a screen of $SCREEN_W x $SCREEN_H until it closes."; sleep 0.2
   else say "Warning: the screen's resolution could not be changed."; fi
   return 0
 }
@@ -1140,8 +1128,24 @@ cmd_play() {
   while :; do
     rm -f "${GAMES:?}/$id/request"
     started=$(date +%s)
+    TRIAL=$(get "$id" versus.next); rm -f "${GAMES:?}/$id/versus.next"
+    valid_mode "$TRIAL" || TRIAL=""
+    if [ -z "$TRIAL" ] && [ ! -s "$GAMES/$id/versus.result" ]; then rm -f "${GAMES:?}/$id/versus"; fi
     play_once "$id" "$plain" "$standard"; rc=$?
     took=$(($(date +%s) - started))
+    if [ -s "$GAMES/$id/versus.next" ]; then # the first half is done
+      remember_session "$id" "$started" $took
+      rm -f "${GAMES:?}/$id/request" "${GAMES:?}/$id/versus.result" "${GAMES:?}/$id/versus.used"
+      say "Restarting with $(engine_name "$(get "$id" versus.next)") to compare..."; continue
+    fi
+    if [ -n "$TRIAL" ] && [ ! -s "$GAMES/$id/versus.result" ] && [ $took -lt 90 ] && { [ $rc -ne 0 ] || [ ! -s "$GAMES/$id/drawn" ]; } && [ -z "$(get "$id" request)" ]; then
+      line=$(head -1 "$GAMES/$id/versus" 2>/dev/null); line=${line%% *}
+      if valid_mode "$line"; then
+        printf '%s 0 0 0 0 0\n' "$TRIAL" >> "$GAMES/$id/versus"
+        put "$id" versus.result "$line 0 This game does not run with $(engine_name "$TRIAL"), so $(engine_name "$line") stays on."; rm -f "${GAMES:?}/$id/versus.used"
+        versus_end "$id"; say "Starting it with $(engine_name "$line") again..."; continue
+      fi
+    fi
     if [ -f "$GAMES/$id/load.mean" ]; then mv -f "${GAMES:?}/$id/load.mean" "$GAMES/$id/load"; put "$id" load.mean "$(cat "$GAMES/$id/load")"; else rm -f "${GAMES:?}/$id/load"; fi
     if [ $took -lt 60 ] && { [ $rc -ne 0 ] || { [ -n "$GAME_FOLDER" ] && [ -s "$GAMES/$id/overlay.log" ] && [ ! -s "$GAMES/$id/drawn" ]; }; } && [ -z "$(get "$id" request)$(missing_components "$id")" ]; then
       case "$(get "$id" way)" in # it did not get far this way
@@ -1159,8 +1163,11 @@ cmd_play() {
       ended=$((ended + 1)); say "Something ended Steam from outside. Starting it again, so that it can go on..."; sleep 2; continue
     fi
     remember_session "$id" "$started" $took
-    line=$(pilot "$id" "$GAMES/$id/played")
-    if [ -n "$line" ]; then say "$line"; event "$id" speed "${line#PILOT }"; fi
+    if [ -s "$GAMES/$id/versus.result" ] && [ ! -e "$GAMES/$id/versus.used" ]; then versus_end "$id"
+    elif [ -z "$TRIAL" ]; then
+      line=$(pilot "$id" "$GAMES/$id/played")
+      if [ -n "$line" ]; then say "$line"; event "$id" speed "${line#PILOT }"; fi
+    fi
     case "$(get "$id" request)" in
       restart) say "Restarting..."; continue ;;
       quit) rm -f "${GAMES:?}/$id/request" "${GAMES:?}/$id/problem"; rc=0; reopen_apps; keep_copy "$id" >/dev/null; return 0 ;;
@@ -1198,7 +1205,7 @@ remember_session() { # remember_session GAME START SECONDS: START SECONDS FPS LO
   [ "$3" -ge 60 ] || return 0
   f=$(ls -t "$GAMES/$1/results" 2>/dev/null | head -1)
   if [ -n "$f" ] && [ -n "$(find "$GAMES/$1/results/$f" -newer "$GAMES/$1/played" 2>/dev/null)" ]; then read -r fps low secs < "$GAMES/$1/results/$f"; fi
-  printf '%s %s %s %s %s\n' "$2" "$3" "$fps" "$low" "$(effective_mode "$1")" >> "$GAMES/$1/sessions"
+  printf '%s %s %s %s %s\n' "$2" "$3" "$fps" "$low" "${TRIAL:-$(effective_mode "$1")}" >> "$GAMES/$1/sessions"
   if [ "$(wc -l < "$GAMES/$1/sessions")" -gt 60 ]; then tail -n 40 "$GAMES/$1/sessions" > "$GAMES/$1/sessions.new" && mv -f "$GAMES/$1/sessions.new" "$GAMES/$1/sessions"; fi
   all=$(get "$1" time 0); put "$1" time $((all + $3))
 }
@@ -1226,7 +1233,7 @@ diagnose() { # diagnose GAME CODE SECONDS
   elif [ -n "$lib" ]; then why="The game’s own file $lib is missing. The download is probably incomplete, so download it again."
   elif has 'no space left on device|ENOSPC'; then why="Your Mac ran out of disk space."
   elif has 'EasyAntiCheat|BattlEye|vgk\.sys'; then why="The game’s anti-cheat does not allow anything but real Windows."
-  elif has 'E_OUTOFMEMORY|8007000e|out of (video |device )?memory|Insufficient Memory'; then why="The game ran out of memory. Close other apps, and choose a smaller picture or stronger tuning."
+  elif has 'E_OUTOFMEMORY|8007000e|out of (video |device )?memory|Insufficient Memory'; then why="The game ran out of memory. Close other apps, and choose a smaller picture."
   elif has 'c000001d|illegal instruction'; then why="The game uses processor instructions that Apple’s Rosetta cannot translate."
   elif has 'c000007b'; then why="The game’s files are a mix of 32-bit and 64-bit. Download it again."
   elif has 'IOGPUCommandQueueErrorDomain|command buffer.*(abort|error)|device (removed|hung|lost)|DXGI_ERROR_DEVICE'; then why="The graphics chip gave up on a picture. Another graphics option may avoid that."
@@ -1251,28 +1258,24 @@ diagnose() { # diagnose GAME CODE SECONDS
 play_once() { # play_once GAME PLAIN STANDARD
   local id=$1 mode bottle file
   file=$(get "$id" path); [ -f "$file" ] || die "the game's file has moved: $file"
-  mode=$(effective_mode "$id"); bottle=$(get "$id" bottle)
+  mode=${TRIAL:-$(effective_mode "$id")}; bottle=$(get "$id" bottle)
   split_args "$(get "$id" args)"
   put "$id" played "$(date +%s)"
   say "Starting $(get "$id" name) ($mode)..."
   LAUNCH_DIR=$(get "$id" workdir)
-  SPEED=$(get "$id" speed normal); GAME_ENGINE=$(engine_of "$file"); FRAME_BOOST=off; NATIVE=$(get "$id" native off); SMOOTH=$(get "$id" smooth on); LEAN=$(get "$id" lean off)
-  # An upscaler is only worth something if the game draws less than the screen shows.
-  if [ "$SPEED" = normal ] && [ -z "$2" ] && [ "$(get "$id" sharp off)" = on ] && [ "$(get "$id" overlay on)" = on ] && overlay_ready; then SPEED=faster; fi
-  # With every pixel of the screen on offer, the game's own menu decides on the size.
-  if [ "$NATIVE" = on ]; then SPEED=normal; fi
+  SPEED=$(get "$id" speed normal); GAME_ENGINE=$(engine_of "$file"); FRAME_BOOST=off; NATIVE=off; SIZES=$(helper screen sizes 2>/dev/null); SMOOTH=$(get "$id" smooth on); LEAN=$(get "$id" lean off)
   USE_TUNED=""; if [ "$mode" = dxmt ] && [ -z "${3:-}" ] && use_tuned "$id"; then USE_TUNED=1; fi
   # These two translators know nothing newer than DirectX 11, so ask for that.
   case "$mode:$(get "$id" api):$GAME_ENGINE" in
     dxmt:dx12*:unreal|dxvk:dx12*:unreal) SPLIT=(${SPLIT[@]+"${SPLIT[@]}"} -dx11) ;;
     dxmt:dx12*:unity|dxvk:dx12*:unity) SPLIT=(${SPLIT[@]+"${SPLIT[@]}"} -force-d3d11) ;;
   esac
-  GAME_ID=$id; GAME_FOLDER=""; GAME_CAN=""; GAME_SETUP="$mode.$(if [ "$NATIVE" = on ]; then echo native; else get "$id" speed normal; fi).$(get "$id" tune off).plain"
+  VERSUS=$(versus_engines "$id" "$mode")
+  GAME_ID=$id; GAME_FOLDER=""; GAME_SETUP="$mode.$SPEED.off.plain"
   rm -f "${GAMES:?}/$id/overlay.log"
   if [ -z "$2" ] && [ "$(get "$id" overlay on)" = on ] && overlay_ready; then
     GAME_FOLDER=$(abspath "$GAMES/$id"); FRAME_BOOST=$(get "$id" boost off)
     if [ "$(get "$id" sharp off)" = on ]; then FRAME_BOOST=on; fi
-    if [ -n "$(unreal_project "$file")" ]; then GAME_CAN="tune"; fi
     if [ "$(get "$id" button on)" = off ]; then say "Press Option-Esc in the game for the Winepress menu."
     else say "Click the round button in the game, or press Option-Esc, for the Winepress menu."; fi
   fi
@@ -2000,7 +2003,7 @@ cmd_report() { # report [--copy] [TEXT]: everything needed to understand a failu
     if [ -n "$f" ]; then
       printf '\n--- In-game menu, last game\n'; cat "$f"
       cd "$(dirname "$f")" && {
-        for k in api mode auto way engine plan.level speed tune native smooth lean boost sharp upscaler limit quick sync pilot cause load waits; do [ ! -f $k ] || printf '%s=%s ' $k "$(cat $k)"; done
+        for k in api mode auto way engine plan.level speed smooth lean boost sharp upscaler limit quick sync pilot cause load waits; do [ ! -f $k ] || printf '%s=%s ' $k "$(cat $k)"; done
         printf '\n'; if [ -s stalls ]; then cat stalls; fi; tail -n 1 facts 2>/dev/null; grep -H . results/* 2>/dev/null
       }
     fi
@@ -2342,7 +2345,7 @@ cmd_status() { # machine-readable, for the app
   engine_tested && tested=true
   can_d9vk && modes="d9vk $modes"
   can_d3dmetal && modes="d3dmetal $modes"
-  printf '{"version":"%s","ready":%s,"rosetta":%s,"modes":"%s","tested":%s,"engine":"%s"}\n' "$VERSION" "$ready" "$rosetta" "$modes" "$tested" "$(cut -d' ' -f1 "$SPEED_DIR/engine" 2>/dev/null)"
+  printf '{"version":"%s","ready":%s,"rosetta":%s,"modes":"%s","tested":%s,"engine":"%s","sizes":"%s"}\n' "$VERSION" "$ready" "$rosetta" "$modes" "$tested" "$(cut -d' ' -f1 "$SPEED_DIR/engine" 2>/dev/null)" "$(helper screen sizes 2>/dev/null)"
 }
 
 cmd_icon() { # the game's own icon, as text for the app
@@ -2356,13 +2359,21 @@ cmd_icon() { # the game's own icon, as text for the app
   if [ -s "$file" ]; then base64 < "$file" | tr -d '\n'; fi
 }
 
+untune() { # take out of GAME's Engine.ini what Winepress wrote there until 1.4
+  local project dir
+  project=$(unreal_project "$(get "$1" path)"); [ -n "$project" ] || return 0
+  for dir in "$BOTTLES/$(at=$(get "$1" bottle); printf '%s' "${at:-default}")/drive_c/users"/*/AppData/Local; do
+    if [ -d "$dir/$project" ]; then helper untune "$dir" "$project" || say "Warning: could not take the old tuning out of $(get "$1" name)."; fi
+  done
+}
+
 # Winepress 0.8 turned Frame Boost and its upscaler on by itself, which made games
 # slower. Both are off from now on, for the games that are there already as well.
 migrate() {
-  local g id from up
+  local g id from up f
   wake_orphans
   from=$(cat "$ROOT/.migrated" 2>/dev/null)
-  [ -d "$GAMES" ] && [ "$from" != 14 ] || return 0
+  [ -d "$GAMES" ] && [ "$from" != 15 ] || return 0
   for g in "$GAMES"/*/; do
     [ -f "$g/path" ] || continue
     id=$(basename "$g")
@@ -2372,14 +2383,23 @@ migrate() {
     rm -f "${GAMES:?}/$id/upscale"
     # Older versions turned this off by themselves, which could tear the picture.
     if [ "$(get "$id" sync on)" = off ]; then put "$id" sync lifted; fi
+    # Since 1.5 there is one list of sizes, one kind of Frame Boost, and no more changing of
+    # Unreal games' settings. What earlier versions wrote there is taken out again.
+    if [ "$(get "$id" native off)" = on ]; then put "$id" speed native; put "$id" pilot off; fi
+    if [ "$(get "$id" boost off)" = early ]; then put "$id" boost on; fi
+    untune "$id"
+    rm -f "${GAMES:?}/$id/native" "${GAMES:?}/$id/tune" "${GAMES:?}/$id/plan.small" "${GAMES:?}/$id/cause"
+    for f in "$GAMES/$id/results"/*; do case "$f" in *.light.*|*.strong.*|*.max.*) rm -f "${f:?}" ;; esac; done
+    case "$(get "$id" pilot off)" in 4) put "$id" pilot 3 ;; esac
+    case "$(get "$id" pilot off)" in [1-3]) choices "$id" "$(level "$(get "$id" pilot)")" ;; esac
     [ "$from" != 11 ] || continue
     # Since 1.1, what an automatic game gets is worked out anew at its next start.
     rm -f "${GAMES:?}/$id/plan.level" "${GAMES:?}/$id/slow"
     [ -z "$from" ] || continue
     put "$id" boost off; put "$id" sharp "$up" # those that came with 0.8
-    case "$(get "$id" pilot off)" in [1-4]) rm -f "${GAMES:?}/$id/slow"; put "$id" pilot 2; choices "$id" "$(level "$id" 2)" ;; esac
+    case "$(get "$id" pilot off)" in [1-4]) rm -f "${GAMES:?}/$id/slow"; put "$id" pilot 2; choices "$id" "$(level 2)" ;; esac
   done
-  printf 14 > "$ROOT/.migrated"
+  printf 15 > "$ROOT/.migrated"
 }
 
 cmd_power() { # is macOS slowing the Mac down to save the battery?
@@ -2560,10 +2580,11 @@ Winepress $VERSION - run Windows games on a Mac
   winepress run FILE.exe [ARGS]       run a program once
   winepress detect FILE.exe           show what a game needs
   winepress set GAME SETTING VALUE    name, mode, program, bottle, hud,
-                                      dxr, metalfx, native (every pixel),
-                                      speed (normal, faster, fastest), args,
-                                      tune (Unreal games: off, light, strong, max),
-                                      boost (Frame Boost: off, on, early),
+                                      dxr, metalfx, args,
+                                      speed (how much the game draws: normal,
+                                      faster, fastest, native for every pixel,
+                                      or a size such as 1680x1050),
+                                      boost (Frame Boost),
                                       sharp (the upscaler), limit, fps,
                                       quick (less delay: off, on, max),
                                       smooth (new things a little late rather

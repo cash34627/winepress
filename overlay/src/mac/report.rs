@@ -5,6 +5,7 @@
 use super::sys::{now, text_of, Obj, Size};
 use super::{boost, lock, note, setup, GAME, HOLD, HZ, LAYER, SCALE};
 use crate::report::{format, frames, passes, threads, Pass};
+use super::versus;
 use block2::RcBlock;
 use objc2::encode::{Encode, Encoding};
 use objc2::rc::Retained;
@@ -28,26 +29,34 @@ struct Record {
     buffers: Vec<(f64, f64)>, commits: usize,
     clock: Option<Obj>, used: usize, rate: Option<(u64, u64)>, device: Obj,
     threads: Vec<(u64, String, f64)>,
+    /// Only for comparing engines: no single steps, and nothing to write down.
+    compare: bool,
 }
 
 pub fn message() -> Option<String> {
-    if let Some(r) = lock(&RECORD).as_ref() { return Some(format!("Taking a report: {:.0} s", (LASTING - (now() - r.begun)).max(0.0).ceil())); }
+    if let Some(r) = lock(&RECORD).as_ref().filter(|r| !r.compare) { return Some(format!("Taking a report: {:.0} s", (LASTING - (now() - r.begun)).max(0.0).ceil())); }
     let mut say = lock(&SAY);
     if say.as_ref().is_some_and(|s| now() > s.1) { *say = None; }
     say.as_ref().map(|s| s.0.clone())
 }
 
-pub fn begin() {
-    if ON.load(Relaxed) || lock(&RECORD).is_some() { return; }
-    let Some(layer) = lock(&LAYER).clone() else { return };
+pub fn busy() -> bool { ON.load(Relaxed) || lock(&RECORD).is_some() }
+/// How many seconds of measuring are left.
+pub fn left() -> f64 { lock(&RECORD).as_ref().map_or(0.0, |r| (LASTING - (now() - r.begun)).max(0.0).ceil()) }
+pub fn begin() { if !versus::busy() { record(false); } }
+pub fn compare() -> bool { record(true) }
+fn record(compare: bool) -> bool {
+    if busy() { return false; }
+    let Some(layer) = lock(&LAYER).clone() else { return false };
     unsafe {
         let device: Option<Retained<AnyObject>> = msg_send![&*layer, device];
-        let Some(device) = device.map(Obj) else { return };
+        let Some(device) = device.map(Obj) else { return false };
         install(&device);
-        let clock = clock(&device);
-        *lock(&RECORD) = Some(Record { begun: now(), stopped: 0.0, last: 0.0, times: vec![], passes: vec![], buffers: vec![], commits: 0, rate: clock.as_ref().map(|_| stamps(&device)), clock, used: 0, device, threads: all_threads() });
+        let clock = if compare { None } else { clock(&device) };
+        *lock(&RECORD) = Some(Record { begun: now(), stopped: 0.0, last: 0.0, times: vec![], passes: vec![], buffers: vec![], commits: 0, rate: clock.as_ref().map(|_| stamps(&device)), clock, used: 0, device, threads: all_threads(), compare });
     }
     ON.store(true, Relaxed);
+    true
 }
 
 /// The game begins a frame.
@@ -73,6 +82,13 @@ pub fn tick() {
     if now() - r.stopped < 0.7 { return; }
     let Some(r) = record.take() else { return };
     drop(record);
+    if r.compare {
+        let (mut r, after) = (r, unsafe { all_threads() });
+        // From a little later than the recording itself, which is the same for both engines.
+        let most = after.iter().map(|(id, _, used)| used - r.threads.iter().find(|b| b.0 == *id).map_or(0.0, |b| b.2)).fold(0.0, f64::max);
+        let share = most / (now() - r.begun) * (r.stopped - r.begun);
+        return versus::measured(&r.times, crate::report::busy(&mut r.buffers), share);
+    }
     let text = unsafe { write_down(r) };
     let folder = &setup().folder;
     let done = std::fs::write(folder.join("report.new"), text).and_then(|_| std::fs::rename(folder.join("report.new"), folder.join("report.txt")));
@@ -202,7 +218,7 @@ unsafe fn noted(d: *mut AnyObject, draws: bool, what: impl FnOnce(&AnyObject) ->
         let what = what(d);
         let mut record = lock(&RECORD);
         let Some(r) = record.as_mut() else { return };
-        if r.passes.len() > 60_000 { return; }
+        if r.compare || r.passes.len() > 60_000 { return; }
         let at = room(r, draws).filter(|at| { held = r.clock.clone().and_then(|c| attach(d, draws, &c, *at)); held.is_some() });
         r.passes.push((Pass { what, frame: FRAME.load(Relaxed), took: None }, at, draws));
     });
@@ -367,10 +383,7 @@ unsafe fn write_down(mut r: Record) -> String {
 
     say("\n-- Speed".into());
     say(frames(&r.times));
-    // Work of the chip that overlaps counts once.
-    r.buffers.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let (mut busy, mut until) = (0.0, 0.0f64);
-    for (from, to) in &r.buffers { busy += (to - from.max(until)).max(0.0); until = until.max(*to); }
+    let busy = crate::report::busy(&mut r.buffers);
     let n = r.times.len().max(1) as f64;
     say(format!("Graphics chip: busy {:.0} % of the time, {:.2} ms a frame, in {:.1} packages", busy / seconds * 100.0, busy / n * 1e3, r.commits as f64 / n));
     say(format!("Load that Winepress measured (chip %, busiest thread %, swap GB): {}", read("load")));
@@ -383,7 +396,8 @@ unsafe fn write_down(mut r: Record) -> String {
     say("\n-- Picture".into());
     say(format!("Way to the screen: {}", super::way()));
     say(boost::upscaler().text());
-    say(format!("Frame Boost: {} {}", match read("boost").as_str() { "on" => "clean", "early" => "low delay", _ => "off" }, boost::note_text()));
+    let (made, late) = boost::counts();
+    say(format!("Frame Boost: {}, {made} pictures made, {late} came late. {}", if super::boost_on() { "on" } else { "off" }, boost::note_text()));
     say(format!("One picture of Winepress's own costs {:.2} ms", boost::pure_cost() * 1e3));
     if let Some(layer) = lock(&LAYER).clone() {
         let (size, f, count, sync, scale): (Size, usize, usize, bool, f64) = (msg_send![&*layer, drawableSize], msg_send![&*layer, pixelFormat], msg_send![&*layer, maximumDrawableCount], msg_send![&*layer, displaySyncEnabled], msg_send![&*layer, contentsScale]);
@@ -392,7 +406,8 @@ unsafe fn write_down(mut r: Record) -> String {
     say(format!("Screen: {} Hz, {} pixels per point", HZ.load(Relaxed), f64::from_bits(SCALE.load(Relaxed))));
 
     say("\n-- Engine".into());
-    say(format!("{}; this start: {}; Unreal share: {}", s.mode, s.setup, if s.share.is_empty() { "-" } else { &s.share }));
+    say(format!("{}; this start: {}; sizes: {}", s.mode, s.setup, s.sizes));
+    for l in read("versus").lines() { say(format!("Compared (ms a picture, chip, thread, slowest, doubt): {l}")); }
     let steps: Vec<Pass> = r.passes.into_iter().map(|p| p.0).collect();
     if r.clock.is_none() { say("This Mac does not tell how long each step takes.".into()); }
     passes(&steps).into_iter().for_each(&mut say);
@@ -416,7 +431,7 @@ unsafe fn write_down(mut r: Record) -> String {
     }
 
     say("\n-- Settings".into());
-    const KEYS: [&str; 28] = ["api", "arch", "mode", "auto", "way", "engine", "plan.level", "pilot", "speed", "tune", "pixels", "boost", "sharp", "quick", "smooth", "lean", "sync", "limit", "fps", "button", "hud", "dxr", "metalfx", "cause", "load.mean", "waits", "drawn", "args"];
+    const KEYS: [&str; 27] = ["api", "arch", "mode", "auto", "way", "engine", "plan.level", "pilot", "speed", "pixels", "boost", "sharp", "quick", "smooth", "lean", "sync", "limit", "fps", "button", "hud", "dxr", "metalfx", "cause", "load.mean", "waits", "drawn", "args"];
     say(KEYS.iter().filter_map(|k| { let v = read(k); (!v.is_empty()).then(|| format!("{k}={v}")) }).collect::<Vec<_>>().join("  "));
     if let Some((typical, low, seconds)) = lock(&GAME).as_ref().and_then(crate::pace::Meter::summary) { say(format!("This session so far: typically {typical:.0} FPS, slower moments {low:.0}, over {seconds} seconds")); }
     if let Ok(dir) = std::fs::read_dir(s.folder.join("results")) {

@@ -48,9 +48,9 @@ engines) # which engine is fastest when the processor or the graphics chip is th
   run ours-no-menu-cpu 10 5000 960 600 0 overlay off ;;
 features) # what Frame Boost, the upscaler and the picture size do
   run plain 12 600 1440 900 0; run plain-sync 12 600 1440 900 1
-  run boost 26 600 1440 900 0 boost on; run boost-early 26 600 1440 900 0 boost early
+  run boost 26 600 1440 900 0 boost on
   run boost-heavy 26 600 2560 1440 0 boost on
-  run upscaler 16 600 960 600 0 sharp on; run metalfx 16 600 960 600 0 upscale on; run small 16 600 960 600 0
+  run upscaler 16 600 960 600 0 sharp on; run small 16 600 960 600 0
   run smaller-screen 12 600 1440 900 0 speed faster; run quick 12 600 1440 900 0 quick on ;;
 esac
 cat "$OUT/bench-$suite.md"; cp "$HOME/Bench/bench.txt" "$OUT/bench-$suite.txt"; cp "$HOME/Library/Logs/DiagnosticReports"/*.ips "$OUT/" 2>/dev/null

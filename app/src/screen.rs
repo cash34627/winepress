@@ -39,25 +39,88 @@ fn pick(now: Mode, all: &[Mode], share: f64) -> Option<usize> {
     (0..all.len()).filter(|&i| fits(&all[i])).min_by(|&a, &b| cost(&all[a]).total_cmp(&cost(&all[b])))
 }
 
-/// `now` prints "WIDTH HEIGHT SCALE". `hold SPEED` switches first, and keeps the
-/// new mode until the program that started this one has ended.
+/// A picture that a game can draw: the screen's mode for it, and whether the game has to
+/// count the pixels of that mode instead of its points, two of which make one each way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Size { width: usize, height: usize, mode: usize, every: bool }
+
+/// Every size between small and all that the screen has, in the shape of the screen.
+fn sizes(now: Mode, all: &[Mode]) -> Vec<Size> {
+    let shape = |w: usize, h: usize| w as f64 / h.max(1) as f64;
+    let retina = now.scale() >= 1.5;
+    let mut out = vec![];
+    for (mode, m) in all.iter().enumerate() {
+        if (shape(m.width, m.height) / shape(now.width, now.height) - 1.0).abs() >= 0.03 || m.hertz + 1.0 < now.hertz.min(60.0) || (retina && m.scale() < 1.5) { continue; }
+        out.push(Size { width: m.width, height: m.height, mode, every: false });
+        if m.scale() >= 1.5 { out.push(Size { width: m.pixels, height: m.pixels * m.height / m.width.max(1), mode, every: true }); }
+    }
+    out.retain(|s| s.width >= 960 && s.height >= 540 && s.width <= now.pixels);
+    // Of two ways to the same size, the one that leaves the upscaler pixels to fill, and
+    // then the faster screen.
+    out.sort_by(|a, b| (a.width, a.height, a.every).cmp(&(b.width, b.height, b.every)).then(all[b.mode].hertz.total_cmp(&all[a.mode].hertz)));
+    out.dedup_by_key(|s| s.width);
+    out
+}
+
+/// What the player can choose from, as "NAME=WIDTHxHEIGHT" with spaces between: "normal" is
+/// the screen as it is, "native" every pixel of it, and "faster" and "fastest" are what the
+/// automatic settings use.
+fn choices(now: Mode, all: &[Mode]) -> String {
+    let named = |share| pick(now, all, share).map(|i| all[i].width);
+    let (faster, fastest) = (named(FASTER), named(FASTEST));
+    let mut list: Vec<(String, usize, usize)> = sizes(now, all).iter().map(|s| (format!("{}x{}", s.width, s.height), s.width, s.height)).collect();
+    if !list.iter().any(|s| s.1 == now.width) { list.push((String::new(), now.width, now.height)); list.sort_by_key(|s| s.1); }
+    for s in &mut list {
+        if s.1 == now.width { s.0 = "normal".into(); }
+        else if now.scale() >= 1.5 && s.1 == now.pixels { s.0 = "native".into(); }
+        else if Some(s.1) == fastest && fastest != faster { s.0 = "fastest".into(); }
+        else if Some(s.1) == faster { s.0 = "faster".into(); }
+    }
+    list.iter().map(|(name, w, h)| format!("{name}={w}x{h}")).collect::<Vec<_>>().join(" ")
+}
+
+const FASTER: f64 = 0.8;
+const FASTEST: f64 = 0.65;
+
+/// The mode to switch to for a wish, and whether the game counts pixels in it.
+fn wish(now: Mode, all: &[Mode], name: &str) -> Option<(Option<usize>, bool)> {
+    Some(match name {
+        "faster" => (pick(now, all, FASTER), false),
+        "fastest" => (pick(now, all, FASTEST), false),
+        "native" => (None, now.scale() >= 1.5),
+        _ => {
+            // Another screen may not have that size, but one that comes close.
+            let w: usize = name.split_once('x')?.0.parse().ok()?;
+            match sizes(now, all).iter().min_by_key(|s| s.width.abs_diff(w)) { Some(s) => (Some(s.mode), s.every), None => (None, false) }
+        }
+    })
+}
+
+/// `now` prints "WIDTH HEIGHT SCALE", `sizes` what there is to choose from. `hold SIZE`
+/// switches first, prints what the game gets and "on" if it counts every pixel, and keeps
+/// the new mode until the program that started this one has ended.
 pub fn main(args: &[&str]) -> i32 {
     let Some((now, all)) = system::modes() else {
         eprintln!("Error: could not read the screen's resolutions");
         return 1;
     };
-    let share = match args {
+    let (mode, every) = match args {
         ["now"] => {
             println!("{}", now.line());
             return 0;
         }
-        ["hold", "faster"] => 0.8,
-        ["hold", "fastest"] => 0.65,
+        ["sizes"] => {
+            println!("{}", choices(now, &all));
+            return 0;
+        }
+        ["hold", name] => match wish(now, &all, name) { Some(w) => w, None => return 2 },
         _ => return 2,
     };
     let parent = std::os::unix::process::parent_id();
-    let chosen = pick(now, &all, share).filter(|&i| system::switch(i));
-    println!("{}", chosen.map_or(now, |i| all[i]).line());
+    let chosen = mode.filter(|&i| all[i] != now && system::switch(i));
+    let got = chosen.map_or(now, |i| all[i]);
+    if every && (chosen.is_some() || mode.is_none_or(|i| all[i] == now)) { println!("{} {} 1.00 on", got.pixels, got.pixels * got.height / got.width.max(1)); }
+    else { println!("{} off", got.line()); }
     let _ = std::io::stdout().flush();
     while chosen.is_some() && std::os::unix::process::parent_id() == parent {
         thread::sleep(Duration::from_millis(500));
@@ -241,5 +304,22 @@ mod tests {
         assert_eq!(pick(pro, &all, 0.8), Some(1));
         assert_eq!(pick(pro, &[pro], 0.65), None);
         assert_eq!(pick(mode(1024, 640, 2048, 60.0), &[mode(800, 500, 1600, 60.0)], 0.8), None);
+    }
+
+    #[test]
+    fn offers_every_size_up_to_all_pixels() {
+        let air = mode(1440, 900, 2880, 60.0);
+        let all = [mode(1680, 1050, 3360, 60.0), air, mode(1280, 800, 1280, 60.0), mode(1280, 800, 2560, 60.0), mode(1024, 768, 2048, 60.0), mode(1920, 1200, 1920, 60.0), mode(1024, 640, 2048, 60.0), mode(1440, 900, 2880, 30.0)];
+        assert_eq!(choices(air, &all), "fastest=1024x640 faster=1280x800 normal=1440x900 1680x1050=1680x1050 2048x1280=2048x1280 2560x1600=2560x1600 native=2880x1800");
+        assert_eq!(wish(air, &all, "1680x1050"), Some((Some(0), false)));
+        assert_eq!(wish(air, &all, "2560x1600"), Some((Some(3), true)));
+        assert_eq!(wish(air, &all, "1700x1060"), Some((Some(0), false)), "the closest one");
+        assert_eq!(wish(air, &all, "native"), Some((None, true)));
+        assert_eq!((wish(air, &all, "odd"), wish(air, &[], "1680x1050")), (None, Some((None, false))));
+        // A screen that is not Retina, and one that offers nothing else.
+        let plain = mode(2560, 1440, 2560, 60.0);
+        let all = [plain, mode(1920, 1080, 1920, 60.0), mode(1280, 720, 2560, 60.0), mode(3840, 2160, 3840, 30.0)];
+        assert!(choices(plain, &all).ends_with("normal=2560x1440") && choices(plain, &all).contains("1920x1080"), "{}", choices(plain, &all));
+        assert_eq!(choices(plain, &[]), "normal=2560x1440");
     }
 }

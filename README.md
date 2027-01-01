@@ -42,7 +42,9 @@ In the menu, use the arrow keys or the mouse, and Esc to close it. It also draws
 
 The frame rate limit, waiting for the screen, the frame rate display, Frame Boost and the upscaler change right away. The other settings apply after **Restart game**, which is in the same menu. Restarting and quitting there do not save your progress.
 
-The top of the menu says whether the upscaler is **on or off**, from which size to which it enlarges, and with what.
+The top of the menu says whether the upscaler is **on or off**, and from which size to which it enlarges.
+
+**Compare engines here** finds out which graphics engine is faster with this game, in the very place where you stand. It asks you to save, measures ten seconds, and starts the game again with the other engine. Go back to the same place, open the menu, and choose **Measure here**. While it measures, nothing holds the game back: no frame rate limit, no waiting for the screen, no Frame Boost. Should another limit hold both engines to the same pace, it compares how long the graphics chip and the busiest thread worked for each picture instead. Differences under 3 %, or within what chance can do, count as none. The faster engine stays, and the numbers of both are on the game's page.
 
 **Take a report** watches the game for ten seconds. It writes down every step of the graphics chip and how long it took, how busy each thread was, all settings, the Mac itself, and each time the picture stood still, with the reason: new shaders, short memory, loading, or the game itself. In Winepress, **Health › Report › Copy** then includes it.
 
@@ -53,15 +55,13 @@ If a game stops right away, Winepress tries it once more without this menu.
 **Automatic**, which new games start with, works in two steps and aims for 60 FPS:
 
 1. **Before the start**, Winepress looks at the Mac (chip, graphics cores, memory, screen, Low Power Mode, heat) and at the game (its engine, DirectX version and size). From that it picks the graphics engine and how heavy the picture may be. **Before You Play** on the game's page shows what it found and why it chose so. It looks again before every start.
-2. **After each session** of a minute or more it compares that with the real frame rate and changes one thing for the next start: the one that held the game back. If the graphics chip was the limit, the picture gets smaller. If the processor was, there are fewer things to draw. If the game only waited for the screen or kept to a limit of its own, such as 30 FPS, that goes and the picture stays. Far below 45 FPS, this sure gain comes first. Then an Unreal or Unity game that can use DirectX 11 and 12 gets a turn with both, always with the same picture, and the faster one stays.
+2. **After each session** of a minute or more it compares that with the real frame rate and changes one thing for the next start: the one that held the game back. If the graphics chip was the limit, the picture gets smaller. If the processor was, a smaller picture would not help, so it stays as it is. If the game only waited for the screen or kept to a limit of its own, such as 30 FPS, that goes and the picture stays. Far below 45 FPS, this sure gain comes first. Then an Unreal or Unity game that can use DirectX 11 and 12 gets a turn with both, always with the same picture, and the faster one stays.
 
-The upscaler and Frame Boost go together with Automatic. Only a picture size or Unreal tuning that you choose yourself turns it off; the engines are still compared then.
+The upscaler and Frame Boost go together with Automatic. Only a picture size that you choose yourself turns it off; the engines are still compared then.
 
 **Quality**, **Balanced** and **Fastest** set the same things together, and leave them that way:
 
-- **Picture size** lowers the screen's resolution until the game closes. *Smallest* draws about half as many pixels on a 13-inch MacBook. Play in full screen. An Unreal game with tuning keeps the whole screen instead: it draws fewer pixels and rebuilds the rest from its earlier pictures, which looks sharper for the same work. The menu in the game shows both sizes.
-- **Full native resolution**, under Settings on the game's page, lets the game's own menu offer every pixel of the screen, such as 2880 × 1800 on a 13-inch MacBook, where Windows games otherwise see half of that each way. That is up to four times the work for the graphics chip.
-- **Unreal tuning** turns down costly effects in Unreal Engine games, through the settings file in the player's own folder. *Strong* also draws fewer pixels inside the game. *Maximum* removes most shadows, plants and distant details, for games that the processor holds back. *Off* takes the lines out again. Your own lines in that file are kept.
+- **Picture size** is how much the game itself draws. The list holds the sizes your screen really has: on a 13-inch MacBook 1024 × 640, 1280 × 800, 1440 × 900, 1680 × 1050, 2048 × 1280 and more, up to all 2880 × 1800. The screen takes that size until the game closes, so play in full screen. With the upscaler on, a larger size gives it more to work with: 1680 × 1050 has 72 % more pixels than 1280 × 800. From 2048 × 1280 on, the game's picture is so large already that the screen itself does the rest.
 
 Also useful:
 
@@ -89,8 +89,8 @@ Winepress never forces an app to close. Pausing needs the menu inside the game t
 
 These are off unless you turn them on:
 
-- **Frame Boost** shows made pictures between the game's own, so a game that draws 30 can look like 60 on a 60 Hz screen. It starts about four seconds into the game, and only while the game itself runs at 30 FPS or more: below that, made pictures look wrong and add too much delay. Making them takes time on the graphics chip, so the game itself draws a few less, and it does not react faster. *Clean* draws the moment between two real pictures, so everything appears about one frame later. *Low delay* guesses what comes next, and edges of fast objects can shimmer. If the chip has little time to spare, Winepress uses a lighter way, and if even that does not get clearly more on the screen, it pauses and tries again later. **Show frame rate** then shows both numbers, such as *30 › 60 FPS*. A game that already keeps up with the screen gains nothing.
-- **Winepress upscaler** lets the game draw a smaller picture, which is faster. Winepress cleans and sharpens it in one step while it is still small, then enlarges it to every pixel the screen has, with Apple's MetalFX, or with AMD's FidelityFX Super Resolution 1 where that is missing. It tries for a few seconds whether taking noise out as well costs frames, and leaves that out if it does. If you turn the upscaler on during a game, restart the game.
+- **Frame Boost** shows made pictures between the game's own, at any frame rate, so a game that draws 20 or 40 moves like 60 on a 60 Hz screen. It follows where each part of the picture moves and draws the moments in between, at the very time the screen shows them. What only appears or disappears comes from the one picture that has it. Making them takes time on the graphics chip, so the game itself draws a few less. The price is delay: a picture in between needs the one after it, so everything appears one to two of the game's pictures later. Repeating patterns such as railings can still shimmer. If the chip has little time to spare, Winepress uses a lighter way, and if even that does not get clearly more on the screen, it pauses and tries again later. **Show frame rate** then shows both numbers, such as *30 › 60 FPS*. A game that already keeps up with the screen gains nothing.
+- **Winepress upscaler** redraws the game's picture for every pixel the screen has. It looks at each spot, which way an edge runs there, how strong and how clear it is, and picks one of 144 small filters, which learned from photographs what such an edge looks like in full size (`test/learn`). It tries for a few seconds whether taking noise out first costs frames, and leaves that out if it does. It works with every picture size below that of the screen. If you turn it on during a game, restart the game.
 
 A native Mac version is usually faster still, because Winepress also has to translate Intel code.
 
@@ -131,6 +131,6 @@ Online games whose anti-cheat blocks Wine, such as Valorant, Fortnite and Call o
 
 - Games, saves and the engine live in `~/Library/Application Support/Winepress`. Removing a game with its files moves them to the Trash.
 - Windows programs can read your files, as in CrossOver. Only run ones you trust.
-- The components are downloaded from their publishers and keep their own licenses: Wine and winetricks (LGPL), DXMT (LGPL, modified by Winepress), DXVK (zlib), cabextract (GPL), 7-Zip (LGPL, with the unRAR restriction), the Visual C++ Runtime (Microsoft's own license). The upscaler is a port of AMD FidelityFX Super Resolution 1.0 (MIT license, in `FSR-LICENSE.txt`).
+- The components are downloaded from their publishers and keep their own licenses: Wine and winetricks (LGPL), DXMT (LGPL, modified by Winepress), DXVK (zlib), cabextract (GPL), 7-Zip (LGPL, with the unRAR restriction), the Visual C++ Runtime (Microsoft's own license). The upscaler's noise filter and sharpening are a port of AMD FidelityFX Super Resolution 1.0 (MIT license, in `FSR-LICENSE.txt`).
 - Apple licenses D3DMetal for developing, testing and evaluating games, and only for non-commercial distribution. Read `License.rtf` in the engine's `d3dmetal` folder. Do not sell anything that includes it.
 - Winepress is not made, endorsed or supported by Apple.

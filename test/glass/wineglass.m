@@ -105,9 +105,9 @@ int main(int argc, char **argv) {
         put(@"sync", @"on"); put(@"quick", @"on");
       }
       phase("alone", 5); put(@"sync", @"off"); phase("not waiting for the screen", 5); put(@"sync", @"on");
-      put(@"boost", @"on"); phase("Frame Boost", 20);
+      put(@"boost", @"on"); phase("Frame Boost", 24);
       [[NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/sbin/screencapture"] arguments:@[@"-x", [folder stringByAppendingPathComponent:@"boost.png"]] error:nil terminationHandler:nil] waitUntilExit];
-      put(@"boost", @"early"); phase("Frame Boost, low delay", 12); put(@"boost", @"off");
+      put(@"boost", @"off");
       layer.drawableSize = CGSizeMake(800, 500); put(@"sharp", @"on"); phase("upscaler", 6);
       [[NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/sbin/screencapture"] arguments:@[@"-x", [folder stringByAppendingPathComponent:@"sharp.png"]] error:nil terminationHandler:nil] waitUntilExit];
       put(@"sharp", @"off"); phase("small picture alone", 5);
@@ -124,7 +124,10 @@ int main(int argc, char **argv) {
         id<MTLLibrary> l = [device newLibraryWithSource:more options:nil error:nil]; d.vertexFunction = [l newFunctionWithName:@"v"]; d.fragmentFunction = [l newFunctionWithName:@"f"]; [device newRenderPipelineStateWithDescriptor:d error:nil];
       }
       put(@"take", @"1"); double t0 = CACurrentMediaTime(); while (CACurrentMediaTime() - t0 < 13) frame(CACurrentMediaTime(), YES);
-      for (NSString *f in @[@"stalls", @"report.txt"]) printf("\n--- %s\n%s\n", f.UTF8String, [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:f] encoding:NSUTF8StringEncoding error:nil].UTF8String ?: "MISSING");
+      // One half of a comparison: nothing may hold the game back while it measures.
+      put(@"boost", @"on"); put(@"limit", @"30"); sleep(1); put(@"compare", @"1"); t0 = CACurrentMediaTime(); while (CACurrentMediaTime() - t0 < 3.5) frame(CACurrentMediaTime(), YES);
+      phase("comparing", 8); put(@"limit", @"0"); put(@"boost", @"off"); t0 = CACurrentMediaTime(); while (CACurrentMediaTime() - t0 < 6) frame(CACurrentMediaTime(), YES);
+      for (NSString *f in @[@"versus", @"versus.next", @"request", @"stalls", @"report.txt"]) printf("\n--- %s\n%s\n", f.UTF8String, [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:f] encoding:NSUTF8StringEncoding error:nil].UTF8String ?: "MISSING");
       puts(""); NSString *log = [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:@"overlay.log"] encoding:NSUTF8StringEncoding error:nil];
       printf("%s", log.UTF8String ?: "no notes\n"); fflush(stdout); _exit(0);
     }];

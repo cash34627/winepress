@@ -1,5 +1,59 @@
-// Enlarges a picture and sharpens it. A port of the two steps of AMD FidelityFX
-// Super Resolution 1.0 (ffx_fsr1.h) to WGSL.
+// Winepress's own way to enlarge a picture. What a pixel between others should look like
+// was learned from photographs and drawn scenes (see test/learn): for every direction,
+// strength and clearness of an edge there is a filter of 4x4 pixels, which also undoes
+// some of the blur that games leave.
+
+// For each of the game's pixels: its brightness, and which of the filters suits it.
+@fragment fn sense(in: Out) -> @location(0) vec4f {
+    let last = vec2i(p.size) - 1;
+    let o = vec2i(in.uv * p.size);
+    var l: array<f32, 9>;
+    for (var i = 0; i < 9; i++) { l[i] = light(textureLoad(cur, clamp(o + vec2i(i % 3 - 1, i / 3 - 1), vec2i(0), last), 0).rgb); }
+    var s = vec3f(0.0);
+    for (var i = 0; i < 4; i++) {
+        let k = i % 2 + 3 * (i / 2);
+        let g = 0.5 * vec2f(l[k + 1] + l[k + 4] - l[k] - l[k + 3], l[k + 3] + l[k + 4] - l[k] - l[k + 1]);
+        s += vec3f(g.x * g.x, g.x * g.y, g.y * g.y);
+    }
+    let half_ = (s.x + s.z) * 0.5;
+    let d = sqrt((s.x - s.z) * (s.x - s.z) * 0.25 + s.y * s.y);
+    let along = sqrt(half_ + d); let across = sqrt(max(half_ - d, 0.0));
+    var angle = 0.0;
+    if (d > 1e-9) { angle = atan2(2.0 * s.y, s.x - s.z) * 0.5; }
+    if (angle < 0.0) { angle += 3.14159265; }
+    let way = min(i32(angle * (12.0 / 3.14159265)), 11);
+    let clear = (along - across) / (along + across + 1e-5);
+    let strong = select(select(select(3, 2, along < 0.1), 1, along < 0.035), 0, along < 0.012);
+    return vec4f(l[4], f32((way * 4 + strong) * 3 + select(select(2, 1, clear < 0.5), 0, clear < 0.25)), 0.0, 1.0);
+}
+
+// "cur" is the picture, "prev" what "sense" made of it, and "motion" holds the filters:
+// one row for each, with 17x17 places between two pixels, four values to a texel.
+@fragment fn enlarge(in: Out) -> @location(0) vec4f {
+    let at = in.uv * p.size - 0.5;
+    let o = floor(at);
+    let f = at - o;
+    let row = i32(textureLoad(prev, clamp(vec2i(in.uv * p.size), vec2i(0), vec2i(p.size) - 1), 0).g + 0.5);
+    let spot = vec2i(f * 16.0 + 0.5);
+    let first = (spot.y * 17 + spot.x) * 4;
+    let a = textureGather(0, prev, smp, o / p.size);
+    let b = textureGather(0, prev, smp, (o + vec2f(2.0, 0.0)) / p.size);
+    let c = textureGather(0, prev, smp, (o + vec2f(0.0, 2.0)) / p.size);
+    let d = textureGather(0, prev, smp, (o + 2.0) / p.size);
+    // Gathered counterclockwise from the lower left. In the middle are a.y, b.x, c.z and d.w.
+    let plain = mix(mix(a.y, b.x, f.x), mix(c.z, d.w, f.x), f.y);
+    let w0 = textureLoad(motion, vec2i(first, row), 0);
+    let w1 = textureLoad(motion, vec2i(first + 1, row), 0);
+    let w2 = textureLoad(motion, vec2i(first + 2, row), 0);
+    let w3 = textureLoad(motion, vec2i(first + 3, row), 0);
+    let more = dot(w0, vec4f(a.wz, b.wz) - plain) + dot(w1, vec4f(a.xy, b.xy) - plain) + dot(w2, vec4f(c.wz, d.wz) - plain) + dot(w3, vec4f(c.xy, d.xy) - plain);
+    let low = min(min(min(a, b), min(c, d)) , vec4f(plain)); let high = max(max(max(a, b), max(c, d)), vec4f(plain));
+    let made = clamp(plain + more, min(min(low.x, low.y), min(low.z, low.w)), max(max(high.x, high.y), max(high.z, high.w)));
+    return vec4f(textureSampleLevel(cur, smp, in.uv, 0.0).rgb + made - plain, 1.0);
+}
+
+// The sharpening in here is a port of a step of AMD FidelityFX Super Resolution 1.0
+// (ffx_fsr1.h) to WGSL.
 //
 // Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
 //
@@ -20,82 +74,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-var<private> easu_dir: vec2f;
-var<private> easu_len: f32;
-fn easu_set(w: f32, a: f32, b: f32, c: f32, d: f32, e: f32) {
-    let x = d - b;
-    let y = e - a;
-    let lx = clamp(abs(x) / max(max(abs(d - c), abs(c - b)), 1e-5), 0.0, 1.0);
-    let ly = clamp(abs(y) / max(max(abs(e - c), abs(c - a)), 1e-5), 0.0, 1.0);
-    easu_dir += vec2f(x, y) * w;
-    easu_len += (lx * lx + ly * ly) * w;
-}
-
-@fragment fn enlarge(in: Out) -> @location(0) vec4f {
-    let last = vec2i(p.size) - 1;
-    let at = in.uv * p.size - 0.5;
-    let f = floor(at);
-    let q = at - f;
-    let o = vec2i(f);
-    var spots = array<vec2i, 12>(
-        vec2i(0, -1), vec2i(1, -1), vec2i(-1, 0), vec2i(0, 0), vec2i(1, 0), vec2i(2, 0),
-        vec2i(-1, 1), vec2i(0, 1), vec2i(1, 1), vec2i(2, 1), vec2i(0, 2), vec2i(1, 2));
-    var c: array<vec3f, 12>;
-    var l: array<f32, 12>;
-    for (var i = 0; i < 12; i++) {
-        c[i] = textureLoad(cur, clamp(o + spots[i], vec2i(0), last), 0).rgb;
-        l[i] = c[i].b * 0.5 + (c[i].r * 0.5 + c[i].g);
-    }
-    // Which way the edge here runs, and how clear it is.
-    easu_dir = vec2f(0.0); easu_len = 0.0;
-    easu_set((1.0 - q.x) * (1.0 - q.y), l[0], l[2], l[3], l[4], l[7]);
-    easu_set(q.x * (1.0 - q.y), l[1], l[3], l[4], l[5], l[8]);
-    easu_set((1.0 - q.x) * q.y, l[3], l[6], l[7], l[8], l[10]);
-    easu_set(q.x * q.y, l[4], l[7], l[8], l[9], l[11]);
-    let long = dot(easu_dir, easu_dir);
-    let dir = select(easu_dir * inverseSqrt(max(long, 1e-9)), vec2f(1.0, 0.0), long < 1.0 / 32768.0);
-    let len = easu_len * 0.5 * easu_len * 0.5;
-    let stretch = 1.0 / max(abs(dir.x), abs(dir.y));
-    let len2 = vec2f(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
-    let lob = 0.5 + (0.21 - 0.5) * len;
-    let clp = 1.0 / lob;
-    var sum = vec3f(0.0);
-    var all = 0.0;
-    for (var i = 0; i < 12; i++) {
-        let off = vec2f(spots[i]) - q;
-        let v = vec2f(dot(off, dir), dot(off, vec2f(-dir.y, dir.x))) * len2;
-        let d2 = min(dot(v, v), clp);
-        let wb = 0.4 * d2 - 1.0;
-        let wa = lob * d2 - 1.0;
-        let w = (1.5625 * wb * wb - 0.5625) * wa * wa;
-        sum += c[i] * w;
-        all += w;
-    }
-    let least = min(min(c[3], c[4]), min(c[7], c[8]));
-    let most = max(max(c[3], c[4]), max(c[7], c[8]));
-    return vec4f(clamp(sum / all, least, most), 1.0);
-}
-
-@fragment fn sharpen(in: Out) -> @location(0) vec4f {
-    let last = vec2i(p.size) - 1;
-    let o = vec2i(in.uv * p.size);
-    let e = textureLoad(cur, clamp(o, vec2i(0), last), 0).rgb;
-    let b = textureLoad(cur, clamp(o + vec2i(0, -1), vec2i(0), last), 0).rgb;
-    let d = textureLoad(cur, clamp(o + vec2i(-1, 0), vec2i(0), last), 0).rgb;
-    let f = textureLoad(cur, clamp(o + vec2i(1, 0), vec2i(0), last), 0).rgb;
-    let h = textureLoad(cur, clamp(o + vec2i(0, 1), vec2i(0), last), 0).rgb;
-    let least = min(min(b, d), min(f, h));
-    let most = max(max(b, d), max(f, h));
-    let low = min(least, e) / max(4.0 * most, vec3f(1e-4));
-    let high = (1.0 - max(most, e)) / min(4.0 * least - 4.0, vec3f(-1e-4));
-    let lobes = max(-low, high);
-    let lobe = clamp(max(lobes.r, max(lobes.g, lobes.b)), -0.1875, 0.0) * p.sharp;
-    return vec4f((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 1.0);
-}
-
-// Before enlarging, on the game's own, much smaller picture: takes fine noise out and
-// sharpens, both in one go. That is a quarter of the work that sharpening the large
-// picture took, and noise that is gone cannot be enlarged. "t" turns the noise part on.
+// On the game's own picture: takes fine noise out ("t" is 1), sharpens ("sharp"), or
+// both in one go. Noise that is gone before enlarging cannot be enlarged.
 @fragment fn refine(in: Out) -> @location(0) vec4f {
     let last = vec2i(p.size) - 1;
     let o = vec2i(in.uv * p.size);

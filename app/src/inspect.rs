@@ -34,9 +34,9 @@ pub fn main(args: &[String]) -> i32 {
         ["plan", rest @ ..] => return crate::plan::main(rest),
         ["quit", name] => return i32::from(!crate::screen::quit(name)),
         ["power"] => println!("{}", if crate::screen::low_power() { "low" } else { "normal" }),
-        ["unreal", local, project, level] => {
-            if let Err(e) = crate::unreal::tune(Path::new(local), project, level) {
-                eprintln!("Error: could not tune this game: {e}");
+        ["untune", local, project] => {
+            if let Err(e) = crate::unreal::untune(Path::new(local), project) {
+                eprintln!("Error: could not clean this game's settings: {e}");
                 return 1;
             }
         }

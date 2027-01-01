@@ -21,6 +21,14 @@ pub fn frames(times: &[f64]) -> String {
     format!("{:.1} FPS over {} frames. Frame time: typical {:.1} ms, slow tenth {:.1} ms, slowest hundredth {:.1} ms, hitches {hitches}", 1.0 / mean, times.len(), at(0.5), at(0.9), at(0.99))
 }
 
+/// How long the graphics chip worked. Steps that overlap count once.
+pub fn busy(buffers: &mut [(f64, f64)]) -> f64 {
+    buffers.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut busy, mut until) = (0.0, 0.0f64);
+    for (from, to) in buffers { busy += (*to - from.max(until)).max(0.0); until = until.max(*to); }
+    busy
+}
+
 /// A moment in which the picture stood still.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stall {

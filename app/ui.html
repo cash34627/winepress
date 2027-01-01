@@ -317,14 +317,15 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
           <div class="list" id="chartList"><div id="chartBox"><div id="chartText"><span id="chartSay"></span><span id="chartWhen"></span></div><div id="chart"></div></div></div>
           <p id="noResults" class="foot">Play for two minutes and your frame rate appears here.</p>
           <p id="limitedBy" class="foot" hidden></p></div>
+        <div class="group" id="versusGroup" hidden><h2>Engines Compared</h2><div class="list" id="versus"></div><p class="foot" id="versusSay"></p></div>
         <div class="group" id="comboGroup"><h2>Measured Settings</h2><div class="list" id="results"></div></div>
       </div>
 
       <div data-page="tune" role="tabpanel" hidden>
       <div class="group" style="margin-top:20px"><h2>Picture and Speed</h2><div class="list">
-        <label><span>Picture size</span><select id="sSpeed"><option value="normal">Full</option><option value="faster">Smaller, faster</option><option value="fastest">Smallest, fastest</option></select></label>
-        <label><span>Full native resolution<span class="dim">Lets the game’s own menu offer every pixel of your screen, in place of Picture size. Up to four times the work for the graphics chip, so expect fewer frames at the highest setting.</span></span><input id="sNative" type="checkbox"></label>
-        <label id="tuneRow"><span>Unreal tuning<span class="dim">Turns down shadows, fog and plants that cost the most</span></span><select id="sTune"><option value="off">Off</option><option value="light">Light</option><option value="strong">Strong</option><option value="max">Maximum</option></select></label>
+        <label><span>Picture size<span class="dim" id="sizeSay"></span></span><select id="sSpeed"></select></label>
+        <label><span>Winepress upscaler<span class="dim">Redraws the game’s picture for every pixel of your screen, with filters that learned from photographs what edges look like. It also takes noise out, if that costs no frames. Works with every picture size that is smaller than your screen.<b id="upState"></b></span></span><input id="sSharp" type="checkbox"></label>
+        <label><span>Frame Boost<span class="dim">Shows made pictures between the game’s own, up to what your screen can show, at any frame rate. Movement looks smoother. The price is delay: your hands feel it one to two of the game’s own pictures later, so leave it off where every moment counts.</span></span><input id="sBoost" type="checkbox"></label>
         <label><span>Frame rate limit</span><select id="sLimit"><option value="0">Off</option><option>30</option><option>40</option><option>60</option><option>90</option><option>120</option></select></label>
         <label><span>Quick response<span class="dim">Less delay between your hands and the screen. Most can cost a few FPS. Applies at the next start.</span></span><select id="sQuick"><option value="off">Off</option><option value="on">Automatic</option><option value="max">Most</option></select></label>
         <label><span>Wait for the screen<span class="dim">Every picture is shown whole. Off is a trace quicker, but the picture looks torn when you turn the camera.</span></span><input id="sSync" type="checkbox"></label>
@@ -343,14 +344,13 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
         <label><span>Name</span><input id="sName" type="text"></label>
         <div><span>Picture in the library</span><button id="noCover" class="push">Remove</button><button id="cover" class="push">Choose…</button></div>
         <label><span>Graphics</span><select id="sMode"><option value="auto">Automatic</option><option value="d3dmetal">Apple D3DMetal (DirectX 11, 12)</option><option value="dxmt">Winepress engine (DirectX 10, 11)</option><option value="dxvk">DXVK (DirectX 10, 11)</option><option value="d9vk">D9VK (DirectX 8, 9)</option><option value="wined3d">WineD3D (older)</option></select></label>
+        <div id="versusHint"><span>Which engine is faster?<span class="dim">Ask the game itself. In the Winepress menu, choose Compare engines here: it measures ten seconds, starts the game with the other engine, and measures the same place again. The faster one stays.</span></span></div>
         <label id="programRow" hidden><span>Program to start</span><select id="sProgram"></select></label>
         <label><span>Launch options</span><input id="sArgs" type="text" spellcheck="false" placeholder="-windowed"></label>
         <div><span>Last launch log</span><button id="log" class="push">Show</button></div>
       </div></div>
 
       <div class="group"><h2>Experimental</h2><div class="list">
-        <label><span>Frame Boost<span class="dim">Shows made pictures between the game’s own, up to what your screen can show. The game itself draws a few less. It starts at 30 FPS; below that it would look and feel worse.</span></span><select id="sBoost"><option value="off">Off</option><option value="on">Clean</option><option value="early">Low delay</option></select></label>
-        <label><span>Winepress upscaler<span class="dim">The game draws a smaller picture, which is faster. Winepress cleans, sharpens and enlarges it to every pixel your screen has, with Apple’s MetalFX. It also takes noise out, if that costs no frames.<b id="upState"></b></span></span><input id="sSharp" type="checkbox"></label>
         <label class="metal"><span>MetalFX in place of DLSS<span class="dim">Only for games with DLSS, macOS 26 or newer</span></span><input id="sMetalfx" type="checkbox"></label>
         <label class="metal"><span>Ray tracing<span class="dim">Already on for M3 and newer</span></span><input id="sDxr" type="checkbox"></label>
       </div></div>
@@ -458,7 +458,7 @@ function symbol(name) {
   u.setAttribute('href', '#i-' + name); s.append(u); s.setAttribute('aria-hidden', 'true');
   return s;
 }
-const lines = out => out.split('\n').filter(l => l.trim() && !/^(PROGRESS |ADDED |NEEDS |TRY |PLAIN$|RESULT |ENGINE |WHY |KEPT |LEFT |PLAN |SAVE |SHARED )/.test(l));
+const lines = out => out.split('\n').filter(l => l.trim() && !/^(PROGRESS |ADDED |NEEDS |TRY |PLAIN$|RESULT |ENGINE |WHY |KEPT |LEFT |PLAN |COMPARED |SAVE |SHARED )/.test(l));
 const lastLine = out => (lines(out).pop() || '').replace(/^(Error|Warning): /, '');
 const progress = out => out.trimEnd().split('\n').pop().match(/^PROGRESS (\d+) (.*)/);
 let quiet;
@@ -648,10 +648,10 @@ function draw() {
   for (const [id, value] of [['sName', g.name], ['sArgs', g.args]]) if (document.activeElement !== $(id)) $(id).value = value;
   const overlay = g.overlay !== 'off';
   $('menuHint').hidden = !overlay; $('sOverlay').checked = overlay;
-  $('sBoost').value = overlay && g.boost || 'off'; $('sSharp').checked = overlay && g.sharp === 'on';
+  $('sBoost').checked = overlay && /^(on|early)$/.test(g.boost); $('sSharp').checked = overlay && g.sharp === 'on';
   $('sLimit').value = g.limit || '0'; $('sQuick').value = g.quick || 'on'; $('sSync').checked = g.sync !== 'off'; $('sSmooth').checked = g.smooth !== 'off'; $('sLean').checked = g.lean === 'on'; $('sFps').checked = g.fps === 'on';
   for (const id of ['sBoost', 'sSharp', 'sLimit', 'sQuick', 'sSync', 'sFps']) $(id).disabled = !overlay;
-  $('tuneRow').hidden = !g.tunable; $('sTune').value = g.tune || 'off';
+  drawSizes(g); $('versusHint').hidden = !overlay || !/^dx1[012]$/.test(g.api);
   const now = preset(g);
   for (const b of $('presets').children) b.setAttribute('aria-pressed', b.dataset.preset === now);
   $('presetHint').textContent = now !== 'auto' ? (now ? 'These settings stay as they are.' : 'You chose your own settings.')
@@ -660,16 +660,27 @@ function draw() {
     : 'Winepress looks at your Mac and the game before the start, then learns from every session. It aims for 60 FPS.';
   drawResults(g);
   $('sMode').value = g.mode || 'auto'; $('upState').textContent = upscalerOf(g)[1] + '.';
-  $('sSpeed').value = g.speed || 'normal'; $('sSpeed').disabled = g.native === 'on'; $('sNative').checked = g.native === 'on';
   $('sMode').options[0].textContent = 'Automatic (' + MODES[g.auto] + ')';
   for (const o of $('sMode').options) o.disabled = o.value !== 'auto' && !modes.includes(o.value);
   $('sHud').checked = g.hud === 'on'; $('sDxr').checked = g.dxr === 'on'; $('sMetalfx').checked = g.metalfx === 'on';
   document.querySelectorAll('.metal').forEach(e => e.hidden = !metal);
 }
 $('find').oninput = () => { if (view !== 'library') { selected = null; view = 'library'; } draw(); };
-const PRESETS = {quality: 'normal off off off', balanced: 'faster light off off', fast: 'fastest strong off off'};
-const preset = g => /^[1-4]$/.test(g.pilot) ? 'auto' : Object.keys(PRESETS).find(p => PRESETS[p] === [g.speed || 'normal', g.tune || 'off', g.boost || 'off', g.sharp || 'off'].join(' '));
-const SIZES = {normal: 'full picture', faster: 'smaller picture', fastest: 'smallest picture', native: 'full native resolution'};
+const PRESETS = {quality: 'normal off off', balanced: 'faster off off', fast: 'fastest off off'};
+const preset = g => /^[1-3]$/.test(g.pilot) ? 'auto' : Object.keys(PRESETS).find(p => PRESETS[p] === [g.speed || 'normal', g.boost || 'off', g.sharp || 'off'].join(' '));
+// What this Mac's screen can show, as "normal=1440x900 1680x1050=1680x1050".
+const sizes = () => (info.sizes || '').split(' ').filter(Boolean).map(s => s.split('=')).map(([name, size]) => ({name, size: size.replace('x', ' × ')}));
+const WORDS = {normal: 'The screen as it is', faster: 'Smaller', fastest: 'Smallest', native: 'Every pixel'};
+const sizeOf = name => sizes().find(s => s.name === name)?.size || WORDS[name] || name.replace('x', ' × ');
+function drawSizes(g) {
+  const now = g.speed || 'normal', list = sizes();
+  if (!list.length) for (const name of ['fastest', 'faster', 'normal', 'native']) list.push({name, size: WORDS[name]});
+  if (!list.some(s => s.name === now)) list.push({name: now, size: sizeOf(now)}); // from another screen
+  const box = $('sSpeed'), text = s => s.size + (s.name === 'normal' && s.size !== WORDS.normal ? ' (as the screen)' : s.name === 'native' && s.size !== WORDS.native ? ' (every pixel)' : '');
+  if ([...box.options].map(o => o.value + o.textContent).join() !== list.map(s => s.name + text(s)).join()) box.replaceChildren(...list.map(s => make('option', {value: s.name, textContent: text(s)})));
+  box.value = now;
+  $('sizeSay').textContent = preset(g) === 'auto' ? 'Automatic picks it, and learns from every session. Choose one yourself and it stays.' : 'How much the game itself draws. Fewer pixels are faster, more are sharper. With the upscaler on, the picture still fills every pixel of the screen.';
+}
 function limitedBy(g) { // what the last session was waiting for
   const [gpu, cpu, swap] = (g.load || '').split(' ').map(Number);
   if (!(gpu > 0)) return '';
@@ -678,17 +689,29 @@ function limitedBy(g) { // what the last session was waiting for
     : gpu >= 88 ? 'The graphics chip was the limit. A smaller picture helps most.'
     : steady && wait * 5 >= frame ? 'The game waited for the screen, so it ran slower than your Mac can. Turn V-Sync off in its own settings: Winepress keeps the picture whole by itself.'
     : steady ? 'The game held itself to ' + Math.round(1e5 / frame) + ' FPS. Look for a frame rate limit in its own settings.'
-    : cpu >= 85 && gpu < 75 ? 'The processor was the limit.' + (g.tunable ? ' Unreal tuning helps most.' : ' The Winepress engine helps most, where the game can use it.')
+    : cpu >= 85 && gpu < 75 ? 'The processor was the limit.' + ' The Winepress engine helps most, where the game can use it, and Frame Boost makes it smoother.'
     : 'Nothing was at its limit for long.';
   return 'Last time: graphics chip ' + gpu + '% busy, busiest game thread ' + cpu + '%' + (/^\d+x\d+$/.test(size) ? ', picture ' + size.replace('x', ' × ') : '') + '. ' + why;
 }
+function drawVersus(g) { // what "Compare engines here" found in the game
+  const runs = (g.versus || '').split('\n').map(l => l.split(' ')).filter(l => l.length === 6).map(([mode, ...n]) => ({mode, n: n.map(Number)})), [winner, by, ...text] = (g['versus.result'] || '').split(' ');
+  $('versusGroup').hidden = !winner || !runs.length;
+  $('versus').replaceChildren(...runs.map(({mode, n: [frame, chip, thread, slow]}) => {
+    const row = make('div', {}, make('span', {}, make('b', {textContent: MODES[mode] || mode}), make('span', {className: 'dim', textContent: frame > 0
+      ? Math.round(1000 / frame) + ' FPS, slowest moments ' + Math.round(1000 / slow) + '. For each picture the graphics chip works ' + chip.toFixed(1) + ' ms, the busiest thread ' + thread.toFixed(1) + ' ms.' : 'Did not run this game.'})));
+    if (mode === winner) row.append(make('span', {className: 'tag', textContent: +by > 0 ? by + '% faster' : 'Stays on'}));
+    return row;
+  }));
+  $('versusSay').textContent = text.join(' ') + ' Measured in the same place of the game.';
+}
 function drawResults(g) { // one line per combination of settings that was played for a while
   const all = (g.results || '').split('\n').filter(Boolean).map(l => {
-    const [setup, typical, low] = l.split(' '), [mode, speed, tune, upscale, ...extra] = setup.split('.'), boost = extra.includes('boost') ? 'on' : extra.includes('early') ? 'early' : 'off', sharp = extra.includes('sharp');
-    return {setup, typical: +typical, low: +low, text: [MODES[mode] || mode, SIZES[speed], tune !== 'off' && tune + ' tuning', upscale === 'metalfx' && 'MetalFX', boost !== 'off' && 'Frame Boost' + (boost === 'early' ? ' (low delay)' : ''), sharp && 'upscaler'].filter(Boolean).join(', '),
-      now: mode === modeOf(g) && speed === (g.native === 'on' ? 'native' : g.speed || 'normal') && tune === (g.tune || 'off') && upscale !== 'metalfx' && boost === (g.boost || 'off') && sharp === (g.sharp === 'on')};
+    const [setup, typical, low] = l.split(' '), [mode, speed, , upscale, ...extra] = setup.split('.'), boost = extra.includes('boost') || extra.includes('early'), sharp = extra.includes('sharp');
+    return {setup, typical: +typical, low: +low, text: [MODES[mode] || mode, sizeOf(speed), upscale === 'metalfx' && 'MetalFX', boost && 'Frame Boost', sharp && 'upscaler'].filter(Boolean).join(', '),
+      now: mode === modeOf(g) && speed === (g.speed || 'normal') && upscale !== 'metalfx' && boost === /^(on|early)$/.test(g.boost) && sharp === (g.sharp === 'on')};
   }).sort((a, b) => b.typical - a.typical);
   $('noResults').hidden = all.length > 0 || sessionsOf(g).length > 0; $('comboGroup').hidden = !all.length;
+  drawVersus(g);
   $('limitedBy').textContent = limitedBy(g); $('limitedBy').hidden = !limitedBy(g);
   $('results').replaceChildren(...all.map(r => {
     const row = make('div', {}, make('span', {}, make('b', {textContent: r.typical + ' FPS'}), make('span', {className: 'dim', textContent: r.text + '. ' + r.low + ' in busy scenes.'})));
@@ -697,14 +720,14 @@ function drawResults(g) { // one line per combination of settings that was playe
     return row;
   }));
 }
-const LEVELS = ['', 'Full size, nothing turned down.', 'Slightly smaller, without effects that are hardly missed.', 'Smaller and lighter, for a steady frame rate.', 'The smallest and lightest there is.'];
-const PLAN_ICONS = {'Your Mac': 'mac', 'This game': 'game', Engine: 'chip', Picture: 'picture', Memory: 'chip'};
+const LEVELS = ['', 'Full size.', 'Slightly smaller, for a steady frame rate.', 'The smallest that Automatic uses.'];
+const PLAN_ICONS = {'Your Mac': 'mac', 'This game': 'game', Engine: 'chip', Picture: 'picture'};
 function drawPlan(g) { // what Winepress makes of this Mac and this game, and why
   const auto = preset(g) === 'auto';
   const rows = (g.plan || '').split('\n').map(l => l.split('\t')).filter(l => l.length === 2);
   if (auto && !rows.length) rows.push(['This game', 'Winepress looks at this Mac and this game right before the next start, and shows here what it chose and why.']);
   $('planGroup').hidden = !rows.length;
-  $('plan').replaceChildren(...rows.filter(([t]) => auto || t !== 'Picture' && t !== 'Memory').map(([title, text]) => {
+  $('plan').replaceChildren(...rows.filter(([t]) => auto || t !== 'Picture').map(([title, text]) => {
     if (title === 'Picture' && g['plan.level'] && g.pilot !== g['plan.level']) text = LEVELS[g.pilot] + ' Learned from your sessions.';
     if (title === 'Engine' && g.mode && g.mode !== 'auto') text = MODES[modeOf(g)] + ', as you chose.';
     return make('div', {}, symbol(PLAN_ICONS[title] || 'note'), make('span', {}, make('b', {textContent: title}), text));
@@ -786,7 +809,7 @@ async function play(id, again) {
   const r = await run(['play', id], out => status(lastLine(out)));
   running.delete(id);
   await refresh();
-  const pilot = r.out.match(/^PILOT (.+)$/m), why = r.out.match(/^WHY (.+)$/m);
+  const pilot = r.out.match(/^(?:PILOT|COMPARED) (.+)$/m), why = r.out.match(/^WHY (.+)$/m);
   if (r.code === 0) status(pilot ? pilot[1] : name + ' closed.');
   else if (await nextStep(id, name, r.out)) return;
   else if (/^Error: /m.test(r.out)) problem(r.out);
@@ -951,8 +974,8 @@ $('sName').onchange = e => save('name', e.target.value.trim());
 $('sArgs').onchange = e => save('args', e.target.value);
 $('sProgram').onchange = e => { icons.delete(selected); save('program', e.target.value); };
 $('sMode').onchange = e => save('mode', e.target.value);
-for (const [id, key] of [['sSpeed', 'speed'], ['sTune', 'tune'], ['sLimit', 'limit'], ['sBoost', 'boost'], ['sQuick', 'quick'], ['sButton', 'button']]) $(id).onchange = e => save(key, e.target.value);
-for (const [id, key] of [['sHud', 'hud'], ['sSharp', 'sharp'], ['sSync', 'sync'], ['sSmooth', 'smooth'], ['sLean', 'lean'], ['sFps', 'fps'], ['sOverlay', 'overlay'], ['sDxr', 'dxr'], ['sMetalfx', 'metalfx'], ['sNative', 'native']]) $(id).onchange = e => save(key, e.target.checked ? 'on' : 'off');
+for (const [id, key] of [['sSpeed', 'speed'], ['sLimit', 'limit'], ['sQuick', 'quick'], ['sButton', 'button']]) $(id).onchange = e => save(key, e.target.value);
+for (const [id, key] of [['sHud', 'hud'], ['sSharp', 'sharp'], ['sBoost', 'boost'], ['sSync', 'sync'], ['sSmooth', 'smooth'], ['sLean', 'lean'], ['sFps', 'fps'], ['sOverlay', 'overlay'], ['sDxr', 'dxr'], ['sMetalfx', 'metalfx']]) $(id).onchange = e => save(key, e.target.checked ? 'on' : 'off');
 for (const b of $('presets').children) b.onclick = () => change(['preset', selected, b.dataset.preset]);
 async function checkUp() { // what else slows games down right now
   const r = await run(['checkup']), found = [];

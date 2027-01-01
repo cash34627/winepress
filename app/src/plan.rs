@@ -236,9 +236,8 @@ pub struct Plan {
     /// dx11, dx12, or nothing where there is no choice; `sure` if the other one is out.
     pub way: &'static str,
     pub sure: bool,
-    /// From 1, the full picture, to 4, the lightest.
+    /// From 1, the full picture, to 3, the smallest.
     pub level: u32,
-    pub small_memory: bool,
     pub why: Vec<(&'static str, String)>,
 }
 
@@ -267,22 +266,19 @@ pub fn plan(mac: &Mac, game: &Game, known: &Known) -> Plan {
 
     let pixels = (mac.width as f64 * mac.height as f64 / 1e6).max(0.5);
     let room = mac.power() / pixels / game.weight(known.api);
-    let mut level = if room >= 4.0 { 1 } else if room >= 2.4 { 2 } else if room >= 0.8 { 3 } else { 4 };
+    let mut level = if room >= 4.0 { 1 } else if room >= 2.4 { 2 } else { 3 };
     // Heavy games ask much of the processor too, and the first chips have the slowest.
     if game.weight(known.api) >= 2.0 && mac.generation() == 1 && level == 2 { level = 3; }
     let picture = match level {
         1 => "Full size. This Mac has power to spare for it.",
-        2 => "Slightly smaller, without effects that are hardly missed.",
-        3 => "Smaller and lighter, for a steady frame rate.",
-        _ => "The smallest and lightest, because this game asks a lot of this Mac.",
+        2 => "Slightly smaller, for a steady frame rate. The upscaler brings back much of what that costs.",
+        _ => "Smaller, because this game asks a lot of this Mac. The upscaler brings back much of what that costs.",
     };
     why.push(("Picture", picture.into()));
-    let small_memory = (1..=8).contains(&mac.memory) && game.engine == "unreal";
-    if small_memory { why.push(("Memory", "Smaller textures in memory, so that 8 GB are enough.".into())); }
     if mac.low_power { why.push(("Low Power Mode", "On, so this Mac runs at about half its speed. The picture is lighter until it is off.".into())); }
     else if mac.hot { why.push(("Temperature", "This Mac is hot and slows itself down. The picture is lighter until it cooled off.".into())); }
     else if mac.battery { why.push(("Battery", "Plugged in, games run longer at full speed.".into())); }
-    Plan { way, sure, level, small_memory, why }
+    Plan { way, sure, level, why }
 }
 
 /// `plan PROGRAM ROOT ENGINE API MODE TWO_WAYS OWN_WORKS FPS MEMORY-FILE`
@@ -304,7 +300,6 @@ pub fn main(args: &[&str]) -> i32 {
     let p = plan(&crate::screen::mac(), &game, &Known { api, mode, two_ways: *two_ways == "1", own_works: *own_works == "1", fps });
     println!("WAY {}{}", if p.way.is_empty() { "-" } else { p.way }, if p.sure { " sure" } else { "" });
     println!("LEVEL {}", p.level);
-    println!("SMALL {}", if p.small_memory { "on" } else { "off" });
     for (title, text) in &p.why { println!("WHY {title}\t{text}"); }
     0
 }
@@ -339,7 +334,7 @@ mod tests {
         let (ue4, ue5) = (unreal("4.27", true, false), unreal("5.3", true, true));
         assert_eq!([level(&m1, &ue4, "dx12"), level(&m1max, &ue4, "dx12"), level(&m4max, &ue5, "dx12")], [2, 1, 1]);
         assert_eq!(level(&m1, &ue5, "dx12"), 3);
-        assert!(level(&mac("Apple M1", 8, 16, 3840, 2160), &ue5, "dx12") == 4);
+        assert_eq!(level(&mac("Apple M1", 8, 16, 3840, 2160), &ue5, "dx12"), 3);
         for (e, api) in [("light", "dx11"), ("", "dx9"), ("unity", "dx11")] { assert_eq!(level(&m1, &Game { engine: e.into(), ..Game::default() }, api), 1, "{e} {api}"); }
         // Never a nicer picture on a weaker Mac, a larger screen or for a heavier game.
         for g in [&ue4, &ue5] { for api in ["dx11", "dx12"] {
@@ -358,8 +353,6 @@ mod tests {
         assert_eq!(mac("Apple M1", 0, 0, 1, 1).power(), 8.0);
         assert!(mac("Apple M5 Pro", 0, 0, 1, 1).power() > mac("Apple M1 Pro", 0, 0, 1, 1).power());
         assert_eq!((mac("Apple A18 Pro", 5, 8, 1, 1).generation(), mac("", 0, 0, 1, 1).generation(), mac("Apple M12", 0, 0, 1, 1).generation()), (4, 1, 12));
-        assert!(plan(&mac("Apple M1", 7, 8, 1440, 900), &unreal("4.26", true, false), &DX12).small_memory);
-        assert!(!plan(&mac("Apple M1", 7, 16, 1440, 900), &unreal("4.26", true, false), &DX12).small_memory);
     }
 
     #[test]

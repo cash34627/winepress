@@ -1,7 +1,23 @@
 diff -ruN a/src/d3d11/d3d11_buffer.cpp b/src/d3d11/d3d11_buffer.cpp
 --- a/src/d3d11/d3d11_buffer.cpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/d3d11/d3d11_buffer.cpp	2026-12-31 22:56:51.978760866 +0000
-@@ -131,19 +131,19 @@
++++ b/src/d3d11/d3d11_buffer.cpp	2027-01-01 00:16:39.704738406 +0000
+@@ -109,12 +109,15 @@
+     } else if (flags.test(BufferAllocationFlag::GpuPrivate)) {
+       initializer.initWithZero(allocation.ptr(), 0, buffer_->length());
+     }
++    home_.buffer = buffer_.ptr();
+     auto _ = buffer_->rename(std::move(allocation));
+     D3D11_ASSERT(_.ptr() == nullptr);
+     structured = pDesc->MiscFlags & D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+     allow_raw_view = pDesc->MiscFlags & D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+     if (!(desc.BindFlags & kD3D11OutputBindFlags)) {
+       dynamic_ = new DynamicBuffer(buffer_.ptr(), flags);
++      if (desc.BindFlags == D3D11_BIND_CONSTANT_BUFFER && !desc.MiscFlags && desc.Usage != D3D11_USAGE_IMMUTABLE)
++        home_.size = desc.ByteWidth;
+     }
+   }
+ 
+@@ -131,24 +134,26 @@
    staging(UINT Subresource) final {
      return nullptr;
    }
@@ -27,9 +43,190 @@ diff -ruN a/src/d3d11/d3d11_buffer.cpp b/src/d3d11/d3d11_buffer.cpp
    };
  
    HRESULT
+   STDMETHODCALLTYPE
+   CreateShaderResourceView(const D3D11_SHADER_RESOURCE_VIEW_DESC1 *pDesc, ID3D11ShaderResourceView1 **ppView) override {
++    if (home_.size)
++      return E_INVALIDARG; // it isn't made for that, and nobody could see what the stream does
+     D3D11_SHADER_RESOURCE_VIEW_DESC1 finalDesc;
+     if (FAILED(ExtractEntireResourceViewDescription(&this->desc, pDesc, &finalDesc))) {
+       return E_INVALIDARG;
+diff -ruN a/src/d3d11/d3d11_constant_stream.hpp b/src/d3d11/d3d11_constant_stream.hpp
+--- a/src/d3d11/d3d11_constant_stream.hpp	1970-01-01 00:00:00.000000000 +0000
++++ b/src/d3d11/d3d11_constant_stream.hpp	2027-01-01 00:16:39.709373559 +0000
+@@ -0,0 +1,170 @@
++/*
++ * Winepress: where constant buffers live that are written again and again.
++ *
++ * A game fills a small buffer for every object it draws, thousands of times per
++ * frame. With memory of its own for each of them, every single one has to be
++ * looked up, kept alive, tracked and announced to the GPU, and none of that is
++ * in the cache. Here their contents follow each other in a few large pages, in
++ * the order they are written. For everything that comes after, only the page
++ * exists: one buffer for hundreds of objects.
++ *
++ * A page is written again once nothing lives there and the GPU is through with
++ * it. A buffer that stops being written would hold on to its page, so it gets
++ * its own memory back after a while ("settles"), and also whenever something
++ * other than a shader wants to read it.
++ */
++#pragma once
++
++#include "d3d11_resource.hpp"
++#include "dxmt_buffer.hpp"
++#include "util_math.hpp"
++#include <memory>
++#include <vector>
++
++namespace dxmt {
++
++class ConstantStream {
++public:
++  static constexpr uint32_t kPageSize = 0x40000;
++  /* shaders may read past the end of a buffer that is smaller than they think */
++  static constexpr uint32_t kMargin = 0x10000;
++  static constexpr uint32_t kAlignment = 64;
++  static constexpr size_t kPlenty = 24;
++  static constexpr uint64_t kStale = 24;
++
++  ConstantStream() {}
++  ConstantStream(const ConstantStream &) = delete;
++  ConstantStream &operator=(const ConstantStream &) = delete;
++  ~ConstantStream() {
++    for (auto member : members_) {
++      member->home_.page = ConstantHome::kNone;
++      member->ReleasePrivate();
++    }
++  }
++
++  static bool
++  lives_here(const D3D11ResourceCommon *resource) {
++    return resource->home_.page != ConstantHome::kNone;
++  }
++
++  /* where the content is that shaders see */
++  void *
++  memory(const D3D11ResourceCommon *resource) const {
++    return pages_[resource->home_.page]->memory + resource->home_.offset;
++  }
++
++  /**
++   * Memory for new content of a buffer, or null if it should stay where it is.
++   * `settle` is called with buffers that have to leave.
++   */
++  template <typename Settle>
++  force_inline void *
++  next(D3D11ResourceCommon *resource, uint64_t current_seq, uint64_t coherent_seq, Settle &&settle) {
++    auto &home = resource->home_;
++    if (unlikely(home.page == ConstantHome::kNone)) {
++      if (off_ || !home.size || ++home.written < home.needed)
++        return nullptr;
++    }
++    const uint32_t size = align(home.size, kAlignment);
++    if (unlikely(cursor_ + size > kPageSize))
++      turn(current_seq, coherent_seq, settle);
++    if (likely(home.page != ConstantHome::kNone)) {
++      leave(home, current_seq);
++    } else {
++      resource->AddRefPrivate();
++      home.member = members_.size();
++      members_.push_back(resource);
++    }
++    auto &page = *pages_[page_];
++    page.live++;
++    home.page = page_;
++    home.offset = cursor_;
++    home.buffer = page.buffer.ptr();
++    cursor_ += size;
++    return page.memory + home.offset;
++  }
++
++  /* it has its content somewhere else again */
++  void
++  remove(D3D11ResourceCommon *resource, uint64_t current_seq) {
++    auto &home = resource->home_;
++    leave(home, current_seq);
++    home.page = ConstantHome::kNone;
++    home.offset = 0;
++    home.buffer = resource->buffer_.ptr();
++    home.written = 0;
++    home.needed = std::min<uint32_t>(home.needed * 2, 0x4000);
++    members_.back()->home_.member = home.member;
++    members_[home.member] = members_.back();
++    members_.pop_back();
++    resource->ReleasePrivate();
++  }
++
++  template <typename Settle>
++  void
++  turnOff(Settle &&settle) {
++    off_ = true;
++    while (!members_.empty())
++      settle(members_.back());
++  }
++
++  WMT::Device device;
++  Graveyard *graveyard = nullptr;
++  Flags<BufferAllocationFlag> flags;
++
++private:
++  struct Page {
++    Rc<Buffer> buffer;
++    char *memory;
++    uint32_t live = 0;
++    uint64_t left_at = 0;
++    uint64_t full_at = 0;
++  };
++
++  void
++  leave(ConstantHome &home, uint64_t current_seq) {
++    auto &page = *pages_[home.page];
++    page.live--;
++    page.left_at = current_seq;
++  }
++
++  template <typename Settle>
++  [[gnu::noinline]] void
++  turn(uint64_t current_seq, uint64_t coherent_seq, Settle &&settle) {
++    if (page_ != ConstantHome::kNone)
++      pages_[page_]->full_at = current_seq;
++    if (pages_.size() >= kPlenty && current_seq >= look_again_at_) {
++      look_again_at_ = current_seq + kStale;
++      for (size_t i = members_.size(); i-- > 0;) {
++        auto member = members_[i];
++        auto &page = *pages_[member->home_.page];
++        if (member->home_.page != page_ && page.full_at + kStale <= current_seq)
++          settle(member); // the last member takes its place, and that one was looked at already
++      }
++    }
++    cursor_ = 0;
++    for (uint32_t i = 0; i < pages_.size(); i++) {
++      if (!pages_[i]->live && pages_[i]->left_at <= coherent_seq && i != page_) {
++        page_ = i;
++        return;
++      }
++    }
++    auto page = std::make_unique<Page>();
++    page->buffer = new Buffer(kPageSize + kMargin, device);
++    auto allocation = page->buffer->allocate(flags);
++    page->memory = reinterpret_cast<char *>(allocation->mappedMemory(0));
++    auto _ = page->buffer->rename(std::move(allocation));
++    page->buffer->lend(graveyard);
++    page_ = pages_.size();
++    pages_.push_back(std::move(page));
++  }
++
++  std::vector<std::unique_ptr<Page>> pages_;
++  std::vector<D3D11ResourceCommon *> members_;
++  uint32_t page_ = ConstantHome::kNone;
++  uint32_t cursor_ = kPageSize;
++  uint64_t look_again_at_ = 0;
++  bool off_ = false;
++};
++
++} // namespace dxmt
 diff -ruN a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
 --- a/src/d3d11/d3d11_context_def.cpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/d3d11/d3d11_context_def.cpp	2026-12-31 22:56:51.979202173 +0000
++++ b/src/d3d11/d3d11_context_def.cpp	2027-01-01 00:16:39.705422575 +0000
 @@ -15,6 +15,7 @@
  
  struct DeferredContextInternalState {
@@ -38,7 +235,7 @@ diff -ruN a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
    CommandQueue &cmd_queue;
    Com<MTLD3D11CommandList> current_cmdlist;
    std::unordered_map<DynamicBuffer *, DynamicBufferAllocation> current_dynamic_buffer_allocations;
-@@ -66,12 +67,28 @@
+@@ -66,12 +67,42 @@
  }
  
  template <>
@@ -58,6 +255,20 @@ diff -ruN a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
 +}
 +
 +template <>
++void *
++DeferredContextBase::StreamConstants(D3D11ResourceCommon *) {
++  return nullptr;
++}
++template <>
++void *
++DeferredContextBase::StreamedConstants(D3D11ResourceCommon *) {
++  return nullptr;
++}
++template <> bool DeferredContextBase::ChipIsIdle() { return false; }
++/* the immediate context does that before it executes the list */
++template <> void DeferredContextBase::SettleConstants(D3D11ResourceCommon *) {}
++
++template <>
  std::pair<BufferAllocation *, uint32_t>
 -DeferredContextBase::GetDynamicBufferAllocation(Rc<DynamicBuffer> &dynamic) {
 +DeferredContextBase::GetDynamicBufferAllocation(DynamicBuffer *dynamic) {
@@ -70,7 +281,7 @@ diff -ruN a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
    return {ret.allocation, ret.suballocation};
  }
  
-@@ -106,8 +123,8 @@
+@@ -106,8 +137,8 @@
    }
  
    void *
@@ -81,7 +292,7 @@ diff -ruN a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
      if (ret != ctx_state.current_dynamic_buffer_allocations.end()) {
        auto &allocation_state = ret->second;
        auto allocation = allocation_state.allocation;
-@@ -126,7 +143,7 @@
+@@ -126,7 +157,7 @@
      uint32_t id = ctx_state.current_cmdlist->used_dynamic_buffers.size();
      // track the current allocation in case of a following NO_OVERWRITE map
      if (ret == ctx_state.current_dynamic_buffer_allocations.end()) {
@@ -90,7 +301,7 @@ diff -ruN a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
      } else {
        auto previous_allocation_id = ret->second.allocation_id;
        ctx_state.current_cmdlist->used_dynamic_buffers[previous_allocation_id].latest = false;
-@@ -134,7 +151,7 @@
+@@ -134,7 +165,7 @@
      }
      // collect allocated buffers and recycle them when the command list is released
      ctx_state.current_cmdlist->used_dynamic_buffers.push_back(
@@ -99,7 +310,7 @@ diff -ruN a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
      );
      EmitST([allocation = new_allocation, buffer = Rc(dynamic->buffer)](ArgumentEncodingContext &enc) mutable {
        allocation->useSuballocation(0);
-@@ -160,18 +177,12 @@
+@@ -160,18 +191,12 @@
        case D3D11_MAP_READ_WRITE:
          return E_INVALIDARG;
        case D3D11_MAP_WRITE_DISCARD: {
@@ -123,7 +334,7 @@ diff -ruN a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
          }
  
          pMappedResource->pData = MapDynamicBuffer(dynamic);
-@@ -180,7 +191,7 @@
+@@ -180,7 +205,7 @@
          break;
        }
        case D3D11_MAP_WRITE_NO_OVERWRITE: {
@@ -132,7 +343,7 @@ diff -ruN a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
          if (ret == ctx_state.current_dynamic_buffer_allocations.end()) {
            ERR("DeferredContext: Invalid NO_OVERWRITE map on deferred context occurs without any prior DISCARD map.");
            return E_INVALIDARG;
-@@ -203,16 +214,14 @@
+@@ -203,16 +228,14 @@
        case D3D11_MAP_READ_WRITE:
          return E_INVALIDARG;
        case D3D11_MAP_WRITE_DISCARD: {
@@ -152,7 +363,7 @@ diff -ruN a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
          } else {
            auto previous_allocation_id = ret->second.second;
            ctx_state.current_cmdlist->used_dynamic_lineartextures[previous_allocation_id].latest = false;
-@@ -230,7 +239,7 @@
+@@ -230,7 +253,7 @@
          break;
        }
        case D3D11_MAP_WRITE_NO_OVERWRITE: {
@@ -161,7 +372,7 @@ diff -ruN a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
          if (ret == ctx_state.current_dynamic_texture_allocations.end()) {
            ERR("DeferredContext: Invalid NO_OVERWRITE map on deferred context occurs without any prior DISCARD map.");
            return E_INVALIDARG;
-@@ -253,9 +262,7 @@
+@@ -253,9 +276,7 @@
        case D3D11_MAP_WRITE_NO_OVERWRITE:
          return E_INVALIDARG;
        case D3D11_MAP_WRITE_DISCARD: {
@@ -172,7 +383,7 @@ diff -ruN a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
          pMappedResource->pData = MapDynamicBuffer(dynamic);
          pMappedResource->RowPitch = row_pitch;
          pMappedResource->DepthPitch = depth_pitch;
-@@ -425,6 +432,7 @@
+@@ -425,6 +446,7 @@
        RestoreEncodingContextState();
      else
        ResetD3D11ContextState();
@@ -182,16 +393,23 @@ diff -ruN a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
    }
 diff -ruN a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
 --- a/src/d3d11/d3d11_context_imm.cpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/d3d11/d3d11_context_imm.cpp	2026-12-31 22:56:51.979321615 +0000
-@@ -13,6 +13,7 @@
++++ b/src/d3d11/d3d11_context_imm.cpp	2027-01-01 00:16:39.705560567 +0000
+@@ -1,4 +1,5 @@
+ #include "config/config.hpp"
++#include "d3d11_constant_stream.hpp"
+ #include "d3d11_context_state.hpp"
+ #include "d3d11_fence.hpp"
+ #include "d3d11_private.h"
+@@ -13,6 +14,8 @@
    using device_mutex_t = d3d11_device_mutex;
    CommandQueue &cmd_queue;
    bool has_dirty_op_since_last_event = false;
 +  static constexpr bool lends = true;
++  ConstantStream constants{};
  };
  
  
-@@ -67,10 +68,13 @@
+@@ -67,17 +70,84 @@
  
  template <>
  std::pair<BufferAllocation *, uint32_t>
@@ -200,13 +418,85 @@ diff -ruN a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
    return {dynamic->immediateName().ptr(), dynamic->immediateSuballocation()};
  }
  
++template <>
++void
++ImmediateContextBase::SettleConstants(D3D11ResourceCommon *resource) {
++  if (likely(!ConstantStream::lives_here(resource)))
++    return;
++  // the same as if the game had written the same content once more
++  UINT length = 0, unused = 0;
++  auto dynamic = resource->dynamicBuffer(&length, &unused);
++  auto &queue = ctx_state.cmd_queue;
++  dynamic->lend(queue.graveyard);
++  if (auto sub = dynamic->nextSuballocation()) {
++    EmitST([allocation = dynamic->immediateName().ptr(), sub](ArgumentEncodingContext &enc) {
++      allocation->useSuballocation(sub);
++    });
++  } else {
++    dynamic->updateImmediateName(queue.CurrentSeqId(), dynamic->allocate(queue.CoherentSeqId()), 0, false);
++    EmitST([allocation = dynamic->immediateName(),
++            buffer = Rc<Buffer>(dynamic->buffer)](ArgumentEncodingContext &enc) mutable {
++      allocation->useSuballocation(0);
++      auto _ = buffer->rename(forward_rc(allocation));
++    });
++  }
++  auto [allocation, sub] = GetDynamicBufferAllocation(dynamic);
++  allocation->updateContents(0, ctx_state.constants.memory(resource), length, sub);
++  state_.InvalidateConstantBuffer(resource);
++  ctx_state.constants.remove(resource, queue.CurrentSeqId());
++}
++
++template <>
++void *
++ImmediateContextBase::StreamConstants(D3D11ResourceCommon *resource) {
++  if (!resource->home_.size)
++    return nullptr;
++  auto &queue = ctx_state.cmd_queue;
++  auto memory = ctx_state.constants.next(
++      resource, queue.CurrentSeqId(), queue.CoherentSeqId(),
++      [this](D3D11ResourceCommon *other) { SettleConstants(other); }
++  );
++  if (memory)
++    state_.InvalidateConstantBuffer(resource);
++  return memory;
++}
++
++template <>
++void *
++ImmediateContextBase::StreamedConstants(D3D11ResourceCommon *resource) {
++  return ConstantStream::lives_here(resource) ? ctx_state.constants.memory(resource) : nullptr;
++}
++
++template <>
++bool
++ImmediateContextBase::ChipIsIdle() {
++  auto &queue = ctx_state.cmd_queue;
++  return queue.CoherentSeqId() + 1 >= queue.CurrentSeqId();
++}
++
 +template <> void ImmediateContextBase::Hold(D3D11ResourceCommon *) {}
 +template <> void ImmediateContextBase::Hold(D3D11ShaderResourceView *) {}
 +
  class MTLD3D11ImmediateContext : public ImmediateContextBase {
  public:
    MTLD3D11ImmediateContext(MTLD3D11Device *pDevice, CommandQueue &cmd_queue) :
-@@ -122,15 +126,16 @@
+       ImmediateContextBase(pDevice, ctx_state, pDevice->mutex),
+       cmd_queue(cmd_queue),
+-      ctx_state({cmd_queue}),
++      ctx_state{cmd_queue},
+       d3dmt_(this, mutex) {
++        ctx_state.constants.device = pDevice->GetMTLDevice();
++        ctx_state.constants.graveyard = cmd_queue.graveyard;
++        ctx_state.constants.flags.set(BufferAllocationFlag::GpuReadonly);
++        if (!pDevice->IsTraced())
++          ctx_state.constants.flags.set(BufferAllocationFlag::CpuWriteCombined);
++#ifdef __i386__
++        ctx_state.constants.flags.set(BufferAllocationFlag::CpuPlaced);
++#endif
+         ignore_map_flag_no_wait_ = Config::getInstance().getOption<bool>("d3d11.ignoreMapFlagNoWait", false);
+       }
+ 
+@@ -122,15 +192,16 @@
    }
  
    void *
@@ -226,7 +516,28 @@ diff -ruN a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
          allocation->useSuballocation(0);
          auto _ = buffer->rename(forward_rc(allocation));
        });
-@@ -160,18 +165,12 @@
+@@ -147,6 +218,20 @@
+ 
+     if (unlikely(!pResource))
+       return E_INVALIDARG;
++    auto resource = GetResourceCommon(pResource);
++    if (likely(resource->home_.size && pMappedResource)) {
++      void *memory = nullptr;
++      if (likely(MapType == D3D11_MAP_WRITE_DISCARD))
++        memory = StreamConstants(resource);
++      else if (MapType == D3D11_MAP_WRITE_NO_OVERWRITE)
++        memory = StreamedConstants(resource);
++      if (likely(memory != nullptr)) {
++        pMappedResource->pData = memory;
++        pMappedResource->RowPitch = resource->home_.size;
++        pMappedResource->DepthPitch = resource->home_.size;
++        return S_OK;
++      }
++    }
+     UINT buffer_length = 0, &row_pitch = buffer_length;
+     UINT bind_flag = 0, &depth_pitch = bind_flag;
+     auto current_seq_id = cmd_queue.CurrentSeqId();
+@@ -160,18 +245,12 @@
        case D3D11_MAP_READ_WRITE:
          return E_INVALIDARG;
        case D3D11_MAP_WRITE_DISCARD: {
@@ -250,7 +561,7 @@ diff -ruN a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
          }
  
          pMappedResource->pData = MapDynamicBuffer(dynamic, current_seq_id, coherent_seq_id);
-@@ -198,9 +197,7 @@
+@@ -198,9 +277,7 @@
        case D3D11_MAP_WRITE_NO_OVERWRITE:
          return E_INVALIDARG;
        case D3D11_MAP_WRITE_DISCARD: {
@@ -261,7 +572,7 @@ diff -ruN a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
  
          pMappedResource->pData = MapDynamicBuffer(dynamic, current_seq_id, coherent_seq_id);
          pMappedResource->RowPitch = row_pitch;
-@@ -219,13 +216,11 @@
+@@ -219,13 +296,11 @@
        case D3D11_MAP_READ_WRITE:
          return E_INVALIDARG;
        case D3D11_MAP_WRITE_DISCARD: {
@@ -277,7 +588,16 @@ diff -ruN a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
            auto _ = texture->rename(forward_rc(allocation));
          });
  
-@@ -506,6 +501,8 @@
+@@ -306,6 +381,8 @@
+ 
+     if (unlikely(!pResource))
+       return;
++    if (GetResourceCommon(pResource)->home_.size)
++      return;
+     UINT row_pitch = 0;
+     UINT depth_pitch = 0;
+     if (auto staging = GetStagingResource(pResource, Subresource)) {
+@@ -506,6 +583,8 @@
        InvalidateCurrentPass(true);
        Commit();
      }
@@ -286,8 +606,21 @@ diff -ruN a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
      if (hEvent) {
        auto shared_event_listener = cmd_queue.GetSharedEventListener();
        MTLSharedEvent_setWin32EventAtValue(
-@@ -605,6 +602,11 @@
+@@ -523,6 +602,9 @@
+   ExecuteCommandList(ID3D11CommandList *pCommandList, BOOL RestoreContextState) override {
+     std::lock_guard<d3d11_device_mutex> lock(mutex);
+ 
++    // what the list reads is found when it is executed, and it only knows a buffer's own memory
++    ctx_state.constants.turnOff([this](D3D11ResourceCommon *resource) { SettleConstants(resource); });
++
+     ResetEncodingContextState();
+ 
+     Com<MTLD3D11CommandList, false> cmdlist = static_cast<MTLD3D11CommandList *>(pCommandList);
+@@ -603,8 +685,14 @@
+   void
+   Commit() override {
      promote_flush = false;
++    recorded_ = 0;
      D3D11_ASSERT(cmdbuf_state == CommandBufferState::Idle);
      ctx_state.cmd_queue.CommitCurrentChunk();
 +    // Winepress: often enough to not hold on to memory, seldom enough to cost nothing
@@ -298,7 +631,7 @@ diff -ruN a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
      ctx_state.has_dirty_op_since_last_event = false;
    };
  
-@@ -654,6 +656,8 @@
+@@ -654,6 +742,8 @@
      if (!state_object_)
        state_object_ = new MTLD3D11DeviceContextState(device);
      
@@ -307,7 +640,7 @@ diff -ruN a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
      state_object_->state = std::move(state_);
  
      if (ppPreviousState)
-@@ -661,6 +665,8 @@
+@@ -661,6 +751,8 @@
  
      state_object_ = static_cast<MTLD3D11DeviceContextState *>(pState);
      state_ = std::move(state_object_->state);
@@ -316,7 +649,7 @@ diff -ruN a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
      
      RestoreEncodingContextState();
    }
-@@ -708,6 +714,7 @@
+@@ -708,6 +800,7 @@
    D3D11Multithread d3dmt_;
    bool ignore_map_flag_no_wait_;
    Com<MTLD3D11DeviceContextState, false> state_object_;
@@ -326,7 +659,7 @@ diff -ruN a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
  std::unique_ptr<MTLD3D11DeviceContextBase>
 diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
 --- a/src/d3d11/d3d11_context_impl.cpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/d3d11/d3d11_context_impl.cpp	2026-12-31 22:56:51.979701639 +0000
++++ b/src/d3d11/d3d11_context_impl.cpp	2027-01-01 00:16:39.705647395 +0000
 @@ -46,6 +46,13 @@
  
  template<typename Object> Rc<Object> forward_rc(Rc<Object>& obj);
@@ -341,7 +674,92 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
  inline bool
  to_metal_primitive_type(D3D11_PRIMITIVE_TOPOLOGY topo, WMTPrimitiveType& primitive, uint32_t& control_point_num) {
    control_point_num = 0;
-@@ -1310,10 +1317,12 @@
+@@ -1148,6 +1155,7 @@
+     if (auto uav = static_cast<D3D11UnorderedAccessView *>(pSrcView)) {
+       if (!uav->hasCounter())
+         return;
++      SettleConstants(GetResourceCommon(pDstBuffer));
+       if (auto staging_dst = GetStagingResource(pDstBuffer, 0)) {
+         SwitchToBlitEncoder(CommandBufferState::ReadbackBlitEncoderActive);
+         UseCopyDestination(staging_dst);
+@@ -1219,14 +1227,23 @@
+       UINT unused_bind_flag = 0;
+       if (auto dynamic = GetDynamicBuffer(pDstResource, &buffer_len, &unused_bind_flag)) {
+         D3D11_MAPPED_SUBRESOURCE mapped;
++        auto resource = GetResourceCommon(pDstResource);
+         if ((CopyFlags & D3D11_COPY_DISCARD) || (copy_len == buffer_len && copy_offset == 0)) {
+           Map(pDstResource, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
++          if (StreamedConstants(resource)) {
++            memcpy(reinterpret_cast<char *>(mapped.pData) + copy_offset, pSrcData, copy_len);
++            return;
++          }
+           auto [allocation, sub] = GetDynamicBufferAllocation(dynamic);
+           allocation->updateContents(copy_offset, pSrcData, copy_len, sub);
+           Unmap(pDstResource, 0);
+           return;
+         }
+         if (CopyFlags & D3D11_COPY_NO_OVERWRITE) {
++          if (auto memory = StreamedConstants(resource)) {
++            memcpy(reinterpret_cast<char *>(memory) + copy_offset, pSrcData, copy_len);
++            return;
++          }
+           Map(pDstResource, 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped);
+           auto [allocation, sub] = GetDynamicBufferAllocation(dynamic);
+           allocation->updateContents(copy_offset, pSrcData, copy_len, sub);
+@@ -1234,6 +1251,7 @@
+           return;
+         }
+       }
++      SettleConstants(GetResourceCommon(pDstResource));
+       if (auto staging = GetStagingResource(pDstResource, DstSubresource); unlikely(staging)) {
+         // Per MSDN: The CPU copies data from memory to a subresource created in non-mappable memory.
+         // Also MSDN: A resource cannot be used as a destination if: the resource is created with immutable or
+@@ -1269,10 +1287,9 @@
+     /*
+     All the Discard* API is not implemented and that's probably fine (as it's
+     more like a hint of optimization, and Metal manages resources on its own)
+-    FIXME: for render targets we can use this information: LoadActionDontCare
+     FIXME: A Map with D3D11_MAP_WRITE type could become D3D11_MAP_WRITE_DISCARD?
++    Winepress: render targets are dealt with in DiscardView, which is what games use
+     */
+-    ERR_ONCE("Not implemented");
+   }
+ 
+   void
+@@ -1284,7 +1301,31 @@
+   void
+   STDMETHODCALLTYPE
+   DiscardView1(ID3D11View *pResourceView, const D3D11_RECT *pRects, UINT NumRects) override {
+-    ERR_ONCE("Not implemented");
++    // Winepress: whole pictures that are drawn to needn't be read from memory, or written back to it
++    if (!pResourceView || NumRects)
++      return;
++    std::lock_guard<mutex_t> lock(mutex);
++    Com<ID3D11RenderTargetView> rtv;
++    Com<ID3D11DepthStencilView> dsv;
++    if (SUCCEEDED(pResourceView->QueryInterface(IID_PPV_ARGS(&rtv)))) {
++      auto view = static_cast<D3D11RenderTargetView *>(rtv.ptr());
++      InvalidateCurrentPass();
++      EmitOP([texture = view->texture(), id = view->viewId(),
++              array_length = view->description().RenderTargetArrayLength](ArgumentEncodingContext &enc) mutable {
++        enc.discardAttachment(forward_rc(texture), id, array_length, false);
++      });
++    } else if (SUCCEEDED(pResourceView->QueryInterface(IID_PPV_ARGS(&dsv)))) {
++      auto view = static_cast<D3D11DepthStencilView *>(dsv.ptr());
++      D3D11_DEPTH_STENCIL_VIEW_DESC desc;
++      view->GetDesc(&desc);
++      if (desc.Flags)
++        return;
++      InvalidateCurrentPass();
++      EmitOP([texture = view->texture(), id = view->viewId(),
++              array_length = view->description().RenderTargetArrayLength](ArgumentEncodingContext &enc) mutable {
++        enc.discardAttachment(forward_rc(texture), id, array_length, true);
++      });
++    }
+   }
+ #pragma endregion
+ 
+@@ -1310,10 +1351,12 @@
      if (status == DrawCallStatus::Tessellation) {
        return TessellationDraw(ControlPointCount, VertexCount, 1, StartVertexLocation, 0);
      }
@@ -355,7 +773,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
        cmd.type = WMTRenderCommandDraw;
        cmd.primitive_type = Primitive;
        cmd.vertex_start = StartVertexLocation;
-@@ -1348,11 +1357,13 @@
+@@ -1348,11 +1391,13 @@
      auto IndexBufferOffset =
          state_.InputAssembler.IndexBufferOffset +
          StartIndexLocation * (state_.InputAssembler.IndexBufferFormat == DXGI_FORMAT_R32_UINT ? 4 : 2);
@@ -370,7 +788,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
        cmd.type = WMTRenderCommandDrawIndexed;
        cmd.primitive_type = Primitive;
        cmd.index_count = IndexCount;
-@@ -1388,11 +1399,13 @@
+@@ -1388,11 +1433,13 @@
            ControlPointCount, VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation
        );
      }
@@ -385,7 +803,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
        cmd.type = WMTRenderCommandDraw;
        cmd.primitive_type = Primitive;
        cmd.vertex_start = StartVertexLocation;
-@@ -1435,12 +1448,14 @@
+@@ -1435,12 +1482,14 @@
      auto IndexBufferOffset =
          state_.InputAssembler.IndexBufferOffset +
          StartIndexLocation * (state_.InputAssembler.IndexBufferFormat == DXGI_FORMAT_R32_UINT ? 4 : 2);
@@ -401,7 +819,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
        cmd.type = WMTRenderCommandDrawIndexed;
        cmd.primitive_type = Primitive;
        cmd.index_count = IndexCountPerInstance;
-@@ -1637,7 +1652,7 @@
+@@ -1637,7 +1686,7 @@
          enc.bumpVisibilityResultOffset();
          auto [index_buffer, index_sub_offset] = enc.currentIndexBuffer();
          enc.resolveRenderPassBarrier();
@@ -410,7 +828,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
          cmd.type = WMTRenderCommandDrawIndexedIndirect;
          cmd.primitive_type = Primitive;
          cmd.index_type = IndexType;
-@@ -1674,7 +1689,7 @@
+@@ -1674,7 +1723,7 @@
          );
          enc.bumpVisibilityResultOffset();
          enc.resolveRenderPassBarrier();
@@ -419,7 +837,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
          cmd.type = WMTRenderCommandDrawIndirect;
          cmd.primitive_type = Primitive;
          cmd.indirect_args_buffer = buffer->buffer();
-@@ -1911,6 +1926,7 @@
+@@ -1911,6 +1960,7 @@
  
      ResetEncodingContextState();
      ResetD3D11ContextState();
@@ -427,7 +845,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
    }
  
  #pragma region InputAssembler
-@@ -1922,8 +1938,11 @@
+@@ -1922,8 +1972,11 @@
  
      if (auto expected = com_cast<IMTLD3D11InputLayout>(pInputLayout)) {
        state_.InputAssembler.InputLayout = std::move(expected);
@@ -439,7 +857,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
      }
      InvalidateRenderPipeline();
    }
-@@ -1967,13 +1986,14 @@
+@@ -1967,13 +2020,14 @@
  
      auto pBuffer = GetResourceCommon(pIndexBuffer);
      if (pBuffer && (pBuffer->bindFlags() & D3D11_BIND_INDEX_BUFFER) && ValidateIAHazard(pBuffer)) {
@@ -459,7 +877,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
      }
      state_.InputAssembler.IndexBufferFormat = Format;
      state_.InputAssembler.IndexBufferOffset = Offset;
-@@ -2769,11 +2789,7 @@
+@@ -2769,11 +2823,7 @@
      for (auto it = SRVs.hazard_begin(); it != SRVs.hazard_end(); it++) {
        const auto & [Slot, Bound] = *it;
        if (CheckOverlap(Bound.SRV.ptr(), pViewOrBuffer)) {
@@ -472,7 +890,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
          hazard = true;
        }
      }
-@@ -2794,7 +2810,7 @@
+@@ -2794,7 +2844,7 @@
          state_.InputAssembler.IndexBuffer = nullptr;
          state_.InputAssembler.IndexBufferFormat = DXGI_FORMAT_UNKNOWN;
          state_.InputAssembler.IndexBufferOffset = 0;
@@ -481,7 +899,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
          hazard = true;
        }
      }
-@@ -2804,9 +2820,7 @@
+@@ -2804,9 +2854,7 @@
             it != state_.InputAssembler.VertexBuffers.hazard_end(); it++) {
          const auto &[Slot, Bound] = *it;
          if (CheckOverlap(Bound.Buffer.ptr(), pViewOrBuffer)) {
@@ -492,12 +910,19 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
            hazard = true;
          }
        }
-@@ -3278,9 +3292,69 @@
+@@ -3278,9 +3326,76 @@
    void UseCopySource(Rc<StagingResource> &);
  
    std::pair<BufferAllocation *, uint32_t>
 -  GetDynamicBufferAllocation(Rc<DynamicBuffer> &dynamic);
 +  GetDynamicBufferAllocation(DynamicBuffer *dynamic);
++
++  /* Winepress: new memory for a constant buffer, null if it isn't part of the stream */
++  void *StreamConstants(D3D11ResourceCommon *resource);
++  /* where such a buffer is now, for writing more to it */
++  void *StreamedConstants(D3D11ResourceCommon *resource);
++  /* give it its own memory back, because more than a shader is going to look at it */
++  void SettleConstants(D3D11ResourceCommon *resource);
 +
 +  /* Winepress: a command list refers to it for as long as it exists */
 +  void Hold(D3D11ResourceCommon *object);
@@ -563,7 +988,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
  
    uint64_t PreAllocateArgumentBuffer(size_t size, size_t alignment) {
      assert(allocated_encoder_argbuf_size_ && "otherwise invalid call");
-@@ -3290,40 +3364,58 @@
+@@ -3290,40 +3405,64 @@
      return aligned;
    }
  
@@ -607,8 +1032,14 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
 +      auto buffers = AllocateCommandData<PackedBuffer>(count).data();
 +      for (uint32_t i = 0; i < count; i++) {
 +        auto &entry = ShaderStage.ConstantBuffers.at(infos[i].SM50BindingSlot);
-+        buffers[i].buffer = entry.Data;
-+        buffers[i].offset = entry.FirstConstant << 4;
++        if constexpr (ContextInternalState::lends) {
++          auto resource = entry.Buffer.ptr();
++          buffers[i].buffer = resource ? resource->home_.buffer : nullptr;
++          buffers[i].offset = resource ? (entry.FirstConstant << 4) + resource->home_.offset : 0;
++        } else {
++          buffers[i].buffer = entry.Data;
++          buffers[i].offset = entry.FirstConstant << 4;
++        }
 +      }
 +      packed.present |= PackedBindings::ConstantBuffers(stage);
 +      packed.sections[sections++] = {infos, buffers, count, (uint32_t)PreAllocateArgumentBuffer(count << 3, 32)};
@@ -648,7 +1079,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
        ShaderStage.Samplers.clear_dirty();
        ShaderStage.SRVs.clear_dirty();
        if (stage == PipelineStage::Pixel || stage == PipelineStage::Compute) {
-@@ -3333,32 +3425,113 @@
+@@ -3333,32 +3472,113 @@
    }
  
    void
@@ -780,7 +1211,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
    }
  
    /**
-@@ -3398,6 +3571,7 @@
+@@ -3398,6 +3618,7 @@
            return;
          }
          ShaderStage.Shader = std::move(expected);
@@ -788,7 +1219,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
          ShaderStage.ConstantBuffers.set_dirty();
          ShaderStage.SRVs.set_dirty();
          ShaderStage.Samplers.set_dirty();
-@@ -3414,6 +3588,7 @@
+@@ -3414,6 +3635,7 @@
        }
      } else {
        ShaderStage.Shader = nullptr;
@@ -796,25 +1227,35 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
      }
  
      if (NumClassInstances)
-@@ -3462,16 +3637,12 @@
+@@ -3462,20 +3684,15 @@
        auto pConstantBuffer = ppConstantBuffers[slot - StartSlot];
        if (pConstantBuffer) {
          bool replaced = false;
 -        auto &entry = ShaderStage.ConstantBuffers.bind(slot, {pConstantBuffer}, replaced);
 +        auto &entry = ShaderStage.ConstantBuffers.rebind(slot, pConstantBuffer, replaced);
          if (!replaced) {
-           if (pFirstConstant &&
-               pFirstConstant[slot - StartSlot] != entry.FirstConstant) {
-             ShaderStage.ConstantBuffers.set_dirty(slot);
-             entry.FirstConstant = pFirstConstant[slot - StartSlot];
+-          if (pFirstConstant &&
+-              pFirstConstant[slot - StartSlot] != entry.FirstConstant) {
+-            ShaderStage.ConstantBuffers.set_dirty(slot);
+-            entry.FirstConstant = pFirstConstant[slot - StartSlot];
 -            EmitST([=, offset = entry.FirstConstant
 -                                << 4](ArgumentEncodingContext &enc) mutable {
 -              enc.bindConstantBufferOffset<Stage>(slot, offset);
 -            });
-           }
-           if (pNumConstants && pNumConstants[slot - StartSlot] != entry.NumConstants) {
+-          }
+-          if (pNumConstants && pNumConstants[slot - StartSlot] != entry.NumConstants) {
++          // Winepress: without a part given, it's the whole buffer again, whatever was bound before
++          const UINT first = pFirstConstant ? pFirstConstant[slot - StartSlot] : 0;
++          const UINT count = pNumConstants ? pNumConstants[slot - StartSlot] : kWholeConstantBuffer;
++          if (first != entry.FirstConstant || count != entry.NumConstants) {
              ShaderStage.ConstantBuffers.set_dirty(slot);
-@@ -3483,18 +3654,14 @@
+-            entry.NumConstants = pNumConstants[slot - StartSlot];
++            entry.FirstConstant = first;
++            entry.NumConstants = count;
+           }
+           continue;
+         }
+@@ -3483,18 +3700,14 @@
          if (pNumConstants) {
            entry.NumConstants = pNumConstants[slot - StartSlot];
          } else {
@@ -838,7 +1279,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
        }
      }
    }
-@@ -3518,7 +3685,13 @@
+@@ -3518,7 +3731,13 @@
            pFirstConstant[i] = cb.FirstConstant;
          }
          if (pNumConstants) {
@@ -853,7 +1294,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
          }
        } else {
          if (ppConstantBuffers) {
-@@ -3588,27 +3761,17 @@
+@@ -3588,27 +3807,17 @@
        auto pView = static_cast<D3D11ShaderResourceView *>(ppShaderResourceViews[slot - StartSlot]);
        if (pView && ValidateSRVHazard<Stage>(pView)) {
          bool replaced = false;
@@ -888,7 +1329,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
        }
      }
    }
-@@ -3641,20 +3804,13 @@
+@@ -3641,20 +3850,13 @@
        auto pSampler = static_cast<D3D11SamplerState *>(ppSamplers[Slot - StartSlot]);
        if (pSampler) {
          bool replaced = false;
@@ -912,7 +1353,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
        }
      }
    }
-@@ -3734,7 +3890,7 @@
+@@ -3734,7 +3936,7 @@
        auto pVertexBuffer = GetResourceCommon(ppVertexBuffers[slot - StartSlot]);
        if (pVertexBuffer && (pVertexBuffer->bindFlags() & D3D11_BIND_VERTEX_BUFFER) && ValidateIAHazard(pVertexBuffer)) {
          bool replaced = false;
@@ -921,7 +1362,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
          if (!replaced) {
            if (pStrides && pStrides[slot - StartSlot] != entry.Stride) {
              VertexBuffers.set_dirty(slot);
-@@ -3744,10 +3900,6 @@
+@@ -3744,10 +3946,6 @@
              VertexBuffers.set_dirty(slot);
              entry.Offset = pOffsets[slot - StartSlot];
            }
@@ -932,7 +1373,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
            continue;
          }
          if (pStrides) {
-@@ -3763,16 +3915,10 @@
+@@ -3763,16 +3961,10 @@
            entry.Offset = 0;
          }
          entry.Buffer = pVertexBuffer;
@@ -952,7 +1393,38 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
        }
      }
    }
-@@ -4560,6 +4706,7 @@
+@@ -3815,6 +4007,8 @@
+     D3D11_BUFFER_DESC src_desc;
+     pDstResource->GetDesc(&dst_desc);
+     pSrcResource->GetDesc(&src_desc);
++    SettleConstants(GetResourceCommon(pSrcResource));
++    SettleConstants(GetResourceCommon(pDstResource));
+     D3D11_ASSERT(SrcSubresource == 0);
+     D3D11_ASSERT(DstSubresource == 0);
+     D3D11_BOX SrcBox;
+@@ -4288,6 +4482,11 @@
+ 
+   bool promote_flush = false;
+ 
++  /* draws and dispatches since the last commit */
++  uint32_t recorded_ = 0;
++  static constexpr uint32_t kWorthHandingOver = 128;
++  bool ChipIsIdle();
++
+   /**
+   Render pass can be invalidated by reasons:
+   - render target changes (including depth stencil)
+@@ -4334,6 +4533,9 @@
+     }
+ 
+     cmdbuf_state = CommandBufferState::Idle;
++    // Winepress: the chip has nothing left to do, so what's finished shouldn't wait for the end of the frame
++    if (!promote_flush && !defer_commit && recorded_ >= kWorthHandingOver && ChipIsIdle())
++      promote_flush = true;
+     if (promote_flush && !defer_commit) {
+       Commit();
+       return true;
+@@ -4560,6 +4762,7 @@
  
      cmdbuf_state = CommandBufferState::RenderEncoderActive;
      previous_render_pipeline_state = cmdbuf_state;
@@ -960,7 +1432,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
      return true;
    }
  
-@@ -4727,6 +4874,7 @@
+@@ -4727,6 +4930,7 @@
      EmitST([pso = std::move(pipeline)](ArgumentEncodingContext &enc) {
        auto render_encoder = enc.currentRenderEncoder();
        render_encoder->use_tessellation = 1;
@@ -968,7 +1440,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
        MTL_COMPILED_TESSELLATION_MESH_PIPELINE GraphicsPipeline{};
        pso->GetPipeline(&GraphicsPipeline); // may block
        enc.tess_num_output_control_point_element = GraphicsPipeline.NumControlPointOutputElement;
-@@ -4775,6 +4923,7 @@
+@@ -4775,6 +4979,7 @@
      EmitST([pso = std::move(pipeline)](ArgumentEncodingContext& enc) {
        auto render_encoder = enc.currentRenderEncoder();
        render_encoder->use_geometry = 1;
@@ -976,7 +1448,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
        MTL_COMPILED_GRAPHICS_PIPELINE GraphicsPipeline{};
        pso->GetPipeline(&GraphicsPipeline); // may block
        if (!GraphicsPipeline.PipelineState)
-@@ -4830,7 +4979,14 @@
+@@ -4830,7 +5035,14 @@
      InitializeGraphicsPipelineDesc<IndexedDraw>(pipelineDesc);
  
      device->CreateGraphicsPipeline(&pipelineDesc, &pipeline);
@@ -992,17 +1464,18 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
        MTL_COMPILED_GRAPHICS_PIPELINE GraphicsPipeline{};
        pso->GetPipeline(&GraphicsPipeline); // may block
        if (!GraphicsPipeline.PipelineState)
-@@ -4865,7 +5021,8 @@
+@@ -4865,7 +5077,9 @@
      if (status = FinalizeCurrentRenderPipeline<IndexedDraw>(); status == DrawCallStatus::Invalid) {
        return status;
      }
 -    UpdateVertexBuffer();
 +    draws_first_ = pass_is_new_;
 +    pass_is_new_ = false;
++    recorded_++;
      UpdateSOTargets();
      if (dirty_state.any(DirtyState::DepthStencilState)) {
        IMTLD3D11DepthStencilState *state =
-@@ -4950,17 +5107,14 @@
+@@ -4950,17 +5164,14 @@
      }
      dirty_state.clrAll();
      if (cmdbuf_state == CommandBufferState::TessellationRenderPipelineReady) {
@@ -1026,7 +1499,11 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
      }
      return status;
    }
-@@ -5010,7 +5164,7 @@
+@@ -5007,10 +5218,11 @@
+ 
+   bool
+   PreDispatch() {
++    recorded_ += 8;
      if (!FinalizeCurrentComputePipeline()) {
        return false;
      }
@@ -1035,7 +1512,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
      return true;
    }
  
-@@ -5033,57 +5187,8 @@
+@@ -5033,57 +5245,8 @@
      state_.StreamOutput.Targets.clear_dirty();
    }
  
@@ -1093,7 +1570,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
      for (const auto &[slot, entry] : state_.OutputMerger.UAVs) {
        auto pUAV = entry.View.ptr();
        if (auto buffer = pUAV->buffer()) {
-@@ -5118,6 +5223,7 @@
+@@ -5118,6 +5281,7 @@
      EmitST([](ArgumentEncodingContext& enc) {
        enc.clearState();
      });
@@ -1101,7 +1578,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
    }
  
    void ResetD3D11ContextState() {
-@@ -5128,6 +5234,9 @@
+@@ -5128,6 +5292,9 @@
    MTLD3D11Device *device;
    CommandBufferState cmdbuf_state = CommandBufferState::Idle;
    CommandBufferState previous_render_pipeline_state = CommandBufferState::Idle;
@@ -1111,7 +1588,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
    ContextInternalState &ctx_state;
    ContextInternalState::device_mutex_t &mutex;
  
-@@ -5458,6 +5567,8 @@
+@@ -5458,6 +5625,8 @@
      issued_event_query.clear();
      issued_timestamp_query.clear();
      list.reset();
@@ -1120,7 +1597,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
      staging_allocator.free_blocks(~0uLL);
      cpu_command_allocator.free_blocks(~0uLL);
  
-@@ -5535,6 +5646,9 @@
+@@ -5535,6 +5704,9 @@
  
    std::vector<used_dynamic_buffer> used_dynamic_buffers;
    std::vector<used_dynamic_lineartexture> used_dynamic_lineartextures;
@@ -1132,7 +1609,7 @@ diff -ruN a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
    uint32_t visibility_query_count = 0;
 diff -ruN a/src/d3d11/d3d11_context_state.hpp b/src/d3d11/d3d11_context_state.hpp
 --- a/src/d3d11/d3d11_context_state.hpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/d3d11/d3d11_context_state.hpp	2026-12-31 22:56:51.980025067 +0000
++++ b/src/d3d11/d3d11_context_state.hpp	2027-01-01 00:16:39.706027559 +0000
 @@ -13,6 +13,58 @@
  
  namespace dxmt {
@@ -1341,7 +1818,7 @@ diff -ruN a/src/d3d11/d3d11_context_state.hpp b/src/d3d11/d3d11_context_state.hp
 \ No newline at end of file
 diff -ruN a/src/d3d11/d3d11_multithread.cpp b/src/d3d11/d3d11_multithread.cpp
 --- a/src/d3d11/d3d11_multithread.cpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/d3d11/d3d11_multithread.cpp	2026-12-31 22:56:51.981685582 +0000
++++ b/src/d3d11/d3d11_multithread.cpp	2027-01-01 00:16:39.707037018 +0000
 @@ -6,9 +6,7 @@
  
  namespace dxmt {
@@ -1366,7 +1843,7 @@ diff -ruN a/src/d3d11/d3d11_multithread.cpp b/src/d3d11/d3d11_multithread.cpp
      owner_.store(0, std::memory_order_release);
 diff -ruN a/src/d3d11/d3d11_multithread.hpp b/src/d3d11/d3d11_multithread.hpp
 --- a/src/d3d11/d3d11_multithread.hpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/d3d11/d3d11_multithread.hpp	2026-12-31 22:56:51.984195583 +0000
++++ b/src/d3d11/d3d11_multithread.hpp	2027-01-01 00:16:39.707122002 +0000
 @@ -6,13 +6,23 @@
  
  class d3d11_device_mutex {
@@ -1395,7 +1872,7 @@ diff -ruN a/src/d3d11/d3d11_multithread.hpp b/src/d3d11/d3d11_multithread.hpp
    uint32_t counter_ = 0;
 diff -ruN a/src/d3d11/d3d11_pipeline.cpp b/src/d3d11/d3d11_pipeline.cpp
 --- a/src/d3d11/d3d11_pipeline.cpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/d3d11/d3d11_pipeline.cpp	2026-12-31 22:56:51.984411801 +0000
++++ b/src/d3d11/d3d11_pipeline.cpp	2027-01-01 00:16:39.707196752 +0000
 @@ -46,6 +46,8 @@
      }
    }
@@ -1407,7 +1884,7 @@ diff -ruN a/src/d3d11/d3d11_pipeline.cpp b/src/d3d11/d3d11_pipeline.cpp
      *pPipeline = {state_};
 diff -ruN a/src/d3d11/d3d11_pipeline.hpp b/src/d3d11/d3d11_pipeline.hpp
 --- a/src/d3d11/d3d11_pipeline.hpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/d3d11/d3d11_pipeline.hpp	2026-12-31 22:56:51.984574495 +0000
++++ b/src/d3d11/d3d11_pipeline.hpp	2027-01-01 00:16:39.707438269 +0000
 @@ -145,6 +145,7 @@
    /**
    NOTE: the current thread is blocked if it's not ready
@@ -1418,8 +1895,8 @@ diff -ruN a/src/d3d11/d3d11_pipeline.hpp b/src/d3d11/d3d11_pipeline.hpp
  
 diff -ruN a/src/d3d11/d3d11_resource.hpp b/src/d3d11/d3d11_resource.hpp
 --- a/src/d3d11/d3d11_resource.hpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/d3d11/d3d11_resource.hpp	2026-12-31 22:56:51.985872508 +0000
-@@ -107,6 +107,35 @@
++++ b/src/d3d11/d3d11_resource.hpp	2027-01-01 00:16:39.707993224 +0000
+@@ -107,6 +107,47 @@
    static constexpr std::string_view debug_name = "tex3d";
  };
  
@@ -1452,10 +1929,22 @@ diff -ruN a/src/d3d11/d3d11_resource.hpp b/src/d3d11/d3d11_resource.hpp
 +  std::atomic<uint64_t> slots_[6]{};
 +};
 +
++/* Winepress: where the content of a constant buffer is, see d3d11_constant_stream.hpp */
++struct ConstantHome {
++  static constexpr uint32_t kNone = ~0u;
++  Buffer *buffer = nullptr;
++  uint32_t offset = 0;
++  uint32_t page = kNone;
++  uint32_t size = 0; // 0: always stays in memory of its own
++  uint32_t member = 0;
++  uint32_t written = 0;
++  uint32_t needed = 3;
++};
++
  struct D3D11ResourceCommon : ID3D11Resource {
      /* ID3D11Buffer::GetDesc */
      /* ID3D11Texture1D::GetDesc */
-@@ -133,13 +162,18 @@
+@@ -133,13 +174,19 @@
    virtual HRESULT CreateSubresourceSurface(UINT Index, IDXGISurface2 **ppSurface) = 0;
  
    virtual Rc<StagingResource> staging(UINT Subresource) = 0;
@@ -1469,6 +1958,7 @@ diff -ruN a/src/d3d11/d3d11_resource.hpp b/src/d3d11/d3d11_resource.hpp
    Rc<Buffer> buffer_{};
 +  /* Winepress: the period in which the immediate context already holds a reference */
 +  uint64_t kept_in_ = 0;
++  ConstantHome home_{};
    Rc<Texture> texture_{};
    uint32_t bind_flags_{};
 +  /* Winepress: where it has ever been bound to, by any context */
@@ -1477,7 +1967,7 @@ diff -ruN a/src/d3d11/d3d11_resource.hpp b/src/d3d11/d3d11_resource.hpp
    Rc<KeyedMutex> keyed_mutex_{};
  
    const Rc<Buffer> &buffer() const {
-@@ -165,15 +199,15 @@
+@@ -165,15 +212,15 @@
    return static_cast<D3D11ResourceCommon *>(pResource);
  }
  
@@ -1498,7 +1988,7 @@ diff -ruN a/src/d3d11/d3d11_resource.hpp b/src/d3d11/d3d11_resource.hpp
  }
 diff -ruN a/src/d3d11/d3d11_resource_helper.cpp b/src/d3d11/d3d11_resource_helper.cpp
 --- a/src/d3d11/d3d11_resource_helper.cpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/d3d11/d3d11_resource_helper.cpp	2026-12-31 22:56:51.986024034 +0000
++++ b/src/d3d11/d3d11_resource_helper.cpp	2027-01-01 00:16:39.708062468 +0000
 @@ -297,6 +297,29 @@
    return S_OK;
  }
@@ -1540,7 +2030,7 @@ diff -ruN a/src/d3d11/d3d11_resource_helper.cpp b/src/d3d11/d3d11_resource_helpe
    }
 diff -ruN a/src/d3d11/d3d11_resource_staging.cpp b/src/d3d11/d3d11_resource_staging.cpp
 --- a/src/d3d11/d3d11_resource_staging.cpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/d3d11/d3d11_resource_staging.cpp	2026-12-31 22:56:51.986167525 +0000
++++ b/src/d3d11/d3d11_resource_staging.cpp	2027-01-01 00:16:39.708129702 +0000
 @@ -25,17 +25,17 @@
      assert(Subresource == 0);
      return internal;
@@ -1591,7 +2081,7 @@ diff -ruN a/src/d3d11/d3d11_resource_staging.cpp b/src/d3d11/d3d11_resource_stag
    HRESULT CreateSubresourceSurface(UINT Index, IDXGISurface2 **ppSurface) override {
 diff -ruN a/src/d3d11/d3d11_state_object.cpp b/src/d3d11/d3d11_state_object.cpp
 --- a/src/d3d11/d3d11_state_object.cpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/d3d11/d3d11_state_object.cpp	2026-12-31 22:56:51.986894932 +0000
++++ b/src/d3d11/d3d11_state_object.cpp	2027-01-01 00:16:39.708372431 +0000
 @@ -239,7 +239,7 @@
      *pDesc = desc_;
    }
@@ -1632,7 +2122,7 @@ diff -ruN a/src/d3d11/d3d11_state_object.cpp b/src/d3d11/d3d11_state_object.cpp
  
 diff -ruN a/src/d3d11/d3d11_state_object.hpp b/src/d3d11/d3d11_state_object.hpp
 --- a/src/d3d11/d3d11_state_object.hpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/d3d11/d3d11_state_object.hpp	2026-12-31 22:56:51.992139004 +0000
++++ b/src/d3d11/d3d11_state_object.hpp	2027-01-01 00:16:39.708437195 +0000
 @@ -26,6 +26,8 @@
  DEFINE_COM_INTERFACE("279a1d66-2fc1-460c-a0a7-a7a5f2b7a48f",
                       IMTLD3D11BlendState)
@@ -1653,7 +2143,7 @@ diff -ruN a/src/d3d11/d3d11_state_object.hpp b/src/d3d11/d3d11_state_object.hpp
  template <typename DESC, typename Object> class StateObjectCache {
 diff -ruN a/src/d3d11/d3d11_texture_device.cpp b/src/d3d11/d3d11_texture_device.cpp
 --- a/src/d3d11/d3d11_texture_device.cpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/d3d11/d3d11_texture_device.cpp	2026-12-31 22:56:51.993504263 +0000
++++ b/src/d3d11/d3d11_texture_device.cpp	2027-01-01 00:16:39.708849488 +0000
 @@ -165,9 +165,9 @@
    }
  
@@ -1669,7 +2159,7 @@ diff -ruN a/src/d3d11/d3d11_texture_device.cpp b/src/d3d11/d3d11_texture_device.
                                   ID3D11RenderTargetView1 **ppView) override {
 diff -ruN a/src/d3d11/d3d11_texture_dynamic.cpp b/src/d3d11/d3d11_texture_dynamic.cpp
 --- a/src/d3d11/d3d11_texture_dynamic.cpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/d3d11/d3d11_texture_dynamic.cpp	2026-12-31 22:56:51.993658545 +0000
++++ b/src/d3d11/d3d11_texture_dynamic.cpp	2027-01-01 00:16:39.708935478 +0000
 @@ -51,15 +51,15 @@
      this->texture_ = std::move(u_texture);
    }
@@ -1692,7 +2182,7 @@ diff -ruN a/src/d3d11/d3d11_texture_dynamic.cpp b/src/d3d11/d3d11_texture_dynami
    };
 diff -ruN a/src/d3d11/d3d11_texture_linear.cpp b/src/d3d11/d3d11_texture_linear.cpp
 --- a/src/d3d11/d3d11_texture_linear.cpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/d3d11/d3d11_texture_linear.cpp	2026-12-31 22:56:51.993798171 +0000
++++ b/src/d3d11/d3d11_texture_linear.cpp	2027-01-01 00:16:39.708993761 +0000
 @@ -74,13 +74,13 @@
      dynamic_ = new DynamicLinearTexture(this->texture_.ptr(), flags);
    }
@@ -1713,7 +2203,7 @@ diff -ruN a/src/d3d11/d3d11_texture_linear.cpp b/src/d3d11/d3d11_texture_linear.
    STDMETHODCALLTYPE
 diff -ruN a/src/d3d11/d3d11_view.hpp b/src/d3d11/d3d11_view.hpp
 --- a/src/d3d11/d3d11_view.hpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/d3d11/d3d11_view.hpp	2026-12-31 22:56:51.993915379 +0000
++++ b/src/d3d11/d3d11_view.hpp	2027-01-01 00:16:39.709052480 +0000
 @@ -42,10 +42,12 @@
    BufferSlice slice_{};
    Texture *texture_{};
@@ -1740,7 +2230,7 @@ diff -ruN a/src/d3d11/d3d11_view.hpp b/src/d3d11/d3d11_view.hpp
    };
 diff -ruN a/src/dxmt/dxmt_binding_set.hpp b/src/dxmt/dxmt_binding_set.hpp
 --- a/src/dxmt/dxmt_binding_set.hpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/dxmt/dxmt_binding_set.hpp	2026-12-31 22:56:52.009633071 +0000
++++ b/src/dxmt/dxmt_binding_set.hpp	2027-01-01 00:16:39.713399961 +0000
 @@ -123,6 +123,24 @@
    };
  
@@ -1804,7 +2294,7 @@ diff -ruN a/src/dxmt/dxmt_binding_set.hpp b/src/dxmt/dxmt_binding_set.hpp
      if (bound.get(slot)) {
 diff -ruN a/src/dxmt/dxmt_buffer.cpp b/src/dxmt/dxmt_buffer.cpp
 --- a/src/dxmt/dxmt_buffer.cpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/dxmt/dxmt_buffer.cpp	2026-12-31 22:56:52.009737726 +0000
++++ b/src/dxmt/dxmt_buffer.cpp	2027-01-01 00:16:39.713493701 +0000
 @@ -33,14 +33,16 @@
      info_(info),
      flags_(flags) {
@@ -1848,7 +2338,7 @@ diff -ruN a/src/dxmt/dxmt_buffer.cpp b/src/dxmt/dxmt_buffer.cpp
 \ No newline at end of file
 diff -ruN a/src/dxmt/dxmt_buffer.hpp b/src/dxmt/dxmt_buffer.hpp
 --- a/src/dxmt/dxmt_buffer.hpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/dxmt/dxmt_buffer.hpp	2026-12-31 22:56:52.009832353 +0000
++++ b/src/dxmt/dxmt_buffer.hpp	2027-01-01 00:16:39.713542917 +0000
 @@ -22,6 +22,7 @@
  #include "dxmt_deptrack.hpp"
  #include "dxmt_residency.hpp"
@@ -1912,7 +2402,7 @@ diff -ruN a/src/dxmt/dxmt_buffer.hpp b/src/dxmt/dxmt_buffer.hpp
    dxmt::mutex mutex_;
 diff -ruN a/src/dxmt/dxmt_command_list.hpp b/src/dxmt/dxmt_command_list.hpp
 --- a/src/dxmt/dxmt_command_list.hpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/dxmt/dxmt_command_list.hpp	2026-12-31 22:56:52.011149067 +0000
++++ b/src/dxmt/dxmt_command_list.hpp	2027-01-01 00:16:39.714135431 +0000
 @@ -1,6 +1,10 @@
  #pragma once
  #include <concepts>
@@ -2132,7 +2622,7 @@ diff -ruN a/src/dxmt/dxmt_command_list.hpp b/src/dxmt/dxmt_command_list.hpp
  };
 diff -ruN a/src/dxmt/dxmt_command_queue.cpp b/src/dxmt/dxmt_command_queue.cpp
 --- a/src/dxmt/dxmt_command_queue.cpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/dxmt/dxmt_command_queue.cpp	2026-12-31 22:56:52.011226157 +0000
++++ b/src/dxmt/dxmt_command_queue.cpp	2027-01-01 00:16:39.714216134 +0000
 @@ -28,11 +28,6 @@
  
  namespace dxmt {
@@ -2197,7 +2687,7 @@ diff -ruN a/src/dxmt/dxmt_command_queue.cpp b/src/dxmt/dxmt_command_queue.cpp
    }
 diff -ruN a/src/dxmt/dxmt_command_queue.hpp b/src/dxmt/dxmt_command_queue.hpp
 --- a/src/dxmt/dxmt_command_queue.hpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/dxmt/dxmt_command_queue.hpp	2026-12-31 22:56:52.011348456 +0000
++++ b/src/dxmt/dxmt_command_queue.hpp	2027-01-01 00:16:39.714267263 +0000
 @@ -20,6 +20,7 @@
  #pragma once
  
@@ -2339,7 +2829,7 @@ diff -ruN a/src/dxmt/dxmt_command_queue.hpp b/src/dxmt/dxmt_command_queue.hpp
 \ No newline at end of file
 diff -ruN a/src/dxmt/dxmt_context.cpp b/src/dxmt/dxmt_context.cpp
 --- a/src/dxmt/dxmt_context.cpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/dxmt/dxmt_context.cpp	2026-12-31 22:56:52.011507711 +0000
++++ b/src/dxmt/dxmt_context.cpp	2027-01-01 00:16:39.714318435 +0000
 @@ -17,6 +17,7 @@
   */
  
@@ -2755,7 +3245,45 @@ diff -ruN a/src/dxmt/dxmt_context.cpp b/src/dxmt/dxmt_context.cpp
  CounterAllocation *
  ArgumentEncodingContext::getCounterAllocation(Rc<Counter> const &counter) {
    return queue_.counter_pool.getCurrentAllocation(counter);
-@@ -759,6 +849,10 @@
+@@ -473,6 +563,7 @@
+   encoder_info->fence_wait = {};
+   encoder_info->fence_update = {encoder_info->id};
+   encoder_info->clear_dsv = 0;
++  encoder_info->discard = false;
+   encoder_info->color = color;
+   SanitizeRTVClearColor(texture->pixelFormat(viewId), encoder_info->color);
+   encoder_info->array_length = arrayLength;
+@@ -498,6 +589,7 @@
+   encoder_info->fence_wait = {};
+   encoder_info->fence_update = {encoder_info->id};
+   encoder_info->clear_dsv = flag & DepthStencilPlanarFlags(texture->pixelFormat());
++  encoder_info->discard = false;
+   encoder_info->depth_stencil = {depth, stencil};
+   encoder_info->array_length = arrayLength;
+   encoder_info->width = texture->width(viewId);
+@@ -511,6 +603,21 @@
+   endPass();
+ }
+ 
++/**
++Winepress: the game doesn't need the content any more. It's a clear that the next pass takes over and that lets the
++pass before it leave out the store, but that isn't worth a pass of its own.
++*/
++void
++ArgumentEncodingContext::discardAttachment(
++    Rc<Texture> &&texture, uint64_t viewId, unsigned arrayLength, bool depth_stencil
++) {
++  if (depth_stencil)
++    clearDepthStencil(std::move(texture), viewId, arrayLength, 3, 0.0f, 0);
++  else
++    clearColor(std::move(texture), viewId, arrayLength, {});
++  static_cast<ClearEncoderData *>(encoder_last)->discard = true;
++}
++
+ void
+ ArgumentEncodingContext::resolveTexture(
+     Rc<Texture> &&src, TextureViewKey src_view, Rc<Texture> &&dst, TextureViewKey dst_view
+@@ -759,6 +866,10 @@
  void
  ArgumentEncodingContext::bumpVisibilityResultOffset() {
    auto render_encoder = currentRenderEncoder();
@@ -2766,7 +3294,7 @@ diff -ruN a/src/dxmt/dxmt_context.cpp b/src/dxmt/dxmt_context.cpp
    render_encoder->use_visibility_result = render_encoder->use_visibility_result || bool(active_visibility_query_count_);
  
    uint64_t offset;
-@@ -775,6 +869,36 @@
+@@ -775,6 +886,36 @@
    }
  }
  
@@ -2803,7 +3331,31 @@ diff -ruN a/src/dxmt/dxmt_context.cpp b/src/dxmt/dxmt_context.cpp
  FrameStatistics&
  ArgumentEncodingContext::currentFrameStatistics() {
    return queue_.statistics.at(frame_id_);
-@@ -898,8 +1022,9 @@
+@@ -783,20 +924,9 @@
+ void
+ ArgumentEncodingContext::sampleTimestamp(Rc<TimestampQuery> &&query) {
+   assert(!encoder_current);
+-  if (encoder_last && encoder_last->type == EncoderType::SampleTimestamp) {
+-    timestamp_state_.coalesceQuery(query.ptr());
+-    static_cast<SampleTimestampData *>(encoder_last)->queries.push_back(std::move(query));
+-    return;
+-  }
+-  auto encoder_info = allocate<SampleTimestampData>();
+-  encoder_info->type = EncoderType::SampleTimestamp;
+-  encoder_info->id = ~0ull;
+-  encoder_info->readback_index = timestamp_state_.addQuery(query.ptr());
+-  encoder_info->queries = {};
+-  encoder_info->queries.push_back(std::move(query));
+-
+-  encoder_current = encoder_info;
+-  endPass();
++  // Winepress: the time is that of the whole command buffer, see TimestampReadbackCBuf. A place of its own in the
++  // list of passes would only keep the passes around it from being joined.
++  timestamp_state_.addQuery(query.ptr());
+ }
+ 
+ void
+@@ -898,8 +1028,9 @@
  
    if (auto count = vro_state_.reset()) {
      readbacks.visibility = std::make_unique<VisibilityResultReadback>(
@@ -2814,7 +3366,23 @@ diff -ruN a/src/dxmt/dxmt_context.cpp b/src/dxmt/dxmt_context.cpp
    }
    std::erase_if(pending_queries_, [=](auto &query) -> bool { return query->queryEndAt() == seqId; });
  
-@@ -1353,6 +1478,11 @@
+@@ -1107,7 +1238,14 @@
+     }
+     case EncoderType::Clear: {
+       auto data = static_cast<ClearEncoderData *>(current);
+-      {
++      if (data->discard) {
++        // only keeps the order of what comes before and after
++        auto encoder = cmdbuf.blitCommandEncoder();
++        encoder.setLabel(WMT::String::string("Discard", WMTUTF8StringEncoding));
++        data->fence_wait.forEach([&](auto id) { encoder.waitForFence(fence_pool_[id]); });
++        data->fence_update.forEach([&](auto id) { encoder.updateFence(fence_pool_[id]); });
++        encoder.endEncoding();
++      } else {
+         WMTRenderPassInfo info;
+         WMT::InitializeRenderPassInfo(info);
+         if (data->clear_dsv) {
+@@ -1353,6 +1491,11 @@
          render->depth.store_action = WMTStoreActionDontCare;
        if (clear->clear_dsv & 2 && render->stencil.attachment == clear->attachment)
          render->stencil.store_action = WMTStoreActionDontCare;
@@ -2826,7 +3394,7 @@ diff -ruN a/src/dxmt/dxmt_context.cpp b/src/dxmt/dxmt_context.cpp
      }
      if (former->type == EncoderType::Render && latter->type == EncoderType::Resolve) {
        auto render = reinterpret_cast<RenderEncoderData *>(former);
-@@ -1391,11 +1521,19 @@
+@@ -1391,11 +1534,19 @@
  
        r1->depth.load_action = r0->depth.load_action;
        r1->depth.clear_depth = r0->depth.clear_depth;
@@ -2848,7 +3416,7 @@ diff -ruN a/src/dxmt/dxmt_context.cpp b/src/dxmt/dxmt_context.cpp
        if ((void *)r0->cmd_tail != &r0->cmd_head) {
          r0->cmd_tail->next.set(r1->cmd_head.next.get());
          r1->cmd_head.next.set(r0->cmd_head.next.get());
-@@ -1440,6 +1578,21 @@
+@@ -1440,6 +1591,21 @@
  
        return DXMT_ENCODER_LIST_OP_SYNCHRONIZE;
      }
@@ -2872,7 +3440,7 @@ diff -ruN a/src/dxmt/dxmt_context.cpp b/src/dxmt/dxmt_context.cpp
    return hasDataDependency(latter, former) ? DXMT_ENCODER_LIST_OP_SYNCHRONIZE : DXMT_ENCODER_LIST_OP_SWAP;
 diff -ruN a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
 --- a/src/dxmt/dxmt_context.hpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/dxmt/dxmt_context.hpp	2026-12-31 22:56:52.011684449 +0000
++++ b/src/dxmt/dxmt_context.hpp	2027-01-01 00:16:39.714559316 +0000
 @@ -17,6 +17,8 @@
   */
  
@@ -2978,7 +3546,15 @@ diff -ruN a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
    TileBarrierPSOKey tile_barrier_pso_key = {};
    WMT::RenderPipelineState last_pso = {};
  };
-@@ -343,7 +393,7 @@
+@@ -226,6 +276,7 @@
+ };
+ 
+ struct ClearEncoderData : EncoderData {
++  bool discard; // Winepress: nobody needs the content, see discardAttachment
+   union {
+     WMTClearColor color;
+     std::pair<float, uint8_t> depth_stencil;
+@@ -343,7 +394,7 @@
      retainAllocation(allocation);
      if (allocation->flags().test(BufferAllocationFlag::GpuReadonly))
        return;
@@ -2987,7 +3563,7 @@ diff -ruN a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
      track<stage>(tracker, flags);
    }
  
-@@ -351,6 +401,12 @@
+@@ -351,6 +402,12 @@
    template<PipelineStage stage = PipelineStage::Compute>
    std::pair<BufferAllocation *, uint64_t>
    access(Rc<Buffer> const &buffer, unsigned offset, unsigned length, int flags) {
@@ -3000,7 +3576,7 @@ diff -ruN a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
      auto allocation = buffer->current();
      trackBuffer<stage>(allocation, flags);
      return {allocation, allocation->currentSuballocationOffset()};
-@@ -359,6 +415,12 @@
+@@ -359,6 +416,12 @@
    template<PipelineStage stage = PipelineStage::Compute>
    std::pair<BufferView const &, uint32_t>
    access(Rc<Buffer> const &buffer, uint64_t viewId, int flags) {
@@ -3013,7 +3589,7 @@ diff -ruN a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
      auto allocation = buffer->current();
      trackBuffer<stage>(allocation, flags);
      auto &view = buffer->view_(viewId, allocation);
-@@ -384,6 +446,12 @@
+@@ -384,6 +447,12 @@
    template<PipelineStage stage = PipelineStage::Compute>
    TextureView &
    access(Rc<Texture> const &texture, uint64_t viewId, int flags) {
@@ -3026,7 +3602,7 @@ diff -ruN a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
      assert(viewId);
      auto allocation = texture->current();
      retainAllocation(allocation);
-@@ -424,52 +492,6 @@
+@@ -424,52 +493,6 @@
    }
  
    template <PipelineStage stage>
@@ -3079,7 +3655,7 @@ diff -ruN a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
    void bindOutputBuffer(unsigned slot, Rc<Buffer> &&buffer, uint64_t viewId, Rc<Counter> &&counter, BufferSlice slice);
  
    template <PipelineStage stage> void bindOutputTexture(unsigned slot, Rc<Texture> &&texture, uint64_t viewId);
-@@ -487,23 +509,8 @@
+@@ -487,23 +510,8 @@
    }
  
    void
@@ -3105,7 +3681,7 @@ diff -ruN a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
    }
  
    std::pair<WMT::Buffer, uint64_t>
-@@ -514,26 +521,36 @@
+@@ -514,26 +522,36 @@
    };
  
    void clearState() {
@@ -3150,7 +3726,7 @@ diff -ruN a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
    template <PipelineKind kind> void encodeStreamOutputBuffers(uint64_t offset);
  
    void retainAllocation(Allocation* allocation);
-@@ -608,6 +625,44 @@
+@@ -608,6 +626,44 @@
      return *storage;
    }
  
@@ -3195,7 +3771,16 @@ diff -ruN a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
    void
    encodeGSDispatchArgumentsMarshal(
        WMT::Buffer draw_args, uint64_t draw_args_resource_id, uint32_t draw_args_offset, uint32_t vertex_count_per_warp,
-@@ -781,6 +836,9 @@
+@@ -687,6 +743,8 @@
+   void clearDepthStencil(
+       Rc<Texture> &&texture, uint64_t viewId, unsigned arrayLength, unsigned flag, float depth, uint8_t stencil
+   );
++  void discardAttachment(Rc<Texture> &&texture, uint64_t viewId, unsigned arrayLength, bool depth_stencil);
++
+   void resolveTexture(Rc<Texture> &&src, TextureViewKey src_view, Rc<Texture> &&dst, TextureViewKey dst_view);
+ 
+   RenderEncoderData *startRenderPass(
+@@ -781,6 +839,9 @@
    $$setEncodingContext(uint64_t seq_id, uint64_t frame_id);
  
    void bumpVisibilityResultOffset();
@@ -3205,7 +3790,7 @@ diff -ruN a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
    void beginVisibilityResultQuery(Rc<VisibilityResultQuery> &&query);
    void endVisibilityResultQuery(Rc<VisibilityResultQuery> &&query);
    void
-@@ -860,12 +918,16 @@
+@@ -860,12 +921,16 @@
    };
    ResolveSignatureMatchResult isResolveSignatureMatched(RenderEncoderData *former, ResolveEncoderData *latter);
  
@@ -3229,7 +3814,7 @@ diff -ruN a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
    std::array<UnorderedAccessViewBinding, kUAVBindings> cs_uav_;
 diff -ruN a/src/dxmt/dxmt_deptrack.hpp b/src/dxmt/dxmt_deptrack.hpp
 --- a/src/dxmt/dxmt_deptrack.hpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/dxmt/dxmt_deptrack.hpp	2026-12-31 22:56:52.012290887 +0000
++++ b/src/dxmt/dxmt_deptrack.hpp	2027-01-01 00:16:39.714822979 +0000
 @@ -215,17 +215,19 @@
        cursor = cursor % Sz;
      }
@@ -3299,7 +3884,7 @@ diff -ruN a/src/dxmt/dxmt_deptrack.hpp b/src/dxmt/dxmt_deptrack.hpp
  class FenceLocalityCheck {
 diff -ruN a/src/dxmt/dxmt_dynamic.cpp b/src/dxmt/dxmt_dynamic.cpp
 --- a/src/dxmt/dxmt_dynamic.cpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/dxmt/dxmt_dynamic.cpp	2026-12-31 22:56:52.012728673 +0000
++++ b/src/dxmt/dxmt_dynamic.cpp	2027-01-01 00:16:39.714989852 +0000
 @@ -14,8 +14,7 @@
  
  void
@@ -3340,7 +3925,7 @@ diff -ruN a/src/dxmt/dxmt_dynamic.cpp b/src/dxmt/dxmt_dynamic.cpp
      }
 diff -ruN a/src/dxmt/dxmt_dynamic.hpp b/src/dxmt/dxmt_dynamic.hpp
 --- a/src/dxmt/dxmt_dynamic.hpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/dxmt/dxmt_dynamic.hpp	2026-12-31 22:56:52.012840545 +0000
++++ b/src/dxmt/dxmt_dynamic.hpp	2027-01-01 00:16:39.715034435 +0000
 @@ -5,7 +5,8 @@
  
  namespace dxmt {
@@ -3397,7 +3982,7 @@ diff -ruN a/src/dxmt/dxmt_dynamic.hpp b/src/dxmt/dxmt_dynamic.hpp
    Rc<TextureAllocation> name_;
 diff -ruN a/src/dxmt/dxmt_graveyard.hpp b/src/dxmt/dxmt_graveyard.hpp
 --- a/src/dxmt/dxmt_graveyard.hpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/dxmt/dxmt_graveyard.hpp	2026-12-31 22:56:52.013455743 +0000
++++ b/src/dxmt/dxmt_graveyard.hpp	2027-01-01 00:16:39.715356824 +0000
 @@ -0,0 +1,111 @@
 +/*
 + * Winepress: objects that the encoding thread uses without holding a reference
@@ -3512,7 +4097,7 @@ diff -ruN a/src/dxmt/dxmt_graveyard.hpp b/src/dxmt/dxmt_graveyard.hpp
 +} // namespace dxmt
 diff -ruN a/src/dxmt/dxmt_latency.hpp b/src/dxmt/dxmt_latency.hpp
 --- a/src/dxmt/dxmt_latency.hpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/dxmt/dxmt_latency.hpp	2026-12-31 22:56:52.019104308 +0000
++++ b/src/dxmt/dxmt_latency.hpp	2027-01-01 00:16:39.717886569 +0000
 @@ -0,0 +1,121 @@
 +#pragma once
 +#include <algorithm>
@@ -3637,7 +4222,7 @@ diff -ruN a/src/dxmt/dxmt_latency.hpp b/src/dxmt/dxmt_latency.hpp
 +} // namespace dxmt
 diff -ruN a/src/dxmt/dxmt_occlusion_query.hpp b/src/dxmt/dxmt_occlusion_query.hpp
 --- a/src/dxmt/dxmt_occlusion_query.hpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/dxmt/dxmt_occlusion_query.hpp	2026-12-31 22:56:52.014425605 +0000
++++ b/src/dxmt/dxmt_occlusion_query.hpp	2027-01-01 00:16:39.716059203 +0000
 @@ -3,6 +3,7 @@
  #include "Metal.hpp"
  #include "rc/util_rc_ptr.hpp"
@@ -3685,7 +4270,7 @@ diff -ruN a/src/dxmt/dxmt_occlusion_query.hpp b/src/dxmt/dxmt_occlusion_query.hp
  };
 diff -ruN a/src/dxmt/dxmt_overwrite.hpp b/src/dxmt/dxmt_overwrite.hpp
 --- a/src/dxmt/dxmt_overwrite.hpp	1970-01-01 00:00:00.000000000 +0000
-+++ b/src/dxmt/dxmt_overwrite.hpp	2026-12-31 22:56:52.019222146 +0000
++++ b/src/dxmt/dxmt_overwrite.hpp	2027-01-01 00:16:39.717974094 +0000
 @@ -0,0 +1,83 @@
 +#pragma once
 +
@@ -3772,7 +4357,7 @@ diff -ruN a/src/dxmt/dxmt_overwrite.hpp b/src/dxmt/dxmt_overwrite.hpp
 +} // namespace dxmt
 diff -ruN a/src/dxmt/dxmt_tasks.hpp b/src/dxmt/dxmt_tasks.hpp
 --- a/src/dxmt/dxmt_tasks.hpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/dxmt/dxmt_tasks.hpp	2026-12-31 22:56:52.018640025 +0000
++++ b/src/dxmt/dxmt_tasks.hpp	2027-01-01 00:16:39.717489983 +0000
 @@ -2,6 +2,7 @@
  
  #include "thread.hpp"
@@ -3804,7 +4389,7 @@ diff -ruN a/src/dxmt/dxmt_tasks.hpp b/src/dxmt/dxmt_tasks.hpp
    }
 diff -ruN a/src/dxmt/dxmt_texture.cpp b/src/dxmt/dxmt_texture.cpp
 --- a/src/dxmt/dxmt_texture.cpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/dxmt/dxmt_texture.cpp	2026-12-31 22:56:52.018735034 +0000
++++ b/src/dxmt/dxmt_texture.cpp	2027-01-01 00:16:39.717606729 +0000
 @@ -37,16 +37,24 @@
      delete this;
  };
@@ -3864,7 +4449,7 @@ diff -ruN a/src/dxmt/dxmt_texture.cpp b/src/dxmt/dxmt_texture.cpp
  RenamableTexturePool::RenamableTexturePool(
 diff -ruN a/src/dxmt/dxmt_texture.hpp b/src/dxmt/dxmt_texture.hpp
 --- a/src/dxmt/dxmt_texture.hpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/dxmt/dxmt_texture.hpp	2026-12-31 22:56:52.018833603 +0000
++++ b/src/dxmt/dxmt_texture.hpp	2027-01-01 00:16:39.717722687 +0000
 @@ -21,6 +21,7 @@
  #include "dxmt_deptrack.hpp"
  #include "dxmt_residency.hpp"
@@ -3920,7 +4505,7 @@ diff -ruN a/src/dxmt/dxmt_texture.hpp b/src/dxmt/dxmt_texture.hpp
    dxmt::shared_mutex mutex_;
 diff -ruN a/src/util/wsi_platform_darwin.cpp b/src/util/wsi_platform_darwin.cpp
 --- a/src/util/wsi_platform_darwin.cpp	2026-12-08 06:27:55.000000000 +0000
-+++ b/src/util/wsi_platform_darwin.cpp	2026-12-31 22:56:52.037007026 +0000
++++ b/src/util/wsi_platform_darwin.cpp	2027-01-01 00:16:39.723402659 +0000
 @@ -4,7 +4,7 @@
  namespace dxmt::wsi {
  

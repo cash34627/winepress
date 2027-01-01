@@ -20,7 +20,7 @@ const WHITE: Color = [255, 255, 255, 255];
 
 pub const WIDTH: f32 = 400.0;
 const PAD: f32 = 20.0;
-const HEAD: f32 = 94.0;
+pub const HEAD: f32 = 94.0;
 const FOOT: f32 = 40.0;
 
 impl Canvas {
@@ -143,9 +143,10 @@ pub fn menu(f: &Font, m: &Menu, status: &str, upscaler: (&str, Option<bool>), no
             Row::Heading(t) => c.text(f, PAD, y + 23.0, 11.5, DIM, t),
             Row::Button { label, act } => {
                 let sure = on && m.sure;
-                let label = if sure { "Unsaved progress is lost. Press again" } else { *label };
+                let label = if sure { Menu::question(*act) } else { *label };
                 c.text(f, PAD, base, 13.5, INK, label);
                 if *act == Act::Restart && m.pending && !sure { let t = "to apply changes"; c.text(f, WIDTH - PAD - width(f, 12.5, t), base, 12.5, quiet, t); }
+                if *act == Act::Compare && !sure { let t = m.compared(); c.text(f, WIDTH - PAD - width(f, 12.5, &t), base, 12.5, quiet, &t); }
                 if *act == Act::Report { let t = "Mac, settings, engine, speed"; c.text(f, WIDTH - PAD - width(f, 12.5, t), base, 12.5, quiet, t); }
             }
             Row::Setting { label, choices, .. } => {

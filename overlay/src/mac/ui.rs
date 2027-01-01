@@ -1,7 +1,7 @@
 //! Shows the menu and the frame rate over the game, and takes the keyboard and
 //! mouse while the menu is open.
 use super::sys::{at_once, now, set_picture, Obj, Point, Rect};
-use super::{boost, lock, report, note, setup, GAME, HZ, LAYER};
+use super::{boost, lock, report, note, setup, versus, GAME, HZ, LAYER};
 use crate::button::{self, Button, Done, Show, Side};
 use crate::menu::{Act, Menu};
 use crate::paint;
@@ -244,7 +244,8 @@ unsafe fn place(layer: &AnyObject, parent: &AnyObject, x: f64, y: f64, w: f64, h
 unsafe fn open(s: &mut State) -> bool {
     let Some(game) = lock(&LAYER).clone() else { return false };
     let font = s.font.get_or_insert_with(paint::font);
-    let menu = s.menu.get_or_insert_with(|| Menu::new(setup().folder.clone(), &setup().modes, &setup().can));
+    let menu = s.menu.get_or_insert_with(|| Menu::new(setup().folder.clone(), &setup().modes, &setup().sizes, &setup().versus));
+    menu.comparing(versus::waiting());
     menu.opened();
     let bounds: Rect = msg_send![&*game, bounds];
     let (w, h) = (paint::WIDTH as f64, paint::height(menu) as f64);
@@ -254,7 +255,7 @@ unsafe fn open(s: &mut State) -> bool {
     let up = boost::upscaler();
     let up = (up.text(), up.working());
     let picture = paint::menu(font, menu, &status(), upscaler(&up), &remark(), &rates(), 2.0);
-    let pointer = (w as f32 / 2.0, 92.0);
+    let pointer = (w as f32 / 2.0, paint::HEAD + 18.0); // on "Resume"
     at_once(|| {
         let _: () = msg_send![&*panel, setZPosition: 1000.0f64];
         let _: () = msg_send![&*game, addSublayer: &*panel];
@@ -296,8 +297,9 @@ fn press(s: &mut State, by: isize, arrow: bool) -> Act {
     act
 }
 unsafe fn finish(s: &mut State, act: Act) {
-    if matches!(act, Act::Close | Act::Restart | Act::Quit | Act::Report) { close(s); }
-    if act == Act::Report { report::begin(); } // of the game, not of the menu
+    if matches!(act, Act::Close | Act::Restart | Act::Quit | Act::Report | Act::Compare | Act::Stop) { close(s); }
+    // Of the game, not of the menu.
+    match act { Act::Report => report::begin(), Act::Compare => versus::begin(), Act::Stop => versus::stop(), _ => {} }
 }
 
 unsafe fn move_pointer(s: &mut State, dx: f64, dy: f64) {
@@ -329,12 +331,13 @@ pub fn tick() {
     super::note_boost(game);
     super::trace(game);
     report::tick();
+    versus::tick();
     boost::tell();
     let Some(layer) = lock(&LAYER).clone() else { return };
     super::tell_away();
     unsafe {
         show_button(s, &layer);
-        let said = report::message();
+        let said = report::message().or_else(versus::message);
         if !live.fps && said.is_none() {
             if let Some((l, _)) = s.counter.take() { at_once(|| { let _: () = msg_send![&*l, removeFromSuperlayer]; }); }
             return;
