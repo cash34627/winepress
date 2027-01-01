@@ -16,7 +16,7 @@ jobs:
       matrix:
         os: [macos-26-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - run: GLASS_MODE=d3dmetal DELAY=1 bash test/glass.sh "22 12" "50 12" "22 1"

@@ -28,9 +28,10 @@ static NSString *shader = @"#include <metal_stdlib>\nusing namespace metal;\n"
   "  return float4(mix(float3(0.2 + 0.6 * s, 0.3 + 0.4 * fract(s * 7), 0.7 - 0.4 * s), float3(1), line) + n * 1e-9, 1); }\n";
 
 static CAMetalLayer *layer; static id<MTLDevice> device; static id<MTLCommandQueue> queue; static id<MTLRenderPipelineState> drawing;
-static volatile double lastGPU, behind; static volatile int counted; static int passes = 8; static float work = 50;
+static volatile double lastGPU, behind; static volatile int counted; static int passes = 8; static float work = 50; static double thinking; // what the game's own work takes, in seconds
 
 static void frame(double t, BOOL show) {
+  if (thinking > 0) usleep(thinking * 1e6);
   @autoreleasepool {
     id<CAMetalDrawable> d = [layer nextDrawable]; if (!d) return;
     id<MTLCommandBuffer> b = [queue commandBuffer];
@@ -111,6 +112,10 @@ int main(int argc, char **argv) {
       layer.drawableSize = CGSizeMake(800, 500); put(@"sharp", @"on"); phase("upscaler", 6);
       [[NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/sbin/screencapture"] arguments:@[@"-x", [folder stringByAppendingPathComponent:@"sharp.png"]] error:nil terminationHandler:nil] waitUntilExit];
       put(@"sharp", @"off"); phase("small picture alone", 5);
+      // Slow games whose processor is the limit: Frame Boost has to fill a screen of any rate.
+      { int had = passes; float much = work; passes = 1; work = 1; layer.drawableSize = CGSizeMake(640, 400); put(@"boost", @"on");
+        for (int i = 0; i < 3; i++) { thinking = (double[]){0.120, 0.076, 0.050}[i]; phase((const char *[]){"Frame Boost at 8 FPS", "Frame Boost at 13 FPS", "Frame Boost at 20 FPS"}[i], 14); }
+        put(@"boost", @"off"); thinking = 0; passes = had; work = much; layer.drawableSize = CGSizeMake(800, 500); sleep(1); }
       // An engine asks not to wait for the screen, which would tear the picture.
       layer.displaySyncEnabled = NO; frame(CACurrentMediaTime(), YES); BOOL whole = layer.displaySyncEnabled;
       put(@"sync", @"off"); sleep(1); frame(CACurrentMediaTime(), YES); BOOL free_ = !layer.displaySyncEnabled; put(@"sync", @"on"); sleep(1); frame(CACurrentMediaTime(), YES);

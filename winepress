@@ -1133,6 +1133,7 @@ cmd_play() {
     if [ -z "$TRIAL" ] && [ ! -s "$GAMES/$id/versus.result" ]; then rm -f "${GAMES:?}/$id/versus"; fi
     play_once "$id" "$plain" "$standard"; rc=$?
     took=$(($(date +%s) - started))
+    if [ -s "$GAMES/$id/versus.next" ] && [ "$(get "$id" request)" != restart ]; then rm -f "${GAMES:?}/$id/versus.next"; fi # the player left instead
     if [ -s "$GAMES/$id/versus.next" ]; then # the first half is done
       remember_session "$id" "$started" $took
       rm -f "${GAMES:?}/$id/request" "${GAMES:?}/$id/versus.result" "${GAMES:?}/$id/versus.used"
@@ -1839,7 +1840,8 @@ player_folder() { # player_folder BOTTLE
   return 1
 }
 own_registry() { # whether a game keeps anything in this user.reg
-  LC_ALL=C grep -a '^\[Software' "$1" 2>/dev/null | LC_ALL=C grep -aqviE '^\[Software(\]|\\\\(Microsoft|Wine|Classes|Policies|Khronos|Wow6432Node|Borland|Netscape))'
+  # Not grep -q, which ends early and lets the first grep fail on a large file.
+  [ -n "$(LC_ALL=C grep -a '^\[Software' "$1" 2>/dev/null | LC_ALL=C grep -aviE '^\[Software(\]|\\\\(Microsoft|Wine|Classes|Policies|Khronos|Wow6432Node|Borland|Netscape))')" ]
 }
 save_files() { # save_files FOLDER [FIND-ARGS...]: what could be a save, each ended by a NUL
   local dir=$1; shift
