@@ -154,7 +154,9 @@ unsafe fn before_frame(layer: *mut AnyObject) {
     let waits: bool = msg_send![layer, displaySyncEnabled];
     if waits == covered { let _: () = msg_send![layer, setDisplaySyncEnabled: !covered]; }
     if limit > 0.0 {
-        let at = lock(&LIMITER).wait_until(now(), limit);
+        let came = now();
+        let at = lock(&LIMITER).wait_until(came, limit);
+        boost::rested((at - came).max(0.0));
         sys::sleep_until(at);
     }
     if wanted() { boost::prepare(layer); }

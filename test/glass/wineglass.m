@@ -114,7 +114,10 @@ int main(int argc, char **argv) {
       put(@"sharp", @"off"); phase("small picture alone", 5);
       // Slow games whose processor is the limit: Frame Boost has to fill a screen of any rate.
       { int had = passes; float much = work; passes = 1; work = 1; layer.drawableSize = CGSizeMake(640, 400); put(@"boost", @"on");
-        for (int i = 0; i < 3; i++) { thinking = (double[]){0.120, 0.076, 0.050}[i]; phase((const char *[]){"Frame Boost at 8 FPS", "Frame Boost at 13 FPS", "Frame Boost at 20 FPS"}[i], 14); }
+        for (int i = 0; i < 3; i++) {
+          thinking = (double[]){0.120, 0.050, 0.076}[i]; put(@"boost", @"off"); phase((const char *[]){"8 FPS alone", "20 FPS alone", "13 FPS alone"}[i], 5);
+          put(@"boost", @"on"); phase((const char *[]){"Frame Boost at 8 FPS", "Frame Boost at 20 FPS", "Frame Boost at 13 FPS"}[i], 14);
+        }
         put(@"boost", @"off"); thinking = 0; passes = had; work = much; layer.drawableSize = CGSizeMake(800, 500); sleep(1); }
       // An engine asks not to wait for the screen, which would tear the picture.
       layer.displaySyncEnabled = NO; frame(CACurrentMediaTime(), YES); BOOL whole = layer.displaySyncEnabled;

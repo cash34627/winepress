@@ -464,18 +464,23 @@ impl Pacer {
 
 /// Watches over Frame Boost, at whatever speed the game runs. The chip draws the game and
 /// the pictures in between. If those come too late, the game is held back a little, so that
-/// the chip has a moment for them, and let go again when they do not. Frame Boost only steps
-/// aside where there is nothing to fill, or where the screen shows less than the game draws.
+/// the chip has a moment for them. That has to help, or it ends at once, and it ends by
+/// itself after a while to see whether it is still needed: nothing may keep a game slow that
+/// could run faster. Frame Boost only steps aside where there is nothing to fill, or where the
+/// screen shows hardly more than the game draws by itself.
 #[derive(Default)]
 pub struct Guard {
-    runs: bool, game: f64, seen: f64, n: u32, skip: u32,
-    /// The game gets held to this many frames, or not at all if 0.
-    cap: f64,
-    /// What it reaches without that.
-    free: f64,
-    /// Windows to go until it may have more, and how many in a row were bad.
-    hold: u32, bad: u32,
-    pause: u32, pauses: u32,
+    runs: bool, game: f64, seen: f64, slept: f64, n: u32, skip: u32,
+    /// What the game reaches without Frame Boost, and with it while nothing holds it.
+    alone: f64, free: f64,
+    /// The game gets held to this many frames, or not at all if 0; which step that is, and
+    /// the step that helped last time.
+    cap: f64, step: usize, helped: usize,
+    /// What got on the screen before, and how long the game then rested.
+    before: f64, rested: Option<f64>,
+    /// Windows that this lasts already, and may last; those without another try.
+    age: u32, term: u32, useless: u32,
+    bad: u32, pause: u32, pauses: u32,
     /// The game keeps up with the screen, or nearly.
     pub idle: bool,
     /// Frame Boost took more than it gave, and waits for a better moment.
@@ -486,62 +491,87 @@ pub struct Guard {
 const SETTLE: u32 = 2;
 const SAMPLES: u32 = 4;
 const PAUSE: u32 = 40;
+/// How much of its frames the game may keep, step by step.
+const ROOM: [f64; 3] = [1.0, 0.93, 0.87];
 
 impl Guard {
     /// What the game may draw at most, or 0.
     pub fn cap(&self) -> f64 { if self.runs { self.cap } else { 0.0 } }
-    fn fresh(&mut self, skip: u32) { (self.game, self.seen, self.n, self.skip) = (0.0, 0.0, 0, skip); }
+    fn fresh(&mut self, skip: u32) { (self.game, self.seen, self.slept, self.n, self.skip) = (0.0, 0.0, 0.0, 0, skip); }
+    fn hold(&mut self, step: usize, hz: f64) {
+        (self.step, self.age, self.rested) = (step, 0, None);
+        self.cap = if step == 0 { 0.0 } else { even(self.free * ROOM[step], hz).max(self.free * ROOM[2] * 0.97) };
+        self.fresh(1);
+    }
 
-    /// Called twice a second with the frames that the game draws and those that get on the
-    /// screen. Returns whether Frame Boost may run.
-    pub fn update(&mut self, game: f64, seen: f64, showing: bool, hz: f64) -> bool {
+    /// Called twice a second with the frames that the game draws, those that get on the
+    /// screen, and the share of the time for which `cap` made the game rest. Returns
+    /// whether Frame Boost may run.
+    pub fn update(&mut self, game: f64, seen: f64, slept: f64, showing: bool, hz: f64) -> bool {
         if self.pause > 0 {
             self.pause -= 1;
             if self.pause == 0 { self.fresh(0); }
             return false;
         }
         // Loading screens and pauses say nothing.
-        if game < 3.0 || (self.runs && !showing && !self.idle) { self.fresh(SETTLE); return self.runs; }
+        if game < 3.0 || (self.runs && !showing && !self.idle) { self.hold(0, hz); self.fresh(SETTLE); return self.runs; }
         if self.skip > 0 { self.skip -= 1; return self.runs; }
-        self.game += game; self.seen += seen; self.n += 1;
+        self.game += game; self.seen += seen; self.slept += slept; self.n += 1;
         if !self.runs {
             if self.n < 2 { return false; }
             let game = self.game / self.n as f64;
             self.fresh(0);
             self.idle = game > hz * 0.91;
-            if !self.idle { self.runs = true; self.costs = false; (self.cap, self.hold, self.bad) = (0.0, 0, 0); self.fresh(SETTLE); }
+            if !self.idle {
+                *self = Guard { runs: true, alone: game, pauses: self.pauses, skip: SETTLE, ..Guard::default() };
+            }
             return self.runs;
         }
         if self.n < SAMPLES { return true; }
-        let (game, seen) = (self.game / self.n as f64, self.seen / self.n as f64);
+        let n = self.n as f64;
+        let (game, seen, slept) = (self.game / n, self.seen / n, self.slept / n);
         self.fresh(0);
+        self.useless = self.useless.saturating_sub(1);
         if self.cap == 0.0 { self.free = game; }
         if game > hz * 0.955 { self.idle = true; self.runs = false; return false; }
-        if seen >= hz * 0.93 {
-            (self.bad, self.pauses) = (0, 0);
-            self.hold = self.hold.saturating_sub(1);
-            if self.cap > 0.0 && self.hold == 0 {
-                self.cap *= 1.03;
-                if self.cap > self.free { self.cap = 0.0; }
-            }
+        // The screen shows hardly more than the game would draw alone: it is better off alone.
+        // (What it drew alone may be long ago, so that only counts for the first decision.)
+        let alone = game.max(self.alone);
+        self.bad = if seen < alone { self.bad + 2 } else if seen < alone * 1.1 { self.bad + 1 } else { self.alone = 0.0; 0 };
+        if self.bad >= 4 {
+            *self = Guard { costs: true, pauses: self.pauses + 1, pause: PAUSE << self.pauses.min(4), ..Guard::default() };
+            return false;
+        }
+        let fine = seen >= hz * 0.93;
+        if fine { self.pauses = 0; }
+        if self.cap == 0.0 {
+            // Too many came too late: some room for the chip.
+            if !fine && self.useless == 0 { self.before = seen; self.hold(self.helped.max(1), hz); }
             return true;
         }
-        // Too many came too late: some room for the chip, as long as the game can spare it.
-        self.hold = 10;
-        if self.cap == 0.0 { self.cap = self.even(game * 0.94, hz); }
-        else if game < self.cap * 0.9 { self.cap = 0.0; } // the scene got heavier: look at it afresh
-        else if self.cap * 0.95 > self.free * 0.78 { self.cap = self.even(self.cap * 0.95, hz); }
-        self.bad = if seen < game { self.bad + 2 } else if seen < game * 1.1 { self.bad + 1 } else { 0 };
-        if self.bad < 4 { return true; }
-        // The screen shows hardly more than the game draws, or less: then it is better off alone.
-        (self.pauses, self.runs, self.costs, self.bad) = (self.pauses + 1, false, true, 0);
-        self.pause = PAUSE << self.pauses.min(4);
-        false
+        self.age += 1;
+        let helps = seen > self.before + hz * 0.04;
+        let rested = *self.rested.get_or_insert(slept);
+        if game < self.cap * 0.9 || slept > rested + 0.12 {
+            // The scene changed: look at it afresh.
+            self.hold(0, hz);
+        } else if !fine && self.step + 1 < ROOM.len() {
+            self.hold(self.step + 1, hz);
+        } else if !helps {
+            // All for nothing. Something else is late.
+            (self.helped, self.useless) = (0, 30);
+            self.hold(0, hz);
+        } else if self.age >= self.term.max(5) {
+            // Still needed? Ever more seldom, as long as the answer is yes.
+            (self.helped, self.term) = (self.step, (self.term.max(5) * 2).min(20));
+            self.hold(0, hz);
+        }
+        true
     }
-    /// A whole share of the refreshes runs perfectly evenly, if one is close.
-    fn even(&self, fps: f64, hz: f64) -> f64 {
-        (2..=6).map(|parts| hz / parts as f64).find(|even| fps >= even * 0.97 && fps <= even * 1.06).unwrap_or(fps)
-    }
+}
+/// A whole share of the refreshes runs perfectly evenly, if one is close.
+fn even(fps: f64, hz: f64) -> f64 {
+    (2..=6).map(|parts| hz / parts as f64).find(|even| fps >= even * 0.97 && fps <= even * 1.06).unwrap_or(fps)
 }
 
 #[cfg(test)]
@@ -796,12 +826,13 @@ mod tests {
         let (mut waiting, mut screen, mut shown, mut next_refresh) = (None::<(f64, f64)>, 0.0f64, vec![], refresh);
         let mut busy: Vec<(f64, f64)> = vec![]; // when begun, when finished (0: not yet)
         let mut now = 0.0;
-        let (mut guard, mut runs, mut look, mut was) = (Guard::default(), false, 0.5, (0usize, 0usize));
+        let (mut guard, mut runs, mut look, mut was, mut slept) = (Guard::default(), false, 0.5, (0usize, 0usize), 0.0);
         while now < 20.0 {
             now += TICK;
             if boost && now >= look {
                 let new = shown.iter().skip(was.1).filter(|s: &&(f64, Option<f64>)| s.1.is_some()).count();
-                runs = guard.update((finished - was.0) as f64 * 2.0, new as f64 * 2.0, runs, hz);
+                runs = guard.update((finished - was.0) as f64 * 2.0, new as f64 * 2.0, slept * 2.0, runs, hz);
+                slept = 0.0;
                 (was, look) = ((finished, shown.len()), look + 0.5);
             }
             // The chip.
@@ -826,6 +857,7 @@ mod tests {
                 let w = wobble(gpu); let n = starts.len(); starts.push(began);
                 let s = ring.begin(); slots.push(s.expect("a free copy")); game.push_back((n, w, w / passes)); hands = 0.0;
             }
+            if hands == 0.0 && starts.len() - finished <= 1 && now < limit.next { slept += TICK; }
             if hands == 0.0 && starts.len() - finished <= 1 && now >= limit.next { began = now; limit.wait_until(now, guard.cap()); hands = now + wobble(cpu); }
             // Frame Boost.
             busy.retain(|b| { if b.1 > 0.0 { beat.took(b.1 - b.0); } b.1 == 0.0 });
@@ -889,31 +921,49 @@ mod tests {
         // At any speed it begins within two seconds and stays, without holding the game back.
         for fps in [8.0, 15.0, 24.0, 29.0, 41.0, 52.0] {
             let mut g = Guard::default(); let mut on = vec![];
-            for _ in 0..240 { let was = *on.last().unwrap_or(&false); on.push(g.update(fps, if was { 60.0 } else { fps }, was, 60.0)); }
+            for _ in 0..240 { let was = *on.last().unwrap_or(&false); on.push(g.update(fps, if was { 60.0 } else { fps }, 0.0, was, 60.0)); }
             assert!(on[3..].iter().all(|o| *o) && g.cap() == 0.0 && !g.costs, "{fps}");
         }
         // A game that keeps up needs nothing, until it no longer does.
         let (mut g, mut on) = (Guard::default(), false);
-        for _ in 0..40 { on = g.update(59.5, 59.5, on, 60.0); assert!(!on && g.cap() == 0.0); }
+        for _ in 0..40 { on = g.update(59.5, 59.5, 0.0, on, 60.0); assert!(!on && g.cap() == 0.0); }
         assert!(g.idle);
-        for _ in 0..4 { on = g.update(44.0, 44.0, on, 60.0); }
+        for _ in 0..4 { on = g.update(44.0, 44.0, 0.0, on, 60.0); }
         assert!(on && !g.idle);
+        // `could`: what the game reaches by itself. Returns the frames it got, half second by half second.
+        let play = |seconds: usize, could: &dyn Fn(usize) -> f64, seen: &dyn Fn(f64) -> f64, hz: f64| {
+            let (mut g, mut on, mut got) = (Guard::default(), false, vec![]);
+            for i in 0..seconds * 2 {
+                let could = could(i / 2);
+                let game = if g.cap() > 0.0 { g.cap().min(could) } else { could };
+                on = g.update(game, if on { seen(game) } else { game }, 1.0 - game / could, on, hz);
+                got.push(game);
+            }
+            (g, on, got)
+        };
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
         // Too late without room, in time with some: the game gives a little, not more.
-        let (mut g, mut on, mut least) = (Guard::default(), false, 99.0f64);
-        for _ in 0..400 {
-            let game = if g.cap() > 0.0 { g.cap().min(40.0) } else { 40.0 };
-            least = least.min(game);
-            on = g.update(game, if game < 36.5 { 59.0 } else { 52.0 }, on, 60.0);
+        let (g, on, got) = play(200, &|_| 40.0, &|game| if game < 36.5 { 59.0 } else { 52.0 }, 60.0);
+        assert!(on && !g.costs && got.iter().all(|f| *f > 33.5), "{got:?}");
+        assert!(got[40..].iter().filter(|f| **f < 36.5).count() > 280, "most of the time");
+        // Room does not help: after one try the game has all its frames back.
+        for (could, hz, seen) in [(13.0, 30.0, 24.0), (20.0, 30.0, 25.0), (40.0, 60.0, 50.0)] {
+            let (_, on, got) = play(120, &|_| could, &|_| seen, hz);
+            assert!(on && mean(&got) > could * 0.97 && got.iter().all(|f| *f > could * 0.83), "{could}: {}", mean(&got));
         }
-        assert!(on && !g.costs && least > 34.0, "{least}");
-        // The screen shows less than the game draws: it leaves within seven seconds, tries
+        // A heavy scene, then a light one: nothing of the first stays behind.
+        for after in [13.0, 25.0, 40.0] {
+            let (_, _, got) = play(120, &|s| if s < 40 { 6.0 } else { after }, &|game| if game < 5.6 { 29.0 } else { 24.0 }, 60.0);
+            assert!(mean(&got[92..]) > after * 0.95, "{after}: {}", mean(&got[92..]));
+        }
+        // The screen shows less than the game draws alone: it leaves within seven seconds, tries
         // again, ever more seldom, and returns to work if that is over.
         let (mut g, mut on, mut log) = (Guard::default(), false, vec![]);
-        for i in 0..1700 { on = g.update(if on { 30.0 } else { 36.0 }, if on && i < 1000 { 20.0 } else if on { 60.0 } else { 36.0 }, on, 60.0); log.push(on); }
+        for i in 0..1700 { on = g.update(if on { 30.0 } else { 36.0 }, if on && i < 1000 { 33.0 } else if on { 60.0 } else { 36.0 }, 0.0, on, 60.0); log.push(on); }
         assert!(!log[14] && log[..1000].iter().filter(|o| **o).count() < 160 && log[1699], "{}", log[..1000].iter().filter(|o| **o).count());
         // Nothing is decided on a loading screen.
         let mut g = Guard::default();
-        for _ in 0..100 { assert!(!g.update(0.0, 0.0, false, 60.0)); }
+        for _ in 0..100 { assert!(!g.update(0.0, 0.0, 0.0, false, 60.0)); }
         assert!(!g.costs && !g.idle);
     }
 }

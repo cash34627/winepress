@@ -350,13 +350,21 @@ pub fn start() {
     });
 }
 
+/// How long the game rested for the sake of its frame limit, in seconds.
+static SLEPT: Mutex<f64> = Mutex::new(0.0);
+pub fn rested(seconds: f64) { *lock(&SLEPT) += seconds; }
+
 /// Watches over what Frame Boost costs. Called twice a second.
 pub fn balance(game: f64) {
     let mut guard = lock(&GUARD);
     let guard = guard.get_or_insert_default();
     if !boost_on() { *guard = Guard::default(); RESTING.store(true, Relaxed); COSTS.store(false, Relaxed); IDLE.store(false, Relaxed); CAP.store(0, Relaxed); return; }
     if CAPTURED.load(Relaxed) == 0 && lock(&ASKED).is_none_or(|t| now() - t < 1.0) { return; }
-    let run = guard.update(game, shown(), VISIBLE.load(Relaxed) && MAKING.load(Relaxed), 1.0 / super::ui::refresh_period());
+    // The share of the time since the last look that the game rested because of the limit.
+    static LOOKED: Mutex<f64> = Mutex::new(0.0);
+    let (t, slept) = (now(), std::mem::take(&mut *lock(&SLEPT)));
+    let since = t - std::mem::replace(&mut *lock(&LOOKED), t);
+    let run = guard.update(game, shown(), (slept / since.max(0.1)).min(1.0), VISIBLE.load(Relaxed) && MAKING.load(Relaxed), 1.0 / super::ui::refresh_period());
     RESTING.store(!run, Relaxed);
     IDLE.store(guard.idle, Relaxed);
     CAP.store(guard.cap().to_bits(), Relaxed);
