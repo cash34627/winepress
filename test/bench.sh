@@ -27,7 +27,7 @@ if [ "$suite" = speed ]; then # only that, and what the engine's own halves say 
   # DirectX 12 from four threads at once, memory used twice, copies and sums beside the picture: every pixel is checked.
   mkdir -p "$HOME/Stress"; cp "$HERE/game/Stress12.exe" "$HOME/Stress/"; wp open "$HOME/Stress"; id=$(ls "$ROOT/games" | grep -i stress | head -1)
   wp set "$id" mode dxmt; wp set "$id" overlay off
-  for seed in 7 8; do wp set "$id" args "30 $seed"; wp play "$id" 2>&1 | tail -3; cat "$ROOT/games/$id/engine" 2>/dev/null; echo; grep -aE "GOOD|BAD|FAILED|err:  |warn:  " "$ROOT/logs/$id.log" | sort | uniq -c | sort -rn | head -12; done
+  for seed in 7 8; do wp set "$id" args "30 $seed"; wp play "$id" 2>&1 | tail -3; cat "$ROOT/games/$id/engine" 2>/dev/null; echo; grep -aE "GOOD|BAD|FAILED|err:  |warn:  " "$ROOT/logs/$id.log" | sort | uniq -c | sort -rn | head -12; echo "-- log"; grep -av "err:hid\|fixme" "$ROOT/logs/$id.log" | tail -25; done
   exit 0
 fi
 mkdir -p "$HOME/Bench"; cp "$HERE/game/Bench.exe" "$HOME/Bench/"

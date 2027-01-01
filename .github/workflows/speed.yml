@@ -14,7 +14,7 @@ jobs:
     strategy: # Apple chips, though the graphics are virtual ones. Often none is free, so several
       fail-fast: false
       matrix:
-        os: [macos-26, macos-15, macos-14, xcode-27]
+        os: [macos-26, macos-15, macos-14]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
