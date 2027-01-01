@@ -1,0 +1,24 @@
+name: Mac half of the engine
+on:
+  push:
+    branches: [bench]
+    paths: ['test/unix/**', '.github/workflows/unix.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unix:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: /tmp/wpnative/llvm
+          key: llvm-15.0.7-x86_64
+      - run: bash test/unix/build.sh test/unix/source.tar.xz "$PWD/unix" 2>&1 | tee unix.log; exit ${PIPESTATUS[0]}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unix
+          path: unix
