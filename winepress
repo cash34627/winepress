@@ -9,7 +9,7 @@
 set -u
 set -o pipefail
 
-VERSION="1.7.0"
+VERSION="1.8.0"
 
 # An app opened from Finder gets no language settings, and without them file
 # names with accents or non-Latin letters come out garbled.
@@ -555,7 +555,7 @@ cmd_list() {
     for g in "$GAMES"/*/; do
       [ -f "$g/path" ] || continue
       id=$(basename "$g"); printf '%s{"id":%s' "$sep" "$(json_str "$id")"; sep=,
-      for k in name path bottle arch api auto mode anticheat hud dxr metalfx speed smooth lean cores compact boost sharp upscaler pilot limit quick sync hdr fps overlay button favorite args played load waits cause way engine problem plan plan.level sessions time versus versus.result; do
+      for k in name path bottle arch api auto mode anticheat hud dxr metalfx speed smooth lean cores compact overlap collect eleven boost sharp upscaler pilot limit quick sync hdr fps overlay button favorite args played load waits cause way engine problem plan plan.level sessions time versus versus.result; do
         if [ $k = auto ]; then printf ',"auto":%s' "$(json_str "$(auto_mode "$id")")"
         else printf ',"%s":%s' "$k" "$(json_str "$(get "$id" "$k")")"; fi
       done
@@ -563,6 +563,7 @@ cmd_list() {
       if [ -s "$g/cover" ]; then printf ',"cover":%s' "$(json_str "$(cksum < "$g/cover")")"; fi
       if [ -s "$g/report.txt" ]; then printf ',"reported":%s' "$(json_str "$(file_time "$g/report.txt")")"; fi
       if owns_bottle "$id"; then printf ',"owned":true'; fi
+      if maker_two "$(get "$id" path)"; then printf ',"both":true'; fi
       printf '}'
     done
     printf ']\n'; return
@@ -669,7 +670,7 @@ cmd_preset() { # a set of choices with one name
     auto) rm -f "${GAMES:?}/$1/slow" "${GAMES:?}/$1/way" "${GAMES:?}/$1/cause" "${GAMES:?}/$1/sync"; make_plan "$1"; take_way "$1"
       put "$1" plan.level "$P_LEVEL"; put "$1" pilot "$P_LEVEL"; choices "$1" "$(level "$P_LEVEL")"; return ;;
     lossless) # everything that makes a game faster and leaves its picture alone; the rest stays as it is
-      for c in smooth cores compact; do put "$1" $c on; done; put "$1" quick on; return ;;
+      for c in smooth cores compact overlap; do put "$1" $c on; done; put "$1" quick on; return ;;
     quality) choices "$1" "normal off off" ;;
     balanced) choices "$1" "faster off off" ;;
     fast) choices "$1" "fastest off off" ;;
@@ -702,9 +703,9 @@ make_plan() { # make_plan GAME; sets P_WAY and P_LEVEL, and leaves the reasons f
   fps=$(sed -n "s/^$mode \([1-9][0-9]*\)$/\1/p" "$SPEED_DIR/result" 2>/dev/null)
   if grep -qx 'dxmt 0' "$SPEED_DIR/result" 2>/dev/null; then own=0
   elif [ "$(get "$1" arch)" = x64 ] && can_dx12 && use_tuned "$1"; then
-    # Its own DirectX 12 goes first, unless Apple's was clearly faster in the test.
+    # Whichever was faster in the test goes first.
     read -r _ ours apple < "$SPEED_DIR/dx12"
-    if [ $((ours * 115)) -ge $((${apple:-0} * 100)) ]; then own=12; fi
+    if [ "$ours" -ge "${apple:-0}" ]; then own=12; fi
   fi
   out=$(helper plan "$file" "$(game_root "$1")" "$(engine_of "$file")" "$(get "$1" api)" "$mode" $ways $own "$fps" "$GAMES/$1/facts" 2>/dev/null)
   case "$out" in WAY*LEVEL\ [1-3]*) ;; *) return 1 ;; esac
@@ -892,7 +893,7 @@ EOT
 }
 
 cmd_set() {
-  [ $# -eq 3 ] || die "usage: winepress set GAME name|mode|program|bottle|hud|dxr|metalfx|speed|boost|sharp|limit|quick|smooth|lean|cores|compact|sync|hdr|fps|overlay|button|favorite|args VALUE"
+  [ $# -eq 3 ] || die "usage: winepress set GAME name|mode|program|bottle|hud|dxr|metalfx|speed|boost|sharp|limit|quick|smooth|lean|cores|compact|overlap|collect|eleven|sync|hdr|fps|overlay|button|favorite|args VALUE"
   need_game "$1"
   case "$2" in
     name) [ -n "$3" ] || die "the name cannot be empty" ;;
@@ -909,8 +910,8 @@ cmd_set() {
     limit) case "$3" in 0|30|40|60|90|120) ;; *) die "limit must be 0, 30, 40, 60, 90 or 120" ;; esac ;;
     button) case "$3" in on|auto|off) ;; *) die "button must be on, auto or off" ;; esac ;;
     quick) case "$3" in on|max|off) ;; *) die "quick must be on, max or off" ;; esac ;;
-    hdr) case "$3" in on|all|off) ;; *) die "hdr must be on, all or off" ;; esac ;;
-    hud|dxr|metalfx|boost|sharp|smooth|lean|cores|compact|sync|fps|overlay|favorite) case "$3" in on|off) ;; *) die "$2 must be on or off" ;; esac ;;
+    hdr) case "$3" in on|game|off) ;; *) die "hdr must be on, game or off" ;; esac ;;
+    hud|dxr|metalfx|boost|sharp|smooth|lean|cores|compact|overlap|collect|eleven|sync|fps|overlay|favorite) case "$3" in on|off) ;; *) die "$2 must be on or off" ;; esac ;;
     *) die "unknown setting '$2'" ;;
   esac
   put "$1" "$2" "$3"
@@ -1011,9 +1012,15 @@ graphics_env() { # graphics_env MODE DXR METALFX
       # What is new in the world comes a few frames late, instead of the picture standing still for it.
       if [ "${SMOOTH:-on}" = off ]; then export DXMT_WAIT_FOR_PIPELINES=1; fi
       if [ "${HDR:-on}" = off ]; then export DXMT_CONFIG="dxgi.forceSDR=True"; fi # games see a plain screen
+      if [ -n "${USE_TUNED:-}" ] && [ -n "${GAME_HDR:-}" ]; then export DXMT_ENABLE_NVEXT=1; fi # see maker_hdr
       if [ "${SHARP:-off}" = on ] && [ -n "$(texture_detail)" ]; then DXMT_TEXTURE_DETAIL=$(texture_detail); export DXMT_TEXTURE_DETAIL; fi
       if [ "${CORES:-on}" = off ]; then export DXMT_PASS_PARTS=1; fi # one core writes down all drawing
       if [ "${COMPACT:-on}" = off ]; then export DXMT_DELAY_SHADER_WRITE=0; fi # pictures that the chip cannot pack
+      if [ "${OVERLAP:-on}" = off ]; then export DXMT_TWO_LINES=0; fi # a frame begins when the last one is done
+      # The upscaler collects detail from the frames that the game itself blends. The overlay shows it, and finds it in the note.
+      if [ -n "${USE_TUNED:-}" ] && [ "${COLLECT:-on}" = on ] && [ -n "${GAME_FOLDER:-}" ] && [ "${SHARP:-off}" = on ]; then
+        DXMT_DETAIL=$(printf '%s\n' ${SIZES:-} | sed -n 's/^native=//p'); export DXMT_DETAIL DXMT_DETAIL_NOTE="$GAME_FOLDER"
+      fi
       if [ "${LEAN:-off}" = on ]; then export DXMT_KEEP_LOADS=0; fi # a trial: see the engine's README
       if [ -n "${USE_TUNED:-}" ]; then export WINEDLLPATH_DXMT="$TUNED/wine"; else export WINEDLLPATH_DXMT="$RENDERERS/dxmt/wine"; fi ;;
     dxvk) export WINEDLLPATH_DXVK="$RENDERERS/dxvk/wine" DXVK_LOG_PATH=none
@@ -1035,6 +1042,12 @@ dlss_files() { # Apple's MetalFX bridge must also be present in system32
     if [ "$2" = on ]; then cp -f "$RENDERERS/d3dmetal/wine/x86_64-windows/$f" "$sys/$f"
     elif cmp -s "$RENDERERS/d3dmetal/wine/x86_64-windows/$f" "$sys/$f"; then rm -f "${sys:?}/$f"; fi
   done
+}
+
+maker_dll() { # the answers to what games ask NVIDIA's driver, only while they are wanted
+  local f="$TUNED/wine/x86_64-windows/nvapi64.dll" to="$BOTTLES/$1/drive_c/windows/system32/nvapi64.dll"
+  if [ "$2" = on ] && [ -f "$f" ]; then cp -f "$f" "$to"
+  elif [ -f "$f" ] && cmp -s "$f" "$to"; then rm -f "${to:?}"; fi
 }
 
 # macOS counts a Retina screen in points, two pixels each way, and so does Wine: a game
@@ -1089,12 +1102,13 @@ launch() {
     esac
   fi
   dlss_files "$bottle" "$metalfx"
+  maker_dll "$bottle" "${GAME_HDR:-}"
   every_pixel "$bottle" "${NATIVE:-off}" "$log"
   watcher=""
   if [ -n "${GAME_ID:-}" ]; then
     # The menu inside the game asks for a restart or an end through this file.
     # Meanwhile this sees what the game is waiting for, for the menu and the app.
-    rm -f "${GAMES:?}/$GAME_ID/pid" "$GAMES/$GAME_ID/load" "$GAMES/$GAME_ID/load.mean" "$GAMES/$GAME_ID/waits" "$GAMES/$GAME_ID/drawn" "$GAMES/$GAME_ID/away" "$GAMES/$GAME_ID/upscaler" "$GAMES/$GAME_ID/stalls" "$GAMES/$GAME_ID/broken"
+    rm -f "${GAMES:?}/$GAME_ID/pid" "$GAMES/$GAME_ID/load" "$GAMES/$GAME_ID/load.mean" "$GAMES/$GAME_ID/waits" "$GAMES/$GAME_ID/drawn" "$GAMES/$GAME_ID/away" "$GAMES/$GAME_ID/upscaler" "$GAMES/$GAME_ID/stalls" "$GAMES/$GAME_ID/broken" "$GAMES/$GAME_ID"/large-*
     : > "$log"
     ( round=0; LOAD_SUM="0 0 0 0"
       while kill -0 $$ 2>/dev/null; do
@@ -1204,6 +1218,12 @@ cmd_play() {
         put "$id" versus.result "$line 0 This game does not run with $(engine_name "$TRIAL"), so $(engine_name "$line") stays on."; rm -f "${GAMES:?}/$id/versus.used"
         versus_end "$id"; say "Starting it with $(engine_name "$line") again..."; continue
       fi
+    fi
+    # A trial with DirectX 11 that did not get far: the game goes back to DirectX 12.
+    if [ -n "$GAME_ELEVEN" ] && { [ ! -s "$GAMES/$id/drawn" ] && [ -n "$GAME_FOLDER" ] || { [ $took -lt 120 ] && [ $rc -ne 0 ] && [ $rc -ne 143 ] && [ $rc -ne 137 ]; }; }; then
+      put "$id" eleven off; GAME_ELEVEN=$(maker_eleven "$(get "$id" path)" off)
+      event "$id" note "Does not run with DirectX 11, so it uses DirectX 12 again."
+      if [ -z "$(get "$id" request)" ] && [ $rc -ne 143 ] && [ $rc -ne 137 ]; then say "This game does not run with DirectX 11. Starting it with DirectX 12 again..."; continue; fi
     fi
     # Whoever chose the engine: one that leaves the screen black is no use, so Apple's takes over.
     if [ -z "$TRIAL" ] && [ -e "$GAMES/$id/broken" ] && { [ $took -lt 300 ] || [ ! -s "$GAMES/$id/drawn" ]; } && [ "$(effective_mode "$id")" = dxmt ] && [ -z "$(get "$id" request)" ] && apple_too "$id"; then
@@ -1324,6 +1344,42 @@ diagnose() { # diagnose GAME CODE SECONDS
   say "WHY $why"
 }
 
+# Capcom's engine (Resident Evil, Devil May Cry) only offers HDR when it can ask the
+# driver of an NVIDIA or AMD card for it. The Winepress engine answers those questions as
+# well, and one line in the game's own settings makes the game ask. Only for those who
+# want the game's own HDR; the line goes back when they no longer do.
+maker_hdr() { # maker_hdr FILE WANTED, prints "on" if the game will ask
+  local dir f was now
+  dir=$(dirname "$1"); [ -f "$dir/re_chunk_000.pak" ] || return 0
+  for f in "$dir"/*_config.ini; do
+    [ -f "$f" ] && grep -q '^UseVendorExtention=' "$f" || continue
+    if [ "$2" = game ]; then was=Disable now=Enable; [ -f "$f.winepress" ] || ! grep -q "^UseVendorExtention=$was" "$f" || : > "$f.winepress"
+    elif [ -f "$f.winepress" ]; then was=Enable now=Disable; rm -f "${f:?}.winepress"
+    else continue; fi
+    sed "s/^UseVendorExtention=$was/UseVendorExtention=$now/" "$f" > "$f.new" && cat "$f.new" > "$f"; rm -f "${f:?}.new"
+  done
+  if [ "$2" = game ]; then printf on; fi
+}
+
+# Older releases of games with the same engine know DirectX 11 as well, and another line
+# of that file says which one they use. The line goes back when the player turns it off.
+maker_two() { # whether FILE belongs to such a game
+  local dir; dir=$(dirname "$1")
+  [ -f "$dir/re_chunk_000.pak" ] && grep -q '^TargetPlatform=DirectX1[12]' "$dir"/*_config.ini 2>/dev/null
+}
+maker_eleven() { # maker_eleven FILE on|off, prints "on" if the game will use DirectX 11
+  local f was now
+  maker_two "$1" || return 0
+  for f in "$(dirname "$1")"/*_config.ini; do
+    [ -f "$f" ] && grep -q '^TargetPlatform=DirectX1[12]' "$f" || continue
+    if [ "$2" = on ]; then was=12 now=11; if grep -q '^TargetPlatform=DirectX12' "$f"; then : > "$f.winepress11"; fi
+    elif [ -f "$f.winepress11" ]; then was=11 now=12; rm -f "${f:?}.winepress11"
+    else continue; fi
+    sed "s/^TargetPlatform=DirectX$was/TargetPlatform=DirectX$now/" "$f" > "$f.new" && cat "$f.new" > "$f"; rm -f "${f:?}.new"
+  done
+  if [ "$2" = on ]; then printf on; fi
+}
+
 play_once() { # play_once GAME PLAIN STANDARD
   local id=$1 mode bottle file way
   file=$(get "$id" path); [ -f "$file" ] || die "the game's file has moved: $file"
@@ -1332,8 +1388,10 @@ play_once() { # play_once GAME PLAIN STANDARD
   put "$id" played "$(date +%s)"
   say "Starting $(get "$id" name) ($mode)..."
   LAUNCH_DIR=$(get "$id" workdir)
-  SPEED=$(get "$id" speed normal); GAME_ENGINE=$(engine_of "$file"); FRAME_BOOST=off; NATIVE=off; SIZES=$(helper screen sizes 2>/dev/null); SMOOTH=$(get "$id" smooth on); LEAN=$(get "$id" lean off); CORES=$(get "$id" cores on); COMPACT=$(get "$id" compact on); HDR=$(get "$id" hdr on); SHARP=$(get "$id" sharp off)
+  SPEED=$(get "$id" speed normal); GAME_ENGINE=$(engine_of "$file"); FRAME_BOOST=off; NATIVE=off; SIZES=$(helper screen sizes 2>/dev/null); SMOOTH=$(get "$id" smooth on); LEAN=$(get "$id" lean off); CORES=$(get "$id" cores on); COMPACT=$(get "$id" compact on); OVERLAP=$(get "$id" overlap on); COLLECT=$(get "$id" collect on); HDR=$(get "$id" hdr on); SHARP=$(get "$id" sharp off)
   USE_TUNED=""; if [ "$mode" = dxmt ] && [ -z "${3:-}" ] && use_tuned "$id"; then USE_TUNED=1; fi
+  GAME_HDR=""; if [ -n "$USE_TUNED" ] || [ "$HDR" != game ]; then GAME_HDR=$(maker_hdr "$file" "$HDR"); fi
+  if [ -n "$USE_TUNED" ] && [ "$(get "$id" eleven off)" = on ]; then GAME_ELEVEN=$(maker_eleven "$file" on); else GAME_ELEVEN=$(maker_eleven "$file" off); fi
   # DXVK knows nothing newer than DirectX 11, and where a game has both, that one costs
   # the processor less in Winepress's engine as well. So ask for it.
   way="$mode:$(get "$id" api):$GAME_ENGINE"
@@ -2081,7 +2139,7 @@ cmd_report() { # report [--copy] [TEXT]: everything needed to understand a failu
     if [ -n "$f" ]; then
       printf '\n--- In-game menu, last game\n'; cat "$f"
       cd "$(dirname "$f")" && {
-        for k in api mode auto way only12 engine plan.level speed smooth lean cores compact boost sharp upscaler limit quick sync hdr pilot cause load waits; do [ ! -f $k ] || printf '%s=%s ' $k "$(cat $k)"; done
+        for k in api mode auto way only12 engine plan.level speed smooth lean cores compact overlap collect eleven boost sharp upscaler limit quick sync hdr pilot cause load waits; do [ ! -f $k ] || printf '%s=%s ' $k "$(cat $k)"; done
         printf '\n'; if [ -s stalls ]; then cat stalls; fi; tail -n 1 facts 2>/dev/null; grep -H . results/* 2>/dev/null
       }
     fi
@@ -2705,14 +2763,20 @@ Winepress $VERSION - run Windows games on a Mac
                                       sharp (the upscaler), limit, fps,
                                       quick (less delay: off, on, max),
                                       smooth (new things a little late rather
-                                      than a standstill), sync, hdr (on for games
-                                      that have it, all for every game, off),
+                                      than a standstill), sync, hdr (on: the
+                                      game's own or made by Winepress, game:
+                                      only its own, off),
                                       lean (a trial: the Winepress engine
                                       fetches less),
                                       overlay (the menu inside games),
                                       cores (several processor cores write down
                                       what a game draws), compact (the graphics
                                       chip may pack pictures without loss),
+                                      overlap (the next frame begins while the
+                                      last one gets its effects), collect (the
+                                      upscaler takes detail from several frames),
+                                      eleven (a trial: DirectX 11 in games of
+                                      the RE Engine that know both),
                                       button (its button: on, auto, off), favorite
   winepress preset GAME PRESET        auto, quality, balanced, fast, or lossless:
                                       all that is faster with the same picture

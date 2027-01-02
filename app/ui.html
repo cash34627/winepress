@@ -398,6 +398,7 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
       <div class="group" style="margin-top:20px"><h2>Faster, Same Picture<span class="space"></span><span id="losslessOn" class="tag">All on</span><button id="lossless" class="push main">Turn All On</button></h2><div class="list">
         <label class="own"><span class="ic blue"><svg><use href="#i-chip"/></svg></span><span>Several cores for drawing<span class="dim">Shares the writing down of large scenes between processor cores.</span></span><input id="sCores" type="checkbox"></label>
         <label class="own"><span class="ic violet"><svg><use href="#i-stack"/></svg></span><span>Packed pictures<span class="dim">The graphics chip packs the game’s pictures without loss, so it moves less memory. DirectX 10 and 11.</span></span><input id="sCompact" type="checkbox"></label>
+        <label class="own"><span class="ic violet"><svg><use href="#i-chip"/></svg></span><span>Overlapping frames<span class="dim">The graphics chip begins the next frame while the last one still gets its effects. DirectX 10 and 11.</span></span><input id="sOverlap" type="checkbox"></label>
         <label><span class="ic teal"><svg><use href="#i-flow"/></svg></span><span>Smooth loading<span class="dim">New things may appear a few frames late instead of stopping the picture.</span></span><input id="sSmooth" type="checkbox"></label>
         <label><span class="ic green"><svg><use href="#i-hand"/></svg></span><span>Quick response<span class="dim">Less delay between your hands and the screen. Most can cost a few FPS.</span></span><select id="sQuick"><option value="off">Off</option><option value="on">Automatic</option><option value="max">Most</option></select></label>
         <div><span class="ic "><svg><use href="#i-moon"/></svg></span><span>Pause other apps<span class="dim">Frees processor and memory while you play. Winepress asks once for each app.</span></span><button id="toApps" class="push">Choose…</button></div>
@@ -406,7 +407,8 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
       <div class="group"><h2>Picture</h2><div class="list">
         <label><span class="ic blue"><svg><use href="#i-picture"/></svg></span><span>Picture size<span class="dim" id="sizeSay"></span></span><select id="sSpeed"></select></label>
         <label><span class="ic pink"><svg><use href="#i-sparkle"/></svg></span><span>Winepress upscaler<span class="dim">Redraws the picture for every pixel of your screen with two small neural networks, and asks the game for sharper textures. <b id="upState"></b></span></span><input id="sSharp" type="checkbox"></label>
-        <label><span class="ic orange"><svg><use href="#i-sun"/></svg></span><span>HDR<span class="dim">Lights, fire and sky brighter than white. Games with HDR of their own need the Winepress engine for it.</span></span><select id="sHdr"><option value="on">If the game has it</option><option value="all">In every game</option><option value="off">Off</option></select></label>
+        <label class="own"><span class="ic pink"><svg><use href="#i-stack"/></svg></span><span>Detail from several frames<span class="dim">In games that blend their frames, as most Unreal games do, the upscaler collects what each of them shows. Winepress engine, DirectX 11.</span></span><input id="sCollect" type="checkbox"></label>
+        <label><span class="ic orange"><svg><use href="#i-sun"/></svg></span><span>HDR<span class="dim">Lights, fire and sky brighter than white, made by Winepress where a game has none. Turn the screen’s brightness down a little, or there is no room above white.</span></span><select id="sHdr"><option value="on">Automatic</option><option value="game">Only the game’s own</option><option value="off">Off</option></select></label>
       </div></div>
 
       <div class="group"><h2>Movement</h2><div class="list">
@@ -433,6 +435,7 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
       </div></div>
 
       <div class="group" id="trials"><h2>Experimental</h2><div class="list">
+        <label class="own" id="elevenRow"><span class="ic "><svg><use href="#i-flask"/></svg></span><span>DirectX 11 instead of 12<span class="dim">This game’s settings name both. With DirectX 11, the Winepress engine overlaps frames, and its upscaler may find more detail. If the game does not start that way, it goes back by itself.</span></span><input id="sEleven" type="checkbox"></label>
         <label class="own"><span class="ic "><svg><use href="#i-flask"/></svg></span><span>Lean drawing<span class="dim">Spares the graphics chip from fetching what is painted over right away. Turn it off if parts of the picture flash black. DirectX 10 and 11.</span></span><input id="sLean" type="checkbox"></label>
         <label class="metal"><span class="ic "><svg><use href="#i-flask"/></svg></span><span>MetalFX in place of DLSS<span class="dim">Only for games with DLSS, macOS 26 or newer</span></span><input id="sMetalfx" type="checkbox"></label>
         <label class="metal"><span class="ic "><svg><use href="#i-flask"/></svg></span><span>Ray tracing<span class="dim">Already on for M3 and newer</span></span><input id="sDxr" type="checkbox"></label>
@@ -496,9 +499,9 @@ kbd{font:inherit;font-size:12px;border-radius:5px;padding:1px 6px;background:var
       <h1>Settings</h1>
       <div class="verdict"><span class="ic pink" style="border-radius:11px"><svg><use href="#i-glass"/></svg></span><div><b>Winepress <span id="version"></span></b><span class="dim" id="engineText"></span></div></div>
       <div class="group"><h2>New in This Version</h2><div class="list">
-        <div><span class="ic pink"><svg><use href="#i-sparkle"/></svg></span><span>A sharper upscaler<span class="dim">A second neural network for soft pictures, and sharper textures from the game itself.</span></span></div>
-        <div><span class="ic blue"><svg><use href="#i-chip"/></svg></span><span>A faster engine<span class="dim">Several processor cores write down large scenes together, and the graphics chip may pack more pictures.</span></span></div>
-        <div><span class="ic violet"><svg><use href="#i-report"/></svg></span><span>Reports that explain<span class="dim">What held the game back, what would help, and whether it got faster since the last one.</span></span></div>
+        <div><span class="ic pink"><svg><use href="#i-sparkle"/></svg></span><span>An upscaler that sees more<span class="dim">It collects real detail from several frames, in games that blend them. Others keep the neural networks.</span></span></div>
+        <div><span class="ic blue"><svg><use href="#i-chip"/></svg></span><span>Frames that overlap<span class="dim">The graphics chip begins a frame while the last one still gets its effects. DirectX 10 and 11.</span></span></div>
+        <div><span class="ic violet"><svg><use href="#i-sparkle"/></svg></span><span>HDR that waits for room<span class="dim">It shows as soon as the screen has light to spare, and says when the brightness has to come down.</span></span></div>
       </div></div>
       <div class="group"><div class="list">
         <div><span class="ic red"><svg><use href="#i-bad"/></svg></span><span>Uninstall Winepress<span class="dim">Removes Winepress, Steam for Windows and everything they downloaded. Your games stay.</span></span><button id="uninstall" class="push red">Uninstall…</button></div>
@@ -753,10 +756,10 @@ function draw() {
   const overlay = g.overlay !== 'off';
   $('menuHint').hidden = !overlay; $('sOverlay').checked = overlay;
   $('sBoost').checked = overlay && /^(on|early)$/.test(g.boost); $('sSharp').checked = overlay && g.sharp === 'on';
-  $('sLimit').value = g.limit || '0'; $('sQuick').value = g.quick || 'on'; $('sHdr').value = g.hdr || 'on'; $('sSync').checked = g.sync !== 'off'; $('sSmooth').checked = g.smooth !== 'off'; $('sLean').checked = g.lean === 'on'; $('sCores').checked = g.cores !== 'off'; $('sCompact').checked = g.compact !== 'off'; $('sFps').checked = g.fps === 'on';
+  $('sLimit').value = g.limit || '0'; $('sQuick').value = g.quick || 'on'; $('sHdr').value = ['game', 'off'].includes(g.hdr) ? g.hdr : 'on'; $('sSync').checked = g.sync !== 'off'; $('sSmooth').checked = g.smooth !== 'off'; $('sLean').checked = g.lean === 'on'; $('sCores').checked = g.cores !== 'off'; $('sCompact').checked = g.compact !== 'off'; $('sOverlap').checked = g.overlap !== 'off'; $('sCollect').checked = g.collect !== 'off'; $('sFps').checked = g.fps === 'on';
   for (const id of ['sBoost', 'sSharp', 'sLimit', 'sQuick', 'sSync', 'sFps']) $(id).disabled = !overlay;
-  const own = modeOf(g) === 'dxmt', all = g.smooth !== 'off' && (g.quick || 'on') !== 'off' && (!own || g.cores !== 'off' && g.compact !== 'off');
-  document.querySelectorAll('.own').forEach(e => e.hidden = !own); $('trials').hidden = !own && !metal;
+  const own = modeOf(g) === 'dxmt', all = g.smooth !== 'off' && (g.quick || 'on') !== 'off' && (!own || g.cores !== 'off' && g.compact !== 'off' && g.overlap !== 'off');
+  document.querySelectorAll('.own').forEach(e => e.hidden = !own); $('trials').hidden = !own && !metal; $('elevenRow').hidden = !own || !g.both; $('sEleven').checked = g.eleven === 'on';
   $('losslessOn').hidden = !all; $('lossless').hidden = all;
   $('losslessHint').textContent = 'None of these changes how the game looks. ' + (own ? 'They apply from the next start.' : 'The Winepress engine has two more of them.');
   drawSizes(g); $('versusHint').hidden = !overlay || !/^dx1[012]$/.test(g.api);
@@ -1093,7 +1096,7 @@ $('sArgs').onchange = e => save('args', e.target.value);
 $('sProgram').onchange = e => { icons.delete(selected); save('program', e.target.value); };
 $('sMode').onchange = e => save('mode', e.target.value);
 for (const [id, key] of [['sSpeed', 'speed'], ['sLimit', 'limit'], ['sQuick', 'quick'], ['sButton', 'button'], ['sHdr', 'hdr']]) $(id).onchange = e => save(key, e.target.value);
-for (const [id, key] of [['sHud', 'hud'], ['sSharp', 'sharp'], ['sBoost', 'boost'], ['sSync', 'sync'], ['sSmooth', 'smooth'], ['sLean', 'lean'], ['sCores', 'cores'], ['sCompact', 'compact'], ['sFps', 'fps'], ['sOverlay', 'overlay'], ['sDxr', 'dxr'], ['sMetalfx', 'metalfx']]) $(id).onchange = e => save(key, e.target.checked ? 'on' : 'off');
+for (const [id, key] of [['sHud', 'hud'], ['sSharp', 'sharp'], ['sBoost', 'boost'], ['sSync', 'sync'], ['sSmooth', 'smooth'], ['sLean', 'lean'], ['sCores', 'cores'], ['sCompact', 'compact'], ['sOverlap', 'overlap'], ['sCollect', 'collect'], ['sEleven', 'eleven'], ['sFps', 'fps'], ['sOverlay', 'overlay'], ['sDxr', 'dxr'], ['sMetalfx', 'metalfx']]) $(id).onchange = e => save(key, e.target.checked ? 'on' : 'off');
 for (const b of $('presets').children) b.onclick = () => change(['preset', selected, b.dataset.preset]);
 async function checkUp() { // what else slows games down right now
   const r = await run(['checkup']), found = [];

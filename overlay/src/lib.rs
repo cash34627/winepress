@@ -6,6 +6,8 @@ pub mod pace;
 pub mod paint;
 pub mod plan;
 pub mod report;
+pub mod large;
+pub mod room;
 pub mod versus;
 #[cfg(target_os = "macos")]
 mod mac;

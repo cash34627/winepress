@@ -126,10 +126,31 @@ const KNEE = 0.45;
 @fragment fn lift(in: Out) -> @location(0) vec4f {
     let c = textureLoad(cur, vec2i(in.pos.xy), 0).rgb;
     if (p.t < 0.5) { return vec4f(curve(clamp(c, vec3f(-0.5), vec3f(125.0))), 1.0); }
+    return vec4f(raised(c, p.sharp), 1.0);
+}
+fn raised(c: vec3f, up_to: f32) -> vec3f {
     let l = linear(c);
     // The brightest color decides, so that no color changes its tone. White text on plain
     // ground counts as well, so the rise is gentle until shortly before the end.
     let most = max(l.r, max(l.g, l.b));
     let x = max(most - KNEE, 0.0) / (1.0 - KNEE);
-    return vec4f(curve(l * (1.0 + (p.sharp - 1.0) * x * x)), 1.0);
+    return curve(l * (1.0 + (up_to - 1.0) * x * x));
+}
+
+// The engine's large picture "prev" has detail from several frames, and says how sure it is of each place.
+// Elsewhere, such as in writing on top of the scene, the game's own picture is enlarged with crisp edges.
+// "sharp" above 1: the large one still has to be raised, like the game's own was.
+@fragment fn merge(in: Out) -> @location(0) vec4f {
+    let large = textureSampleLevel(prev, smp, in.uv, 0.0);
+    let detail = select(large.rgb, raised(large.rgb, p.sharp), p.sharp > 1.0);
+    if (large.a > 0.996) { return vec4f(detail, 1.0); }
+    let at = in.uv * p.size - 0.5; let o = floor(at); let f = at - o; let one = 1.0 / p.size;
+    let w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); let w3 = f * f * (-0.5 + 0.5 * f);
+    let w2 = f * (0.5 + f * (2.0 - 1.5 * f)); let w12 = 1.0 - w0 - w3;
+    let a = (o - 0.5) * one; let b = (o + 0.5 + w2 / w12) * one; let d = (o + 2.5) * one;
+    let sum = textureSampleLevel(cur, smp, vec2f(b.x, a.y), 0.0).rgb * (w12.x * w0.y) + textureSampleLevel(cur, smp, vec2f(a.x, b.y), 0.0).rgb * (w0.x * w12.y)
+        + textureSampleLevel(cur, smp, b, 0.0).rgb * (w12.x * w12.y) + textureSampleLevel(cur, smp, vec2f(d.x, b.y), 0.0).rgb * (w3.x * w12.y)
+        + textureSampleLevel(cur, smp, vec2f(b.x, d.y), 0.0).rgb * (w12.x * w3.y);
+    let own = sum / (w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y);
+    return vec4f(mix(kept(own, 0.0, in.uv).rgb, detail, large.a), 1.0);
 }

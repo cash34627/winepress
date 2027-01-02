@@ -69,9 +69,17 @@ What is different (winepress.patch):
     vertices without branches.
 - HDR: what is brighter than the screen can show is rolled off at the top, and everything
   below keeps its brightness. The limits a game tells (SetHDRMetaData) are used.
+- Passes wait for exactly what they read, at the stage that reads it, and the end of a frame goes
+  through a second queue, so the next frame can begin meanwhile. Small jobs at the start of a frame
+  run as vertex programs for the same reason. DirectX 10 and 11; `DXMT_TWO_LINES=0` turns it off.
+- `d3d11_detail.cpp` and `detail.hlsl`: finds the pass with which a game blends its shifted frames,
+  collects them in a picture of the screen's size (`DXMT_DETAIL=2880x1800`), and leaves that picture
+  to the overlay.
+- `nvapi64.dll`, built with NVIDIA's published headers (MIT, in `external/nvapi`), answers games that
+  ask for HDR that way.
 - It is built for x86-64-v2 with link-time and profile-guided optimization.
 
-`source.tar.xz` is the complete modified source. `build.py` builds the four DLLs, using
+`source.tar.xz` is the complete modified source. `build.py` builds the five DLLs, using
 `profile.profdata`, and `unix.sh` the Mac half (`winemetal.so`, which holds the shader
 translator) on a Mac. To use your own build, replace the files in
 `Winepress.app/Contents/Resources/metal`, then run the speed test in Winepress.

@@ -221,9 +221,12 @@ fn status() -> String {
 fn upscaler(up: &(String, Option<bool>)) -> (&str, Option<bool>) { (&up.0, up.1) }
 fn rates() -> Vec<f32> { lock(&GAME).as_ref().map(|m| m.rates()[m.rates().len().saturating_sub(40)..].to_vec()).unwrap_or_default() }
 
-fn remark() -> String {
+fn remark(menu: &Menu) -> String {
+    let hdr = boost::hdr_text();
+    if !hdr.is_empty() && matches!(menu.rows.get(menu.at), Some(crate::menu::Row::Setting { key: "hdr", .. })) { return hdr; }
     let boost = boost::note_text();
     if !boost.is_empty() { return boost; }
+    if hdr.contains("brightness") { return hdr; }
     let game = lock(&GAME).as_ref().map(|m| m.fps(now())).unwrap_or(0.0);
     let load = std::fs::read_to_string(setup().folder.join("load")).unwrap_or_default();
     crate::menu::advice(&load, game, HZ.load(Relaxed) as f64, f64::from_bits(super::LIMIT.load(Relaxed)), super::waited()).into()
@@ -254,7 +257,7 @@ unsafe fn open(s: &mut State) -> bool {
     let (Some(panel), Some(arrow)) = (new_layer(), new_layer()) else { return false };
     let up = boost::upscaler();
     let up = (up.text(), up.working());
-    let picture = paint::menu(font, menu, &status(), upscaler(&up), &remark(), &rates(), 2.0);
+    let picture = paint::menu(font, menu, &status(), upscaler(&up), &remark(menu), &rates(), 2.0);
     let pointer = (w as f32 / 2.0, paint::HEAD + 18.0); // on "Resume"
     at_once(|| {
         let _: () = msg_send![&*panel, setZPosition: 1000.0f64];
@@ -286,7 +289,7 @@ fn redraw(s: &State) {
     let (Some(o), Some(m), Some(f)) = (&s.open, &s.menu, &s.font) else { return };
     let up = boost::upscaler();
     let up = (up.text(), up.working());
-    let picture = paint::menu(f, m, &status(), upscaler(&up), &remark(), &rates(), 2.0);
+    let picture = paint::menu(f, m, &status(), upscaler(&up), &remark(m), &rates(), 2.0);
     at_once(|| { set_picture(&o.panel, &picture); });
 }
 fn step(s: &mut State, by: isize) { if let Some(m) = s.menu.as_mut() { m.step(by); } redraw(s); }
@@ -322,7 +325,10 @@ pub fn tick() {
     let live = super::apply_settings();
     boost::follow();
     static ROUND: AtomicU32 = AtomicU32::new(0);
-    if ROUND.fetch_add(1, Relaxed) % 20 == 19 { super::save_results(&live); }
+    let round = ROUND.fetch_add(1, Relaxed);
+    if round % 20 == 19 { super::save_results(&live); }
+    super::large::tick();
+    if round % 2 == 1 { super::update_screen(); boost::look_for_room(); }
     let mut state = lock(&STATE);
     let s = state.get_or_insert_default();
     if s.open.is_some() { redraw(s); }

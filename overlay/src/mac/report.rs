@@ -418,6 +418,7 @@ unsafe fn write_down(mut r: Record) -> (String, String) {
     say(format!("Way to the screen: {}", super::way()));
     let upscaler = boost::upscaler();
     say(upscaler.text() + &boost::look_text());
+    if let Some(t) = super::large::text() { say(format!("Detail from several frames: {t}")); }
     if super::SHARP.load(Relaxed) { facts.upscaler = Some((upscaler.working() == Some(true), upscaler.text())); }
     let (made, late) = boost::counts();
     facts.boost = super::boost_on().then_some((made, late));
@@ -431,7 +432,8 @@ unsafe fn write_down(mut r: Record) -> (String, String) {
     }
     let (light, best) = super::headroom();
     say(format!("Screen: {} Hz, {} pixels per point, HDR up to {light:.1} times plain white now and {best:.1} at best", HZ.load(Relaxed), f64::from_bits(SCALE.load(Relaxed))));
-    say(format!("HDR: {}", ["no", "the game's own", "made by Winepress"][boost::hdr().min(2) as usize]));
+    let hdr = boost::hdr_text();
+    say(format!("HDR: {} ({})", ["no", "the game's own", "made by Winepress"][boost::hdr().min(2) as usize], if hdr.is_empty() { "switched off or left to the game" } else { &hdr }));
 
     say("\n-- Engine".into());
     say(format!("{}; this start: {}; sizes: {}", s.mode, s.setup, s.sizes));
@@ -463,7 +465,7 @@ unsafe fn write_down(mut r: Record) -> (String, String) {
     }
 
     say("\n-- Settings".into());
-    const KEYS: [&str; 30] = ["api", "arch", "mode", "auto", "way", "engine", "plan.level", "pilot", "speed", "pixels", "boost", "sharp", "hdr", "quick", "smooth", "lean", "cores", "compact", "sync", "limit", "fps", "button", "hud", "dxr", "metalfx", "cause", "load.mean", "waits", "drawn", "args"];
+    const KEYS: [&str; 33] = ["api", "arch", "mode", "auto", "way", "engine", "plan.level", "pilot", "speed", "pixels", "boost", "sharp", "hdr", "quick", "smooth", "lean", "cores", "compact", "overlap", "collect", "eleven", "sync", "limit", "fps", "button", "hud", "dxr", "metalfx", "cause", "load.mean", "waits", "drawn", "args"];
     say(KEYS.iter().filter_map(|k| { let v = read(k); (!v.is_empty()).then(|| format!("{k}={v}")) }).collect::<Vec<_>>().join("  "));
     if let Some((typical, low, seconds)) = lock(&GAME).as_ref().and_then(crate::pace::Meter::summary) { say(format!("This session so far: typically {typical:.0} FPS, slower moments {low:.0}, over {seconds} seconds")); }
     if let Ok(dir) = std::fs::read_dir(s.folder.join("results")) {

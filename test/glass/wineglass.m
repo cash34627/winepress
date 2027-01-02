@@ -30,6 +30,30 @@ static NSString *shader = @"#include <metal_stdlib>\nusing namespace metal;\n"
 static CAMetalLayer *layer; static id<MTLDevice> device; static id<MTLCommandQueue> queue; static id<MTLRenderPipelineState> drawing;
 static volatile double lastGPU, behind; static volatile int counted; static int passes = 8; static float work = 50; static double thinking; // what the game's own work takes, in seconds
 
+// What the Winepress engine tells about its large pictures; here one in a color that nothing else has, sure of itself on the left half only.
+static struct { char magic[8]; volatile uint64_t texture, off; char text[1000]; } large = {{'w','p','l','a','r','g','e','1'}, 0, 0, "a test"};
+static id<MTLTexture> largest;
+static void tell(void) {
+  MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:1280 height:800 mipmapped:NO];
+  d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget; largest = [device newTextureWithDescriptor:d];
+  uint32_t *p = malloc(1280 * 800 * 4); for (int i = 0; i < 1280 * 800; i++) p[i] = (i % 1280 < 640 ? 0xffff00ff : 0x00ff00ff);
+  [largest replaceRegion:MTLRegionMake2D(0, 0, 1280, 800) mipmapLevel:0 withBytes:p bytesPerRow:1280 * 4]; free(p);
+  put(@"large-1", [NSString stringWithFormat:@"%016llx\n", (unsigned long long)(uintptr_t)&large]);
+}
+// Photographs the screen and looks for that color on both halves.
+static void look(const char *what, BOOL left) {
+  NSString *file = [folder stringByAppendingPathComponent:@"large.png"];
+  [[NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/sbin/screencapture"] arguments:@[@"-x", file] error:nil terminationHandler:nil] waitUntilExit];
+  NSBitmapImageRep *i = [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfFile:file]]; __block NSPoint o;
+  dispatch_sync(dispatch_get_main_queue(), ^{ NSWindow *w = NSApp.windows.firstObject; o = NSMakePoint(w.frame.origin.x, w.screen.frame.size.height - NSMaxY(w.frame)); });
+  double k = i.pixelsWide / NSScreen.mainScreen.frame.size.width; int hits[2] = {0, 0};
+  for (int h = 0; h < 2; h++) for (int n = 0; n < 40; n++) {
+    NSColor *c = [[i colorAtX:(NSInteger)((o.x + 200 + h * 640 + n * 6) * k) y:(NSInteger)((o.y + 300 + n * 3) * k)] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    hits[h] += c.redComponent > 0.8 && c.greenComponent < 0.35 && c.blueComponent > 0.8;
+  }
+  printf("%s %s: %d of 40 on the left, %d on the right, wanted by the overlay: %s\n", (left ? hits[0] > 36 : !hits[0]) && !hits[1] ? "ok  " : "BAD ", what, hits[0], hits[1], large.off ? "no" : "yes"); fflush(stdout);
+}
+
 static void frame(double t, BOOL show) {
   if (thinking > 0) usleep(thinking * 1e6);
   @autoreleasepool {
@@ -43,7 +67,7 @@ static void frame(double t, BOOL show) {
       [e setRenderPipelineState:drawing]; [e setFragmentBytes:u length:sizeof u atIndex:0]; [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3]; [e endEncoding];
     }
     [b addCompletedHandler:^(id<MTLCommandBuffer> x) { lastGPU = x.GPUEndTime - x.GPUStartTime; behind += x.GPUEndTime - t; counted++; }];
-    [b presentDrawable:d]; [b commit]; (void)show;
+    large.texture = (uint64_t)(uintptr_t)(__bridge void *)largest; [b presentDrawable:d]; large.texture = 0; [b commit]; (void)show;
   }
 }
 // Draws for some seconds, and reads from the in-game part's own notes what came of it.
@@ -95,7 +119,7 @@ static void hdr(MTLRenderPipelineDescriptor *d, id<MTLLibrary> lib) {
     d.colorAttachments[0].pixelFormat = kinds[k].format; drawing = [device newRenderPipelineStateWithDescriptor:d error:nil];
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kinds[k].space);
     layer.pixelFormat = kinds[k].format; layer.colorspace = space; layer.wantsExtendedDynamicRangeContent = kinds[k].bright; layer.drawableSize = CGSizeMake(800, 500); CGColorSpaceRelease(space);
-    put(@"hdr", k == 2 ? @"all" : @"on");
+    put(@"hdr", k == 2 ? @"on" : @"game");
     for (int way = k == 2 ? 0 : 1; way < 4; way++) { // alone, upscaler, Frame Boost, both
       put(@"sharp", way & 1 ? @"on" : @"off"); put(@"boost", way & 2 ? @"on" : @"off");
       if (way & 2) thinking = 0.03; else thinking = 0;
@@ -145,7 +169,9 @@ int main(int argc, char **argv) {
       [[NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/sbin/screencapture"] arguments:@[@"-x", [folder stringByAppendingPathComponent:@"sharp.png"]] error:nil terminationHandler:nil] waitUntilExit];
       put(@"look", @"soft"); phase("upscaler, soft pictures", 6); put(@"look", @"");
       [[NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/sbin/screencapture"] arguments:@[@"-x", [folder stringByAppendingPathComponent:@"soft.png"]] error:nil terminationHandler:nil] waitUntilExit];
-      put(@"sharp", @"off"); phase("small picture alone", 5);
+      tell(); sleep(1); phase("upscaler, large picture", 6); look("large picture", YES);
+      put(@"boost", @"on"); thinking = 0.03; phase("the same with Frame Boost", 8); look("with Frame Boost", YES); put(@"boost", @"off"); thinking = 0;
+      put(@"sharp", @"off"); phase("small picture alone", 5); look("upscaler off", NO); largest = nil;
       // Slow games whose processor is the limit: Frame Boost has to fill a screen of any rate.
       { int had = passes; float much = work; passes = 1; work = 1; layer.drawableSize = CGSizeMake(640, 400); put(@"boost", @"on");
         for (int i = 0; i < 3; i++) {

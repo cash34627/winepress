@@ -3,7 +3,7 @@
 
 pub const SOURCE: &str = concat!(include_str!("flow.wgsl"), include_str!("scale.wgsl"), include_str!("look.wgsl"), include_str!("soft.wgsl"));
 /// The steps' shaders, in the order of `Step::shader`.
-pub const SHADERS: [&str; 21] = ["shrink", "halve", "search", "agree", "choose", "draw", "enlarge", "look1", "rest", "settle", "outline", "refine", "smooth_", "camera", "lift", "look2", "look3", "gauge", "soft1", "soft2", "soft3"];
+pub const SHADERS: [&str; 22] = ["shrink", "halve", "search", "agree", "choose", "draw", "enlarge", "look1", "rest", "settle", "outline", "refine", "smooth_", "camera", "lift", "look2", "look3", "gauge", "soft1", "soft2", "soft3", "merge"];
 const SHRINK: usize = 0;
 const HALVE: usize = 1;
 const SEARCH: usize = 2;
@@ -27,6 +27,8 @@ pub fn for_soft(shader: usize) -> usize { match shader { LOOK1 => SOFT1, LOOK2 =
 const SOFT1: usize = 18;
 const SOFT2: usize = 19;
 const SOFT3: usize = 20;
+/// Puts the engine's large picture on the screen, instead of all the steps of `polish`.
+pub const MERGE: usize = 21;
 /// The picture in which motion is looked for is so many times smaller, and no wider than this.
 /// Larger ones cost far more and find no more: small things mislead more often.
 const SMALLER: u32 = 4;

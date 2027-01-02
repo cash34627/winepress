@@ -6,7 +6,7 @@ use super::sys::{at_once, now, ns_string, sleep_until, text_of, urgent, Obj, Rec
 use super::{boost_on, lock, note, wanted, LAYER, SHARP};
 use crate::metal;
 use crate::pace::{Beat, Frame, Guard, Meter, Pacer, Ring, Show, Worth, SLOTS};
-use crate::plan::{CELLS, ENLARGE, GAUGE, LIFT, Fit, fit, for_soft, kind, params, placed_by, Image, Kind, Plan, Step, REFINE, SHADERS};
+use crate::plan::{CELLS, ENLARGE, GAUGE, LIFT, Fit, fit, for_soft, kind, params, placed_by, Image, Kind, Plan, Step, REFINE, MERGE, SHADERS};
 use block2::RcBlock;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
@@ -19,6 +19,8 @@ use std::time::Duration;
 static OURS: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
 static TOP: Mutex<Option<Obj>> = Mutex::new(None);
 static RING: Mutex<Option<Ring>> = Mutex::new(None);
+/// The engine's large pictures for those copies, with the numbers of the pictures, see large.rs.
+static MERGED: Mutex<[Option<(u64, Obj)>; SLOTS]> = Mutex::new([const { None }; SLOTS]);
 static COPIES: Mutex<[Option<Obj>; SLOTS]> = Mutex::new([const { None }; SLOTS]);
 static SHOWN: Mutex<Option<Meter>> = Mutex::new(None);
 static PRESENTED: AtomicU64 = AtomicU64::new(0);
@@ -43,6 +45,8 @@ static LATE: AtomicU64 = AtomicU64::new(0);
 pub fn counts() -> (u64, u64) { (MADE.load(Relaxed), LATE.load(Relaxed)) }
 /// The size that the upscaler makes, as width and height in one number.
 static LARGE: AtomicU64 = AtomicU64::new(0);
+/// The upscaler is on.
+pub fn enlarges() -> bool { SHARP.load(Relaxed) }
 pub fn enlarged() -> Option<(u64, u64)> { let v = LARGE.load(Relaxed); (v != 0 && VISIBLE.load(Relaxed)).then_some((v >> 32, v & 0xffff_ffff)) }
 fn say_size(input: (usize, usize), output: (usize, usize)) {
     FULL.store(output == input, Relaxed);
@@ -240,6 +244,13 @@ unsafe fn enlarge(buffer: &AnyObject, drawable: &AnyObject) -> Result<(), String
     let levels = direct.levels.as_mut().ok_or("no levels")?;
     levels.light = signal.lift.unwrap_or_default();
     let mut steps = levels.plan.ready();
+    if let Some(large) = super::large::picture().filter(|_| sharp && output != (size.0, size.1)) {
+        let own = if signal.lift.is_some() { levels.run(&direct.tools, buffer, &steps, 1.0, |i| match i { Image::Color { .. } => Look::Is(&picture), _ => Look::Usual })?; &levels.lit[0] } else { &picture };
+        merge(&direct.tools, buffer, own, large, &target, signal.lift.map_or(0.0, |l| l.1))?;
+        present_ours(&into, 0.0, |d| { let _: () = msg_send![buffer, presentDrawable: d]; });
+        show(true);
+        return Ok(());
+    }
     if sharp { steps.extend(levels.plan.polish(CLEAN.load(Relaxed), Image::Output)); }
     else if let Some(last) = steps.last_mut() { last.into = Image::Output; }
     levels.run(&direct.tools, buffer, &steps, 1.0, |i| match i { Image::Color { .. } => Look::Is(&picture), Image::Output => Look::Is(&target), _ => Look::Usual })?;
@@ -247,6 +258,11 @@ unsafe fn enlarge(buffer: &AnyObject, drawable: &AnyObject) -> Result<(), String
     if CAPTURED.fetch_add(1, Relaxed) == 0 { note("The upscaler enlarges pictures"); }
     show(true);
     Ok(())
+}
+unsafe fn merge(tools: &Tools, buffer: &AnyObject, own: &Obj, large: *mut AnyObject, into: &Obj, light: f32) -> Result<(), String> {
+    let large = Obj(Retained::retain(large).ok_or("no large picture")?);
+    let (w, h, _) = size_of(own);
+    tools.pass(buffer, MERGE, [Some(own), Some(&large), None, None, None], [Some(into), None], [0.0, 0.0, 0.0, 0.0, 1.0, light, w as f32, h as f32])
 }
 unsafe fn follow_sync(top: &AnyObject, free: bool) {
     let synced: bool = msg_send![top, displaySyncEnabled];
@@ -285,6 +301,7 @@ unsafe fn capture(buffer: &AnyObject, drawable: &AnyObject) -> Option<()> {
     let Some(blit) = blit else { undo(); return None };
     let _: () = msg_send![&*blit, copyFromTexture: &*texture, toTexture: &*copy];
     let _: () = msg_send![&*blit, endEncoding];
+    if let Err(why) = keep_large(buffer, &texture, size, slot, number) { note(&why); }
     let done = RcBlock::new(move |b: *mut AnyObject| {
         const COMPLETED: usize = 4;
         let status: usize = if b.is_null() { 0 } else { msg_send![b, status] };
@@ -300,6 +317,28 @@ unsafe fn capture(buffer: &AnyObject, drawable: &AnyObject) -> Option<()> {
 }
 
 /// `usage`: 1 to read, 4 to draw to.
+/// Frame Boost shows pictures later, when the engine's large one is gone. So it is used up at once.
+unsafe fn keep_large(buffer: &AnyObject, texture: &AnyObject, size: (usize, usize, usize), slot: usize, number: u64) -> Result<(), String> {
+    let Some(large) = super::large::picture().filter(|_| SHARP.load(Relaxed) && size.2 != RGBA16F) else { return Ok(()) };
+    let Some(game) = lock(&LAYER).clone() else { return Ok(()) };
+    let output = output_size(&game, (size.0, size.1));
+    if output == (size.0, size.1) { return Ok(()); }
+    let device: Option<Retained<AnyObject>> = msg_send![texture, device];
+    let device = device.ok_or("no device")?;
+    let own = plain_view(&Obj(Retained::retain(texture as *const AnyObject as *mut AnyObject).ok_or("no texture")?)).ok_or("no view")?;
+    let format = plain(size.2);
+    let mut kept = lock(&DIRECT);
+    if kept.as_ref().is_none_or(|d| d.tools.format != format) { *kept = Some(Direct { tools: Tools::new(&device, format)?, levels: None }); }
+    let tools = &kept.as_ref().ok_or("no tools")?.tools;
+    let mut all = lock(&MERGED);
+    let into = match all[slot].take() {
+        Some((_, t)) if size_of(&t) == (output.0, output.1, format) => t,
+        _ => new_texture(&device, (output.0, output.1, format), 1 | 4).ok_or("no memory")?,
+    };
+    merge(tools, buffer, &own, large, &into, 0.0)?;
+    all[slot] = Some((number, into));
+    Ok(())
+}
 unsafe fn new_texture(device: &AnyObject, (w, h, format): (usize, usize, usize), usage: usize) -> Option<Obj> {
     let d: Option<Retained<AnyObject>> = msg_send![class!(MTLTextureDescriptor), texture2DDescriptorWithPixelFormat: format, width: w, height: h, mipmapped: false];
     let d = d?;
@@ -364,7 +403,8 @@ struct Levels {
     motion: Vec<[Obj; 4]>, motion_of: (u64, u64),
     chosen: [Obj; 2], fine: [Obj; 4], camera: Obj, clean: Obj, detail: Obj, gauge: Obj, thoughts: Vec<Obj>, blank: Obj,
     /// The game's last pictures, enlarged, with their numbers. Empty while nothing gets enlarged.
-    polished: Vec<(u64, Obj)>,
+    /// They get their memory when they are needed.
+    polished: Vec<(u64, Option<Obj>)>,
     /// The game's pictures after `lift`, if they need that, and how it is done.
     lit: Vec<Obj>, light: (f32, f32),
     /// The finest motion of the two pictures before.
@@ -552,7 +592,8 @@ impl Worker {
         }
         if t.is_none() {
             if pair.is_none() { levels.run(tools, &buffer, &levels.plan.ready(), 1.0, |i| match i { Image::Color { .. } => Look::Is(&picture), Image::Lit { .. } => Look::Slot(frame.slot), _ => Look::Usual })?; }
-            if pair.is_none() && sharp {
+            let merged = lock(&MERGED)[frame.slot].as_ref().is_some_and(|m| m.0 == frame.number);
+            if pair.is_none() && sharp && !merged {
                 // Nothing will be made from this one: straight to the screen.
                 levels.run(tools, &buffer, &levels.plan.polish(CLEAN.load(Relaxed), Image::Output), 1.0, |i| match i { Image::Color { .. } => Look::Is(&picture), Image::Lit { .. } => Look::Slot(frame.slot), Image::Output => Look::Is(&target), _ => Look::Usual })?;
             } else {
@@ -608,7 +649,46 @@ unsafe fn name_of(space: *mut Space) -> String {
 /// Games without HDR get some of it.
 static RAISE: AtomicBool = AtomicBool::new(false);
 pub fn raise(on: bool) -> bool { RAISE.swap(on, Relaxed) != on }
-fn raises() -> bool { RAISE.load(Relaxed) && super::headroom().1 > 1.05 }
+fn raises() -> bool { RAISE.load(Relaxed) && ROOM.load(Relaxed) }
+static ROOM: AtomicBool = AtomicBool::new(false);
+/// The layer of a game without HDR that was told to ask for room above plain white.
+static ASKS: AtomicUsize = AtomicUsize::new(0);
+/// Whether the game itself shows HDR. It never does so with 8 bits per color.
+unsafe fn bright_itself(game: &AnyObject, format: usize) -> bool {
+    let bright: bool = msg_send![game, wantsExtendedDynamicRangeContent];
+    bright && !(ASKS.load(Relaxed) == game as *const AnyObject as usize && matches!(format, 70 | 71 | 80 | 81))
+}
+/// Once a second, on the main thread: is there room for HDR? Without it nothing is made, so
+/// nothing is spent, but the game's layer keeps asking, or macOS would never say that there is.
+pub fn look_for_room() {
+    // Without the upscaler nothing else looks at what the game shows.
+    if let Some(game) = lock(&LAYER).clone() { unsafe {
+        let format: usize = msg_send![&*game, pixelFormat];
+        let own = bright_itself(&game, format);
+        if own != (hdr() == 1) { HDR.store(own as u32, Relaxed); }
+    } }
+    static STATE: Mutex<Option<crate::room::Room>> = Mutex::new(None);
+    if !raising() {
+        if ASKS.swap(0, Relaxed) != 0 { ask(false); }
+        ROOM.store(false, Relaxed); *lock(&STATE) = None;
+        return;
+    }
+    let (light, best) = super::headroom();
+    let on = lock(&STATE).get_or_insert_default().step(now(), light, best);
+    if ROOM.swap(on, Relaxed) != on { note(if on { "There is room for HDR" } else { "No room for HDR at this brightness" }); }
+    if best > 1.05 { ask(true); }
+}
+fn ask(on: bool) {
+    let Some(game) = lock(&LAYER).clone() else { return };
+    unsafe {
+        let format: usize = msg_send![&*game, pixelFormat];
+        let has: bool = msg_send![&*game, wantsExtendedDynamicRangeContent];
+        if has == on || !matches!(format, 70 | 71 | 80 | 81) { return; }
+        at_once(|| { let _: () = msg_send![&*game, setWantsExtendedDynamicRangeContent: on]; });
+        if on { ASKS.store(Retained::as_ptr(&game.0) as usize, Relaxed); }
+    }
+}
+pub fn hdr_text() -> String { let (light, best) = super::headroom(); crate::room::text(hdr(), raising(), light, best) }
 pub fn raising() -> bool { RAISE.load(Relaxed) }
 static HDR: AtomicU32 = AtomicU32::new(0);
 /// 0: plain, 1: the game's own HDR, 2: made by Winepress.
@@ -617,6 +697,7 @@ pub fn hdr() -> u32 { HDR.load(Relaxed) }
 impl Signal {
     unsafe fn of(game: &AnyObject, format: usize) -> Result<Signal, String> {
         let space: *mut Space = msg_send![game, colorspace];
+        let own = bright_itself(game, format);
         let bright: bool = msg_send![game, wantsExtendedDynamicRangeContent];
         let metadata: *mut AnyObject = msg_send![game, EDRMetadata];
         let as_is = Signal { format: plain(format), space, metadata, bright, lift: None };
@@ -629,7 +710,7 @@ impl Signal {
                 None if name.contains("Linear") => return Err(format!("unknown color space {name}")),
                 None => as_is,
             }
-        } else if raises() && !bright {
+        } else if raises() && !own {
             // Without a color space the values go to the screen untouched, and Macs' screens are P3.
             let wide = space.is_null() || name_of(space).contains("P3");
             static PEAK: AtomicU32 = AtomicU32::new(0);
@@ -638,7 +719,7 @@ impl Signal {
             PEAK.store(peak.to_bits(), Relaxed);
             Signal { format: RGBA16F, space: curved(wide as usize), metadata: std::ptr::null_mut(), bright: true, lift: Some((1.0, peak)) }
         } else { as_is };
-        let kind = if !out.bright { 0 } else if bright { 1 } else { 2 };
+        let kind = if own { 1 } else if out.lift.is_some() { 2 } else { 0 };
         if HDR.swap(kind, Relaxed) != kind { note(["Plain colors", "The game shows HDR", "Winepress makes HDR from the game's colors"][kind as usize]); }
         Ok(out)
     }
@@ -859,7 +940,7 @@ impl Levels {
         let (clean, detail, thoughts) = if input == output { (blank.clone(), blank.clone(), vec![]) } else { (one(plan.input, format)?, one(plan.input, RGBA16F)?, vec![one(plan.input, RGBA16F)?, one(plan.input, RGBA16F)?, one(plan.input, RGBA16F)?, one(plan.input, RGBA16F)?]) };
         let gauge = one((CELLS as u32, CELLS as u32), RGBA32F)?;
         let mut polished = vec![];
-        if sharp { for _ in 0..3 { polished.push((0, one(plan.output, format)?)); } }
+        if sharp { for _ in 0..3 { polished.push((0, None)); } }
         let lit = if lift { (0..SLOTS).map(|_| one(plan.input, format)).collect::<Option<Vec<_>>>()? } else { vec![] };
         Some(Levels { lit, light: (0.0, 1.0), plan, luma, rest, learned: [0; SLOTS], motion, motion_of: (0, 0), chosen, fine, camera, clean, detail, gauge, thoughts, blank, past, polished })
     }
@@ -881,11 +962,21 @@ impl Levels {
     /// many pictures are made from it. `keep` is the number of another one that is needed as well.
     unsafe fn polish(&mut self, tools: &Tools, buffer: &AnyObject, frame: &Frame, picture: &Obj, keep: u64) -> Result<Obj, String> {
         if self.polished.is_empty() { return Ok(if self.plan.lift { self.lit[frame.slot].clone() } else { picture.clone() }); }
-        if let Some(p) = self.polished.iter().find(|p| p.0 == frame.number) { return Ok(p.1.clone()); }
+        if let Some(p) = self.polished.iter().find(|p| p.0 == frame.number) { if let Some(p) = &p.1 { return Ok(p.clone()); } }
+        let (w, h) = (self.plan.output.0 as usize, self.plan.output.1 as usize);
+        let merged = lock(&MERGED)[frame.slot].clone().filter(|m| m.0 == frame.number && size_of(&m.1).0 == w && size_of(&m.1).1 == h).map(|m| m.1);
+        if let Some(m) = merged.as_ref().filter(|m| !self.plan.lift && size_of(m).2 == tools.format) { return Ok(m.clone()); }
         let oldest = (0..self.polished.len()).filter(|&i| self.polished[i].0 != keep || keep == 0).min_by_key(|&i| self.polished[i].0).ok_or("no place")?;
-        let into = self.polished[oldest].1.clone();
+        let into = match &self.polished[oldest].1 {
+            Some(t) => t.clone(),
+            None => { let device: Option<Retained<AnyObject>> = msg_send![&**picture, device]; new_texture(&*device.ok_or("no device")?, (w, h, tools.format), 1 | 4).ok_or("no memory")? }
+        };
+        self.polished[oldest] = (frame.number, Some(into.clone()));
+        if let Some(m) = merged {
+            tools.pass(buffer, LIFT, [Some(&m), None, None, None, None], [Some(&into), None], [0.0, 0.0, 0.0, 0.0, self.light.0, self.light.1, w as f32, h as f32])?;
+            return Ok(into);
+        }
         self.run(tools, buffer, &self.plan.polish(CLEAN.load(Relaxed), Image::Output), 1.0, |i| match i { Image::Color { .. } => Look::Is(picture), Image::Lit { .. } => Look::Slot(frame.slot), Image::Output => Look::Is(&into), _ => Look::Usual })?;
-        self.polished[oldest].0 = frame.number;
         Ok(into)
     }
 
@@ -935,6 +1026,7 @@ impl Upscaler {
             Upscaler::Waiting => "Upscaler on, getting ready".into(),
             Upscaler::Restart => "Upscaler on after a restart".into(),
             Upscaler::Full => "Upscaler on, but the game fills the screen by itself".into(),
+            Upscaler::On { from, to, .. } if super::large::used() => format!("Upscaler on: {}×{} › {}×{}, detail from several frames", from.0, from.1, to.0, to.1),
             Upscaler::On { from, to, clean } => format!("Upscaler on: {}×{} › {}×{}, denoiser {}", from.0, from.1, to.0, to.1, match clean { Some(true) => "on", Some(false) => "off", None => "testing" }),
         }
     }
@@ -942,6 +1034,7 @@ impl Upscaler {
 
 /// Which of the two networks looks at the game's picture, and how much of what it says is taken.
 pub fn look_text() -> String {
+    if super::large::used() { return String::new(); }
     fits().filter(|_| enlarged().is_some()).map_or(String::new(), |f| format!(", network for {} pictures at {:.0} %", if f.soft { "soft" } else { "crisp" }, f.strength * 100.0))
 }
 
