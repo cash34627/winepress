@@ -15,7 +15,8 @@ unpack() { mkdir -p "$work/$1"; tar -xJf "$2" -C "$work/$1" --strip-components 1
   # faults that only show without Windows
   perl -pi -e 's/aligned_alloc\(size, alignment\)/aligned_alloc(alignment, (size + alignment - 1) & ~(alignment - 1))/' "$work/$1/src/util/wsi_platform_darwin.cpp"
   # the virtual Mac's driver wants a target even where nothing is drawn; Apple's own chips do not
-  perl -pi -e 's/^(\s*)(\w+)\.rasterization_enabled = false;/$1$2.rasterization_enabled = false; $2.colors[0].pixel_format = WMTPixelFormatRGBA8Unorm;/' "$work/$1/src/dxmt/dxmt_command.cpp"
+  perl -pi -e 's/^(\s*)(\w+)\.rasterization_enabled = false;/$1$2.rasterization_enabled = false; $2.colors[0].pixel_format = WMTPixelFormatRGBA8Unorm;/' "$work/$1/src/dxmt/dxmt_command.cpp" "$work/$1/src/d3d11/d3d11_pipeline.cpp"
+  python3 "$here/frames.py" "$work/$1/src/dxmt/dxmt_context.cpp"
   # an Intel Mac wants every binding table to begin at a multiple of 256
   perl -pi -e 's/^(  uint64_t PreAllocateArgumentBuffer\(size_t size, size_t alignment\) \{)/$1 alignment = 256;/' "$work/$1/src/d3d11/d3d11_context_impl.cpp"
   perl -pi -e 's/(argbuf_allocator\.allocate\(.*size, )64\)/${1}256)/' "$work/$1/src/dxmt/dxmt_command_queue.hpp"
@@ -90,8 +91,11 @@ done; done; done
 for v in old new; do ( cd "$work/$v/o" && echo "$v" && TRAP=1 DXMT_KEEP_LOADS=0 DXMT_LOG_LEVEL=error perl -e 'alarm 60; exec @ARGV' ./scene 2>&1 | grep -v 'not implemented' | tail -3 ) || true; done
 n=0; for v in old new old new; do n=$((n+1)); ( cd "$work/$v/o" && echo "$v" && DXMT_KEEP_LOADS=0 NEWS=16 SALT=$((n + RANDOM % 1000 * 8)) DXMT_SHADER_CACHE=0 DXMT_LOG_LEVEL=error perl -e 'alarm 60; exec @ARGV' ./scene 130 600 1440 900 "$out/news-$v.ppm" 2>&1 | grep 'new effects\|fail' ) || true; done
 cmp "$out/news-old.ppm" "$out/news-new.ppm" || echo "the pictures differ afterwards"
-for t in 0 1 0 1; do ( cd "$work/new/o" && echo "frames $([ $t = 1 ] && echo overlap || echo "one after the other")" && DXMT_TWO_LINES=$t DXMT_LOG_LEVEL=error perl -e 'alarm 120; exec @ARGV' ./scene "${FRAMES:-240}" "${DRAWS:-1500}" 1440 900 "$out/lines$t.ppm" 2>&1 | grep -v 'not implemented' | tail -6 ) || echo "ended with an error"; done
-cmp "$out/lines0.ppm" "$out/lines1.ppm" && echo "overlapping frames: the same picture" || echo "overlapping frames: the pictures DIFFER"
+lines() { # MODE FORCE NAME [FRAMES DRAWS] : 0 neither, 1 the second queue, 2 jobs as vertices, 3 both
+  echo "overlap $3"; ( cd "$work/new/o" && env DXMT_TWO_LINES=$1 ${2:+FORCE_TAIL=1} DXMT_LOG_LEVEL=error perl -e 'alarm 120; exec @ARGV' ./scene "${4:-${FRAMES:-240}}" "${5:-${DRAWS:-1500}}" 1440 900 "$out/lines-$3.ppm" 2>&1 | grep -v 'not implemented' | tail -8 ) || echo "ended with an error"
+  [ "$3" = off ] || [ -n "${4:-}" ] || { cmp "$out/lines-off.ppm" "$out/lines-$3.ppm" && echo "overlap $3: the same picture" || echo "overlap $3: the pictures DIFFER"; }; }
+lines 0 "" off; lines 1 "" queue; lines 2 "" vertices; lines 3 "" both; lines 3 1 forced; lines 1 1 forced-queue
+export MTL_DEBUG_LAYER=1; lines 3 1 checked-by-Metal 12 300; unset MTL_DEBUG_LAYER
 for v in old new; do ( cd "$work/$v/o" && echo "$v, checked by Metal:" && MTL_DEBUG_LAYER=1 DXMT_KEEP_LOADS=0 DXMT_LOG_LEVEL=error perl -e 'alarm 120; exec @ARGV' ./scene 12 300 1440 900 2>&1 | grep -v 'not implemented' | sort | uniq -c | sort -rn | head -12 ) || true; done
 } | tee "$out/native.md"
 python3 "$here/pictures.py" "$out/old1.ppm" "$out/new1.ppm" "$out/new0.ppm" "$out/shown.png" | tee -a "$out/native.md" || true
@@ -99,3 +103,4 @@ sips -s format jpeg -s formatOptions 60 "$out/shown.png" --out "$out/shown.jpg" 
 upscaler | tee -a "$out/native.md"
 for f in "$out"/new*.ppm "$out/old1.ppm" "$out/large.ppm"; do sips -s format png "$f" --out "${f%.ppm}.png" >/dev/null 2>&1 || true; done
 find "${out:?}" -maxdepth 1 -name '*.ppm' -delete
+if grep -n "failed assertion\|DIFFER\|ended with an error\|Device error\|^fail " "$out/native.md"; then echo "the engine does NOT pass"; exit 1; fi
