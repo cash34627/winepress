@@ -89,6 +89,8 @@ done; done; done
 for v in old new; do ( cd "$work/$v/o" && echo "$v" && TRAP=1 DXMT_KEEP_LOADS=0 DXMT_LOG_LEVEL=error perl -e 'alarm 60; exec @ARGV' ./scene 2>&1 | grep -v 'not implemented' | tail -3 ) || true; done
 n=0; for v in old new old new; do n=$((n+1)); ( cd "$work/$v/o" && echo "$v" && DXMT_KEEP_LOADS=0 NEWS=16 SALT=$((n + RANDOM % 1000 * 8)) DXMT_SHADER_CACHE=0 DXMT_LOG_LEVEL=error perl -e 'alarm 60; exec @ARGV' ./scene 130 600 1440 900 "$out/news-$v.ppm" 2>&1 | grep 'new effects\|fail' ) || true; done
 cmp "$out/news-old.ppm" "$out/news-new.ppm" || echo "the pictures differ afterwards"
+for t in 0 1 0 1; do ( cd "$work/new/o" && echo "frames $([ $t = 1 ] && echo overlap || echo "one after the other")" && DXMT_TWO_LINES=$t DXMT_LOG_LEVEL=error perl -e 'alarm 120; exec @ARGV' ./scene "${FRAMES:-240}" "${DRAWS:-1500}" 1440 900 "$out/lines$t.ppm" 2>&1 | grep -v 'not implemented' | tail -6 ) || echo "ended with an error"; done
+cmp "$out/lines0.ppm" "$out/lines1.ppm" && echo "overlapping frames: the same picture" || echo "overlapping frames: the pictures DIFFER"
 for v in old new; do ( cd "$work/$v/o" && echo "$v, checked by Metal:" && MTL_DEBUG_LAYER=1 DXMT_KEEP_LOADS=0 DXMT_LOG_LEVEL=error perl -e 'alarm 120; exec @ARGV' ./scene 12 300 1440 900 2>&1 | grep -v 'not implemented' | sort | uniq -c | sort -rn | head -12 ) || true; done
 } | tee "$out/native.md"
 python3 "$here/pictures.py" "$out/old1.ppm" "$out/new1.ppm" "$out/new0.ppm" "$out/shown.png" | tee -a "$out/native.md" || true
