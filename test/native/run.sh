@@ -93,7 +93,8 @@ n=0; for v in old new old new; do n=$((n+1)); ( cd "$work/$v/o" && echo "$v" && 
 cmp "$out/news-old.ppm" "$out/news-new.ppm" || echo "the pictures differ afterwards"
 lines() { # MODE FORCE NAME [FRAMES DRAWS] : 0 neither, 1 the second queue, 2 jobs as vertices, 3 both
   echo "overlap $3"; ( cd "$work/new/o" && env DXMT_TWO_LINES=$1 ${2:+FORCE_TAIL=1} DXMT_LOG_LEVEL=error perl -e 'alarm 120; exec @ARGV' ./scene "${4:-${FRAMES:-240}}" "${5:-${DRAWS:-1500}}" 1440 900 "$out/lines-$3.ppm" 2>&1 | grep -v 'not implemented' | tail -8 ) || echo "ended with an error"
-  [ "$3" = off ] || [ -n "${4:-}" ] || { cmp "$out/lines-off.ppm" "$out/lines-$3.ppm" && echo "overlap $3: the same picture" || echo "overlap $3: the pictures DIFFER"; }; }
+  [ "$3" = off ] || [ -n "${4:-}" ] || { if ! python3 "$here/pictures.py" drawn "$out/lines-off.ppm"; then echo "overlap $3: no crash; this Mac draws nothing, so the pictures prove nothing"
+  elif cmp "$out/lines-off.ppm" "$out/lines-$3.ppm"; then echo "overlap $3: the same picture"; else echo "overlap $3: the pictures DIFFER"; fi; }; }
 lines 0 "" off; lines 1 "" queue; lines 2 "" vertices; lines 3 "" both; lines 3 1 forced; lines 1 1 forced-queue
 export MTL_DEBUG_LAYER=1; lines 3 1 checked-by-Metal 12 300; unset MTL_DEBUG_LAYER
 for v in old new; do ( cd "$work/$v/o" && echo "$v, checked by Metal:" && MTL_DEBUG_LAYER=1 DXMT_KEEP_LOADS=0 DXMT_LOG_LEVEL=error perl -e 'alarm 120; exec @ARGV' ./scene 12 300 1440 900 2>&1 | grep -v 'not implemented' | sort | uniq -c | sort -rn | head -12 ) || true; done

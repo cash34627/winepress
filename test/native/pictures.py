@@ -1,6 +1,9 @@
-# pictures.py OLD NEW NEW_WITHOUT_LOADS SMALL.png : are they the same, and is there anything on them?
+# pictures.py OLD NEW NEW_WITHOUT_LOADS SMALL.png, or drawn PICTURE : are they the same, and is there anything on them?
 import struct, sys, zlib
 W, H, S = 1440, 900, 4
+if sys.argv[1] == "drawn":  # a real frame has thousands of colours; black, or leftovers of a virtual chip, have a few
+    c = open(sys.argv[2], "rb").read()[-W * H * 3:]
+    sys.exit(len({c[i:i + 3] for i in range(0, len(c), 3 * 97)}) < 200)
 a, b, c = (open(p, "rb").read()[-W * H * 3:] for p in sys.argv[1:4])
 for name, q in (("new", b), ("new without needless loads", c)):
     d = [abs(x - y) for x, y in zip(a, q)]
