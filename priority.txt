@@ -1,0 +1,17 @@
+validateGPUPriority:118: failed assertion `priority (3) is not valid for foreground'
+MTLIOAccelCommandQueue setGPUPriority: c24@0:8Q16
+MTLIOAccelCommandQueue getBackgroundGPUPriority Q16@0:8
+MTLIOAccelCommandQueue getGPUPriority Q16@0:8
+MTLIOAccelCommandQueue setBackgroundGPUPriority: c24@0:8Q16
+MTLIOAccelCommandQueue setBackgroundGPUPriority:offset: c28@0:8Q16S24
+MTLIOAccelCommandQueue setGPUPriority:offset: c28@0:8Q16S24
+MTLIOAccelCommandQueue _setGPUPriority:backgroundPriority: c32@0:8Q16Q24
+NSObject pep_onOperationQueue:priority: @32@0:8@16q24
+NSObject pep_onOperationQueue:priority: @32@0:8@16q24
+MTLIOAccelDevice supportPriorityBand c16@0:8
+_MTLDevice compilerPropagatesThreadPriority: v20@0:8B16
+NSObject pep_onOperationQueue:priority: @32@0:8@16q24
+setGPUPriority: 0: 1
+setGPUPriority: 1: 1
+setGPUPriority: 2: 1
+test/isa/run.sh: line 17: 14669 Abort trap: 6           "$t/probe"
