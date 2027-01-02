@@ -39,6 +39,7 @@ build() ( # build NAME : libraries and the scene from $work/NAME
 f=$1; t=$o/$(echo "$f" | tr / _); k="-std=c++20"
 case $f in
   src/airconv/*) k="-std=c++20 -fno-exceptions -fno-rtti -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I$llvm/include" ;;
+  */d3d11_detail.cpp) k="-std=c++20 -include src/util/util_win32_compat.h" ;;
   */sha1.c) k="-x c" ;;
   *.c) k="-x objective-c" ;;
 esac
